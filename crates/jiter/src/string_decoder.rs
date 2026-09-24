@@ -403,6 +403,19 @@ where
     }
 }
 
+/// Check the escape whose backslash is just before `index` and return the index of its last
+/// byte: `index` itself for a single-character escape, the last hex digit of a `\u` escape,
+/// or of the second `\u` escape of a surrogate pair.
+pub(crate) fn skip_escape(data: &[u8], index: usize) -> Result<usize, JsonError> {
+    match data.get(index) {
+        // these escapes are easy to validate
+        Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => Ok(index),
+        Some(b'u') => parse_escape(data, index).map(|(_, index)| index),
+        Some(_) => json_err!(InvalidEscape, index),
+        None => json_err!(EofWhileParsingString, index),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
