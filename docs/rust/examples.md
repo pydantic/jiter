@@ -245,7 +245,7 @@ let mut received = Vec::new();
 let mut seen = Vec::new();
 for chunk in chunks {
     received.extend_from_slice(chunk);
-    let value = JsonValue::parse_with_config(&received, false, PartialMode::TrailingStrings).unwrap();
+    let value = JsonValue::parse_with_config(&received, false, PartialMode::TrailingStrings, false).unwrap();
     seen.push(String::from_utf8(value.to_json()).unwrap());
 }
 
