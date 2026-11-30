@@ -1975,6 +1975,28 @@ fn test_value_partial_object() {
 }
 
 #[test]
+fn test_partial_container_number() {
+    for mode in [PartialMode::On, PartialMode::TrailingStrings] {
+        for (input, expected) in [
+            (r#"{"x":12"#, "{}"),
+            (r#"{"x":12.5"#, "{}"),
+            ("[true,-3e2", "[true]"),
+            (r#"{"x":[17"#, r#"{"x":[]}"#),
+            ("[1.25 ", "[1.25]"),
+            ("[1.25,", "[1.25]"),
+            ("[1.25]", "[1.25]"),
+            ("12", "12"),
+        ] {
+            let expected = JsonValue::parse(expected.as_bytes(), false).unwrap();
+            let borrowed = JsonValue::parse_with_config(input.as_bytes(), false, mode).unwrap();
+            let owned = JsonValue::parse_owned(input.as_bytes(), false, mode).unwrap();
+            assert_eq!(borrowed, expected, "{input}");
+            assert_eq!(owned, expected, "{input}");
+        }
+    }
+}
+
+#[test]
 fn test_partial_pass1() {
     let json = read_file("./benches/pass1.json");
     let json_bytes = json.as_bytes();

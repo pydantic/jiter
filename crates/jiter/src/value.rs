@@ -383,23 +383,35 @@ fn take_value<'j, 's, const REUSE: bool>(
                 _ => Ok(JsonValue::empty_object()),
             }
         }
-        _ => {
-            let n = parser.consume_number::<NumberAny>(peek.into_inner(), allow_inf_nan);
-            match n {
-                Ok(NumberAny::Int(NumberInt::Int(int))) => Ok(JsonValue::Int(int)),
-                #[cfg(feature = "num-bigint")]
-                Ok(NumberAny::Int(NumberInt::BigInt(big_int))) => Ok(JsonValue::BigInt(big_int)),
-                Ok(NumberAny::Float(float)) => Ok(JsonValue::Float(float)),
-                Err(e) => {
-                    if !peek.is_num() {
-                        Err(json_error!(ExpectedSomeValue, parser.index))
-                    } else {
-                        Err(e)
-                    }
-                }
-            }
-        }
+        _ => take_number(parser, peek, allow_inf_nan, false),
     }
+}
+
+#[inline(always)]
+fn take_number<'s>(
+    parser: &mut Parser<'_>,
+    peek: Peek,
+    allow_inf_nan: bool,
+    partial_container: bool,
+) -> JsonResult<JsonValue<'s>> {
+    let number = parser
+        .consume_number::<NumberAny>(peek.into_inner(), allow_inf_nan)
+        .map_err(|e| {
+            if peek.is_num() {
+                e
+            } else {
+                json_error!(ExpectedSomeValue, parser.index)
+            }
+        })?;
+    if partial_container {
+        parser.check_partial_number_end()?;
+    }
+    Ok(match number {
+        NumberAny::Int(NumberInt::Int(int)) => JsonValue::Int(int),
+        #[cfg(feature = "num-bigint")]
+        NumberAny::Int(NumberInt::BigInt(big_int)) => JsonValue::BigInt(big_int),
+        NumberAny::Float(float) => JsonValue::Float(float),
+    })
 }
 
 /// A container being parsed, as the position its contents start at in the stack shared by every
@@ -535,21 +547,7 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                             }
                             Ok(JsonValue::empty_object())
                         }
-                        _ => parser
-                            .consume_number::<NumberAny>(peek.into_inner(), allow_inf_nan)
-                            .map_err(|e| {
-                                if !peek.is_num() {
-                                    json_error!(ExpectedSomeValue, parser.index)
-                                } else {
-                                    e
-                                }
-                            })
-                            .map(|n| match n {
-                                NumberAny::Int(NumberInt::Int(int)) => JsonValue::Int(int),
-                                #[cfg(feature = "num-bigint")]
-                                NumberAny::Int(NumberInt::BigInt(big_int)) => JsonValue::BigInt(big_int),
-                                NumberAny::Float(float) => JsonValue::Float(float),
-                            }),
+                        _ => take_number(parser, peek, allow_inf_nan, partial_active),
                     };
 
                     let base = match result {
@@ -626,21 +624,7 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                             }
                             Ok(JsonValue::empty_object())
                         }
-                        _ => parser
-                            .consume_number::<NumberAny>(peek.into_inner(), allow_inf_nan)
-                            .map_err(|e| {
-                                if !peek.is_num() {
-                                    json_error!(ExpectedSomeValue, parser.index)
-                                } else {
-                                    e
-                                }
-                            })
-                            .map(|n| match n {
-                                NumberAny::Int(NumberInt::Int(int)) => JsonValue::Int(int),
-                                #[cfg(feature = "num-bigint")]
-                                NumberAny::Int(NumberInt::BigInt(big_int)) => JsonValue::BigInt(big_int),
-                                NumberAny::Float(float) => JsonValue::Float(float),
-                            }),
+                        _ => take_number(parser, peek, allow_inf_nan, partial_active),
                     };
 
                     let base = match result {

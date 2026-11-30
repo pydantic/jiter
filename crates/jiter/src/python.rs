@@ -117,14 +117,14 @@ impl<StringCache: StringMaybeCache, KeyCheck: MaybeKeyCheck, ParseNumber: MaybeP
         };
 
         let peek = slf.parser.peek()?;
-        let v = slf.py_take_value(py, peek)?;
+        let v = slf.py_take_value(py, peek, false)?;
         if !slf.partial_mode.is_active() {
             slf.parser.finish()?;
         }
         Ok(v)
     }
 
-    fn py_take_value<'py>(&mut self, py: Python<'py>, peek: Peek) -> JsonResult<Bound<'py, PyAny>> {
+    fn py_take_value<'py>(&mut self, py: Python<'py>, peek: Peek, in_container: bool) -> JsonResult<Bound<'py, PyAny>> {
         match peek {
             Peek::Null => {
                 self.parser.consume_null()?;
@@ -171,7 +171,13 @@ impl<StringCache: StringMaybeCache, KeyCheck: MaybeKeyCheck, ParseNumber: MaybeP
                 }
                 Ok(dict.into_any())
             }
-            _ => ParseNumber::parse_number(py, &mut self.parser, peek, self.allow_inf_nan),
+            _ => {
+                let number = ParseNumber::parse_number(py, &mut self.parser, peek, self.allow_inf_nan)?;
+                if in_container && self.partial_mode.is_active() {
+                    self.parser.check_partial_number_end()?;
+                }
+                Ok(number)
+            }
         }
     }
 
@@ -234,7 +240,7 @@ impl<StringCache: StringMaybeCache, KeyCheck: MaybeKeyCheck, ParseNumber: MaybeP
             None => return json_err!(RecursionLimitExceeded, self.parser.index),
         };
 
-        let r = self.py_take_value(py, peek);
+        let r = self.py_take_value(py, peek, true);
 
         self.recursion_limit += 1;
         r

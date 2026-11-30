@@ -86,6 +86,23 @@ def test_extracted_value_error():
         jiter.from_json(b'xx')
 
 
+@pytest.mark.parametrize('mode', ['on', 'trailing-strings'])
+@pytest.mark.parametrize('float_mode', ['float', 'decimal', 'lossless-float'])
+def test_partial_container_number(mode, float_mode):
+    def parse(data):
+        return jiter.from_json(data, partial_mode=mode, float_mode=float_mode)
+
+    for token in (b'1', b'1.', b'1.0', b'1e', b'1e-', b'1e-2', b'-17'):
+        assert parse(b'{"x":' + token) == {}
+        assert parse(b'[true,' + token) == [True]
+    assert parse(b'{"x":[100') == {'x': []}
+    assert parse(b'12') == 12
+    assert float(parse(b'[-Infinity')[0]) == -inf
+    for rest in (b' ', b',', b']'):
+        (value,) = parse(b'[1.25' + rest)
+        assert str(value) == '1.25'
+
+
 def test_partial_array():
     json = b'["string", true, null, 1, "foo'
 

@@ -215,6 +215,16 @@ impl<'j> Parser<'j> {
         Ok(output)
     }
 
+    pub fn check_partial_number_end(&self) -> JsonResult<()> {
+        // A final digit in an unfinished container may still be followed by
+        // more digits, a fraction or an exponent in the next chunk.
+        if self.index == self.data.len() && self.data.last().is_some_and(u8::is_ascii_digit) {
+            json_err!(EofWhileParsingValue, self.index)
+        } else {
+            Ok(())
+        }
+    }
+
     /// private method to get an object key, then consume the colon which should follow
     fn object_key<'t, D: AbstractStringDecoder<'t, 'j>>(&mut self, tape: &'t mut Tape) -> JsonResult<D::Output>
     where
