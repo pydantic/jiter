@@ -33,8 +33,9 @@ def from_json(
             - False / 'none' - cache nothing
         partial_mode: How to handle incomplete JSON:
             - False / 'off' - raise an exception if the input is incomplete
-            - True / 'on' - allow incomplete JSON but discard the last string if it is incomplete
-            - 'trailing-strings' - allow incomplete JSON, and include the last incomplete string in the output
+            - True / 'on' - allow incomplete JSON and discard an incomplete trailing string. In an unfinished
+              array or object, omit a trailing finite number until a delimiter or whitespace follows it.
+            - 'trailing-strings' - same as 'on', also returning an incomplete trailing string
         catch_duplicate_keys: if True, raise an exception if objects contain the same key multiple times
         float_mode: How to return floats: as a `float`, `Decimal` or `LosslessFloat`
 
