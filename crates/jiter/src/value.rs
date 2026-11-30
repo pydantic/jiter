@@ -387,6 +387,7 @@ fn take_value<'j, 's, const REUSE: bool>(
     }
 }
 
+#[inline(always)]
 fn take_number<'s>(
     parser: &mut Parser<'_>,
     peek: Peek,
