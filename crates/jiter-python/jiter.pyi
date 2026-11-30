@@ -22,7 +22,7 @@ def from_json(
             - True / 'all' - cache all strings
             - 'keys' - cache only object keys
             - False / 'none' - cache nothing
-        partial_mode: How to handle incomplete strings:
+        partial_mode: How to handle incomplete JSON:
             - False / 'off' - raise an exception if the input is incomplete
             - True / 'on' - allow incomplete JSON but discard the last string if it is incomplete
             - 'trailing-strings' - allow incomplete JSON, and include the last incomplete string in the output
