@@ -455,3 +455,9 @@ def test_cache_clear_during_parse_does_not_deadlock():
 
     assert len(result) == 50_000
     assert unraisable == []
+
+
+def test_loads_alias():
+    assert jiter.loads is jiter.from_json
+    assert jiter.loads(b'{"a": [1, 2.5, null]}') == {'a': [1, 2.5, None]}
+    assert jiter.loads(b'["foo', partial_mode='trailing-strings') == ['foo']

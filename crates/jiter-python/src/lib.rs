@@ -71,6 +71,7 @@ mod jiter_python {
     fn init_jiter_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("__version__", get_jiter_version())?;
         m.add_class::<LosslessFloat>()?;
+        m.add("loads", m.getattr("from_json")?)?;
         Ok(())
     }
 }
