@@ -453,7 +453,6 @@ jobs:
           - os: linux
             manylinux: auto
             target: i686
-            runs-on: ubuntu-24.04
           - os: linux
             manylinux: auto
             target: armv7
@@ -516,6 +515,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
           toolchain: stable
+
+      - name: upgrade docker
+        if: matrix.os == 'linux' && matrix.target == 'i686'
+        run: |
+          docker version --format 'before: {{.Server.Version}}'
+          sudo apt-get update
+          sudo apt-get install --yes --only-upgrade docker-ce docker-ce-cli
+          docker version --format 'after: {{.Server.Version}}'
+          docker run --rm i386/debian:bookworm getent hosts github.com
 
       - name: build wheels
         uses: PyO3/maturin-action@04ac600d27cdf7a9a280dadf7147097c42b757ad # v1.50.1
