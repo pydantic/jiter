@@ -321,6 +321,7 @@ fn recursion_limit_applies_to_skipped_fields() {
 }
 
 #[test]
+#[cfg(feature = "num-bigint")]
 fn big_integers() {
     // fits in i128 but not i64
     let n: i128 = from_str("170141183460469231731687303715884105727").unwrap();
@@ -337,6 +338,96 @@ fn big_integers() {
     let huge = format!("1{}", "0".repeat(40)); // 1e40
     let f: f64 = from_str(&huge).unwrap();
     assert!((f - 1e40).abs() / 1e40 < 1e-10);
+}
+
+#[test]
+#[cfg(feature = "num-bigint")]
+fn integers_above_i64_max() {
+    #[derive(Deserialize, PartialEq, Debug)]
+    #[serde(untagged)]
+    enum Untagged {
+        Int(u64),
+        Text(String),
+    }
+
+    assert_eq!(from_str::<u64>("9223372036854775808").unwrap(), 1 << 63);
+    assert_eq!(from_str::<u64>("18446744073709551615").unwrap(), u64::MAX);
+    assert_eq!(
+        from_str::<Vec<u64>>("[18446744073709551615, 1]").unwrap(),
+        [u64::MAX, 1]
+    );
+    assert_eq!(from_str::<u128>("18446744073709551615").unwrap(), u128::from(u64::MAX));
+    assert_eq!(from_str::<i128>("18446744073709551615").unwrap(), i128::from(u64::MAX));
+    assert!(from_str::<u64>("18446744073709551616").is_err());
+    assert!(from_str::<i64>("9223372036854775808").is_err());
+
+    assert_eq!(
+        from_str::<Untagged>("18446744073709551615").unwrap(),
+        Untagged::Int(u64::MAX)
+    );
+    assert_eq!(
+        from_str::<serde_json::Value>("18446744073709551615").unwrap(),
+        serde_json::from_str::<serde_json::Value>("18446744073709551615").unwrap()
+    );
+}
+
+#[test]
+#[cfg(feature = "num-bigint")]
+fn big_integers_into_floats() {
+    for json in [
+        "9223372036854775807",
+        "9223372036854775808",
+        "18446744073709551615",
+        "18446744073709551616",
+        "-9223372036854775809",
+        "340282366920938463463374607431768211455",
+        "340282366920938463463374607431768211456",
+        "-340282366920938463463374607431768211456",
+    ] {
+        let expected: f64 = json.parse().unwrap();
+        assert_eq!(from_str::<f64>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
+        assert_eq!(serde_json::from_str::<f64>(json).unwrap().to_bits(), expected.to_bits());
+        let expected: f32 = json.parse().unwrap();
+        assert_eq!(from_str::<f32>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
+        assert_eq!(
+            from_str::<Option<f64>>(json).unwrap().map(f64::to_bits),
+            Some(json.parse::<f64>().unwrap().to_bits())
+        );
+    }
+}
+
+#[test]
+fn option_and_newtype_map_keys() {
+    #[derive(Deserialize, PartialEq, Eq, PartialOrd, Ord, Debug)]
+    struct Id(u32);
+    #[derive(Deserialize, PartialEq, Eq, PartialOrd, Ord, Debug)]
+    struct Name(String);
+
+    let json = r#"{"1": true, "20": false}"#;
+    let ids: BTreeMap<Id, bool> = from_str(json).unwrap();
+    assert_eq!(ids, BTreeMap::from([(Id(1), true), (Id(20), false)]));
+    assert_eq!(ids, serde_json::from_str(json).unwrap());
+
+    let json = r#"{"a": 1, "b\n": 2}"#;
+    let names: BTreeMap<Name, u8> = from_str(json).unwrap();
+    assert_eq!(names, BTreeMap::from([(Name("a".into()), 1), (Name("b\n".into()), 2)]));
+    assert_eq!(names, serde_json::from_str(json).unwrap());
+
+    let json = r#"{"a": 1, "null": 2}"#;
+    let optional: BTreeMap<Option<String>, u8> = from_str(json).unwrap();
+    assert_eq!(
+        optional,
+        BTreeMap::from([(Some("a".into()), 1), (Some("null".into()), 2)])
+    );
+    assert_eq!(optional, serde_json::from_str(json).unwrap());
+
+    let optional: BTreeMap<Option<Id>, u8> = from_str(r#"{"7": 1}"#).unwrap();
+    assert_eq!(optional, BTreeMap::from([(Some(Id(7)), 1)]));
+
+    for json in [r#"{"x": true}"#, r#"{"01": true}"#, r#"{"-1": true}"#] {
+        assert!(serde_json::from_str::<BTreeMap<Id, bool>>(json).is_err(), "{json}");
+        assert!(from_str::<BTreeMap<Id, bool>>(json).is_err(), "{json}");
+    }
 }
 
 #[test]
