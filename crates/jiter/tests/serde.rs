@@ -522,3 +522,75 @@ proptest! {
         );
     }
 }
+
+/// A number in a map key is read by the JSON grammar, as serde_json reads it, so two keys that
+/// are different strings only become the same key when they are the same JSON number.
+#[test]
+fn numeric_map_keys_follow_the_json_grammar() {
+    macro_rules! check {
+        ($ty:ty, $key:expr) => {{
+            let json = format!(r#"{{"{}": true}}"#, $key);
+            let jiter: Option<Vec<($ty, bool)>> = from_str(&json)
+                .ok()
+                .map(|m: BTreeMap<Key<$ty>, bool>| m.into_iter().map(|(k, v)| (k.0, v)).collect());
+            let serde: Option<Vec<($ty, bool)>> = serde_json::from_str(&json)
+                .ok()
+                .map(|m: BTreeMap<Key<$ty>, bool>| m.into_iter().map(|(k, v)| (k.0, v)).collect());
+            assert_eq!(jiter, serde, "{} as {}", json, stringify!($ty));
+            jiter.is_some()
+        }};
+    }
+    let valid = "0|1|-1|7|42|255|256|-128|-129|65536|18446744073709551615|18446744073709551616";
+    let not_integers = "1.0|1e0|0.5|-0.5|1.5e3|1E-2";
+    let not_json = "01|001|+1|+0|-01|00||-|+| 1|1 |1_0|0x1|.5|5.|+1.5|01.5|1e|1e+|1.5f";
+    let not_finite = "NaN|nan|inf|-inf|infinity|Infinity|-Infinity";
+    let keys = [valid, not_integers, not_json, not_finite].join("|");
+    let mut accepted = 0;
+    for key in keys.split('|') {
+        accepted += usize::from(check!(u8, key));
+        accepted += usize::from(check!(i8, key));
+        accepted += usize::from(check!(u64, key));
+        accepted += usize::from(check!(i64, key));
+        accepted += usize::from(check!(u128, key));
+        accepted += usize::from(check!(i128, key));
+        accepted += usize::from(check!(f64, key));
+        accepted += usize::from(check!(f32, key));
+    }
+    assert!(accepted > 50, "{accepted}");
+
+    // an escape is decoded first, the key is the same string either way; serde_json refuses it
+    assert_eq!(
+        from_str::<BTreeMap<u8, bool>>(r#"{"\u0031": true}"#).unwrap(),
+        BTreeMap::from([(1, true)])
+    );
+    // serde_json takes `-0` as an `i128` key but not as any narrower integer; here it is never one
+    assert!(from_str::<BTreeMap<i64, bool>>(r#"{"-0": true}"#).is_err());
+    assert!(from_str::<BTreeMap<i128, bool>>(r#"{"-0": true}"#).is_err());
+    assert!(from_str::<BTreeMap<Key<f64>, bool>>(r#"{"-0": true}"#).is_ok());
+
+    let e = from_str::<BTreeMap<u32, String>>(r#"{"1": "user", "01": "admin"}"#).unwrap_err();
+    assert_eq!(e.to_string(), r#"invalid type: string "01", expected u32 at index 19"#);
+}
+
+#[derive(PartialEq, Debug)]
+struct Key<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Key<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        T::deserialize(deserializer).map(Key)
+    }
+}
+
+impl<T: PartialOrd> Eq for Key<T> {}
+
+impl<T: PartialOrd> PartialOrd for Key<T> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<T: PartialOrd> Ord for Key<T> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0.partial_cmp(&other.0).unwrap()
+    }
+}

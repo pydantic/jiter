@@ -38,7 +38,7 @@ use serde::de::{self, Deserializer as _, EnumAccess, IntoDeserializer, MapAccess
 use serde::forward_to_deserialize_any;
 
 use crate::errors::{DEFAULT_RECURSION_LIMIT, JsonError, JsonErrorType, LinePosition};
-use crate::number_decoder::{NumberAny, NumberInt};
+use crate::number_decoder::{NumberAny, NumberFloat, NumberInt};
 use crate::parse::{Parser, Peek};
 use crate::string_decoder::{StringDecoder, StringOutput, StringOutputType, Tape};
 use crate::value::take_value_skip;
@@ -516,12 +516,28 @@ impl MapKeyDeserializer<'_, '_> {
     }
 }
 
+/// Whether `key` is spelled as a JSON integer, `-?(0|[1-9][0-9]*)` other than `-0`.
+fn is_json_int(key: &str) -> bool {
+    let digits = key.strip_prefix('-').unwrap_or(key).as_bytes();
+    match digits {
+        [b'0'] => digits.len() == key.len(),
+        [b'1'..=b'9', rest @ ..] => rest.iter().all(u8::is_ascii_digit),
+        _ => false,
+    }
+}
+
+/// Whether `key` is spelled as a JSON number.
+fn is_json_number(key: &str) -> bool {
+    NumberFloat::from_bytes(key.as_bytes(), false).is_ok()
+}
+
 macro_rules! deserialize_key_parsed {
-    ($method:ident, $visit:ident, $ty:ty) => {
+    ($method:ident, $visit:ident, $ty:ty, $is_json:expr) => {
         fn $method<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-            match self.as_str().parse::<$ty>() {
-                Ok(value) => visitor.$visit(value),
-                Err(_) => self.deserialize_any(visitor),
+            let key = self.as_str();
+            match key.parse::<$ty>() {
+                Ok(value) if $is_json(key) => visitor.$visit(value),
+                _ => self.deserialize_any(visitor),
             }
         }
     };
@@ -550,19 +566,19 @@ impl<'de> de::Deserializer<'de> for MapKeyDeserializer<'_, 'de> {
 
     // parse the key string for primitive targets (e.g. integer keys); fall back to the string on
     // failure so the visitor reports the type error
-    deserialize_key_parsed!(deserialize_bool, visit_bool, bool);
-    deserialize_key_parsed!(deserialize_i8, visit_i8, i8);
-    deserialize_key_parsed!(deserialize_i16, visit_i16, i16);
-    deserialize_key_parsed!(deserialize_i32, visit_i32, i32);
-    deserialize_key_parsed!(deserialize_i64, visit_i64, i64);
-    deserialize_key_parsed!(deserialize_i128, visit_i128, i128);
-    deserialize_key_parsed!(deserialize_u8, visit_u8, u8);
-    deserialize_key_parsed!(deserialize_u16, visit_u16, u16);
-    deserialize_key_parsed!(deserialize_u32, visit_u32, u32);
-    deserialize_key_parsed!(deserialize_u64, visit_u64, u64);
-    deserialize_key_parsed!(deserialize_u128, visit_u128, u128);
-    deserialize_key_parsed!(deserialize_f32, visit_f32, f32);
-    deserialize_key_parsed!(deserialize_f64, visit_f64, f64);
+    deserialize_key_parsed!(deserialize_bool, visit_bool, bool, |_| true);
+    deserialize_key_parsed!(deserialize_i8, visit_i8, i8, is_json_int);
+    deserialize_key_parsed!(deserialize_i16, visit_i16, i16, is_json_int);
+    deserialize_key_parsed!(deserialize_i32, visit_i32, i32, is_json_int);
+    deserialize_key_parsed!(deserialize_i64, visit_i64, i64, is_json_int);
+    deserialize_key_parsed!(deserialize_i128, visit_i128, i128, is_json_int);
+    deserialize_key_parsed!(deserialize_u8, visit_u8, u8, is_json_int);
+    deserialize_key_parsed!(deserialize_u16, visit_u16, u16, is_json_int);
+    deserialize_key_parsed!(deserialize_u32, visit_u32, u32, is_json_int);
+    deserialize_key_parsed!(deserialize_u64, visit_u64, u64, is_json_int);
+    deserialize_key_parsed!(deserialize_u128, visit_u128, u128, is_json_int);
+    deserialize_key_parsed!(deserialize_f32, visit_f32, f32, is_json_number);
+    deserialize_key_parsed!(deserialize_f64, visit_f64, f64, is_json_number);
 
     forward_to_deserialize_any! {
         char str string bytes byte_buf option unit unit_struct newtype_struct
