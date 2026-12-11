@@ -4,7 +4,7 @@ use pyo3::py_format;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyString, PyType};
 
-use crate::Jiter;
+use crate::{Jiter, NumberFloat};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub enum FloatMode {
@@ -50,6 +50,7 @@ impl LosslessFloat {
         let s = Self(raw);
         // check the string is valid by calling `as_float`
         s.__float__()?;
+        NumberFloat::from_bytes(&s.0, true).map_err(|e| PyValueError::new_err(e.description(&s.0)))?;
         Ok(s)
     }
 

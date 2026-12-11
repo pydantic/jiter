@@ -145,3 +145,27 @@ fn test_string_cache_pool() {
         jiter::cache_clear();
     });
 }
+
+/// A `LosslessFloat` holds the bytes of a number and nothing else: whitespace around it, which
+/// the JSON parser would skip, is not part of it.
+#[test]
+fn test_lossless_float_rejects_whitespace() {
+    Python::attach(|py| {
+        let lossless_float = py.get_type::<jiter::LosslessFloat>();
+        for raw in [&b"1.5"[..], b"-1.5e3", b"123", b"NaN", b"-Infinity"] {
+            let f = lossless_float.call1((pyo3::types::PyBytes::new(py, raw),)).unwrap();
+            assert_eq!(f.str().unwrap().to_str().unwrap().as_bytes(), raw);
+        }
+        for raw in [&b" 1.5"[..], b"\n1.5", b"1.5 ", b"1.5\n", b"\t1.5\r\n"] {
+            let e = lossless_float.call1((pyo3::types::PyBytes::new(py, raw),)).unwrap_err();
+            assert!(
+                e.to_string().starts_with("ValueError: invalid number at line"),
+                "{raw:?}: {e}"
+            );
+        }
+        let e = lossless_float
+            .call1((pyo3::types::PyBytes::new(py, b"1.5x"),))
+            .unwrap_err();
+        assert_eq!(e.to_string(), "ValueError: trailing characters at line 1 column 4");
+    });
+}

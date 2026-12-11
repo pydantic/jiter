@@ -305,6 +305,14 @@ def test_json_float_invalid():
         jiter.LosslessFloat(b'123.4x')
 
 
+@pytest.mark.parametrize(
+    'raw', [b' 123.4', b'123.4 ', b'\n123.4', b'123.4\n', b'\t123.4\r\n']
+)
+def test_json_float_whitespace(raw: bytes):
+    with pytest.raises(ValueError, match='invalid number at line'):
+        jiter.LosslessFloat(raw)
+
+
 def test_lossless_floats():
     f = jiter.from_json(b'12.3')
     assert isinstance(f, float)
