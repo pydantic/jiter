@@ -26,6 +26,9 @@ def from_json(
     Arguments:
         json_data: The JSON data to parse
         allow_inf_nan: Whether to allow infinity (`Infinity` an `-Infinity`) and `NaN` values to float fields.
+            A float too large for a `float`, such as `1e400`, is read as infinity when this is True and is an
+            error when it is False. This does not apply in the `'decimal'` and `'lossless-float'` float modes,
+            which do not convert the number to a `float`, or to integers, which are read as `int`.
             Defaults to True.
         cache_mode: cache Python strings to improve performance at the cost of some memory usage
             - True / 'all' - cache all strings

@@ -60,6 +60,26 @@ def test_python_disallow_nan():
         jiter.from_json(b'[NaN]', allow_inf_nan=False)
 
 
+def test_float_overflow():
+    assert jiter.from_json(b'[1e400, -1e400]') == [inf, -inf]
+    with pytest.raises(ValueError, match='number out of range at line 1 column 2'):
+        jiter.from_json(b'[1e400]', allow_inf_nan=False)
+    with pytest.raises(ValueError, match='number out of range at line 1 column 5'):
+        jiter.from_json(b'[1, -1e400]', allow_inf_nan=False)
+    assert jiter.from_json(b'[1e308, 1e-400]', allow_inf_nan=False) == [1e308, 0.0]
+
+
+def test_float_overflow_exact_modes():
+    assert jiter.from_json(
+        b'1e400', allow_inf_nan=False, float_mode='decimal'
+    ) == Decimal('1e400')
+    lossless = jiter.from_json(
+        b'1e400', allow_inf_nan=False, float_mode='lossless-float'
+    )
+    assert bytes(lossless) == b'1e400'
+    assert float(lossless) == inf
+
+
 def test_error():
     with pytest.raises(ValueError, match='EOF while parsing a list at line 1 column 9'):
         jiter.from_json(b'["string"')

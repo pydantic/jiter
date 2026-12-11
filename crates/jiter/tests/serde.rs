@@ -581,7 +581,12 @@ fn big_integers_into_floats() {
         assert_eq!(from_str::<f64>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
         assert_eq!(serde_json::from_str::<f64>(json).unwrap().to_bits(), expected.to_bits());
         let expected: f32 = json.parse().unwrap();
-        assert_eq!(from_str::<f32>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
+        if expected.is_finite() {
+            assert_eq!(from_str::<f32>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
+        } else {
+            assert!(from_str::<f32>(json).is_err(), "{json}");
+            assert!(serde_json::from_str::<f32>(json).is_err(), "{json}");
+        }
         assert_eq!(
             from_str::<Option<f64>>(json).unwrap().map(f64::to_bits),
             Some(json.parse::<f64>().unwrap().to_bits())
@@ -682,13 +687,202 @@ fn non_finite_into_f64_keeps_real_value() {
 }
 
 #[test]
-fn overflow_into_value_no_longer_null() {
-    // 1e400 overflows to inf; into `Value` it becomes a string
-    let v: serde_json::Value = from_str("1e400").unwrap();
-    assert_eq!(v, serde_json::Value::String("Infinity".into()));
-    // into a typed f64 it's the real infinity
-    let f: f64 = from_str("1e400").unwrap();
-    assert!(f.is_infinite());
+fn overflow_rejected_by_default() {
+    for json in ["1e400", "-1e400"] {
+        assert!(serde_json::from_str::<f64>(json).is_err());
+        for err in [
+            from_str::<f64>(json).unwrap_err(),
+            from_str::<serde_json::Value>(json).unwrap_err(),
+        ] {
+            let Error::Syntax(err) = err else {
+                panic!("expected a syntax error, got {err:?}")
+            };
+            assert_eq!(err.error_type, jiter::JsonErrorType::NumberOutOfRange);
+        }
+    }
+}
+
+#[test]
+#[cfg(feature = "num-bigint")]
+fn integer_overflow_rejected_by_default() {
+    for json in ["9".repeat(400), format!("-{}", "9".repeat(400))] {
+        assert!(serde_json::from_str::<f64>(&json).is_err());
+        for err in [
+            from_str::<f64>(&json).unwrap_err(),
+            from_str::<serde_json::Value>(&json).unwrap_err(),
+            from_str::<Vec<serde_json::Value>>(&format!("[1, {json}]")).unwrap_err(),
+        ] {
+            let Error::Syntax(err) = err else {
+                panic!("expected a syntax error, got {err:?}")
+            };
+            assert_eq!(err.error_type, jiter::JsonErrorType::NumberOutOfRange);
+        }
+    }
+    let Error::Syntax(err) = from_str::<Vec<f64>>(&format!("[1, {}]", "9".repeat(400))).unwrap_err() else {
+        panic!("expected a syntax error")
+    };
+    assert_eq!(err.index, 4);
+
+    let finite: f64 = from_str(&"9".repeat(300)).unwrap();
+    assert!(finite.is_finite());
+}
+
+#[test]
+#[cfg(feature = "num-bigint")]
+fn integer_overflow_is_infinity_when_enabled() {
+    let json = "9".repeat(400);
+    assert_eq!(de_value_inf_nan(&json), serde_json::Value::String("Infinity".into()));
+    assert_eq!(
+        de_value_inf_nan(&format!("-{json}")),
+        serde_json::Value::String("-Infinity".into())
+    );
+    assert!(de_f64_inf_nan(&json).is_infinite());
+}
+
+#[test]
+fn f32_overflow_rejected_by_default() {
+    for json in ["1e39", "-1e39", "3.4028236e38", "1.7976931348623157e308"] {
+        assert!(serde_json::from_str::<f32>(json).is_err(), "{json}");
+        for err in [
+            from_str::<f32>(json).unwrap_err(),
+            from_str::<Option<f32>>(json).unwrap_err(),
+            from_str::<Vec<f32>>(&format!("[{json}]")).unwrap_err(),
+        ] {
+            let Error::Syntax(err) = err else {
+                panic!("expected a syntax error, got {err:?}")
+            };
+            assert_eq!(err.error_type, jiter::JsonErrorType::NumberOutOfRange, "{json}");
+        }
+        assert!(from_str::<f64>(json).unwrap().is_finite(), "{json}");
+
+        let mut de = JiterDeserializer::new(json.as_bytes()).with_allow_inf_nan();
+        assert!(f32::deserialize(&mut de).unwrap().is_infinite(), "{json}");
+    }
+
+    for (json, expected) in [
+        ("3.4028235e38", f32::MAX),
+        ("-3.4028235e38", f32::MIN),
+        ("3.40282356e38", f32::MAX),
+        ("1e-50", 0.0),
+        ("16777217", 16_777_216.0),
+    ] {
+        assert_eq!(from_str::<f32>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
+        assert_eq!(
+            serde_json::from_str::<f32>(json).unwrap().to_bits(),
+            expected.to_bits(),
+            "{json}"
+        );
+    }
+}
+
+#[test]
+fn f32_just_below_the_overflow_midpoint() {
+    for json in [
+        "3.4028235677973365e38",
+        "-3.4028235677973365e38",
+        "3.40282356779733661637539395458142568447e38",
+        "340282356779733661637539395458142568447",
+        "340282356779733661637539395458142568447.0",
+        "[340282356779733661637539395458142568447]",
+    ] {
+        let number = json.trim_matches(['[', ']']);
+        if !cfg!(feature = "num-bigint") && !number.contains(['.', 'e']) {
+            continue;
+        }
+        let expected: f32 = number.parse().unwrap();
+        assert!(expected.is_finite(), "{json}");
+        let (jiter, serde) = if json.starts_with('[') {
+            (
+                from_str::<[f32; 1]>(json).unwrap()[0],
+                serde_json::from_str::<[f32; 1]>(json).unwrap()[0],
+            )
+        } else {
+            (
+                from_str::<f32>(json).unwrap(),
+                serde_json::from_str::<f32>(json).unwrap(),
+            )
+        };
+        assert_eq!(jiter.to_bits(), expected.to_bits(), "{json}");
+        assert_eq!(serde.to_bits(), expected.to_bits(), "{json}");
+
+        let mut de = JiterDeserializer::new(number.as_bytes()).with_allow_inf_nan();
+        assert_eq!(
+            f32::deserialize(&mut de).unwrap().to_bits(),
+            expected.to_bits(),
+            "{json}"
+        );
+    }
+
+    for json in ["3.4028235677973367e38", "340282356779733661637539395458142568448"] {
+        assert!(json.parse::<f32>().unwrap().is_infinite(), "{json}");
+        assert!(from_str::<f32>(json).is_err(), "{json}");
+        if !cfg!(feature = "num-bigint") && !json.contains('e') {
+            continue;
+        }
+        let mut de = JiterDeserializer::new(json.as_bytes()).with_allow_inf_nan();
+        assert!(f32::deserialize(&mut de).unwrap().is_infinite(), "{json}");
+    }
+}
+
+#[test]
+fn f32_overflow_in_buffered_formats() {
+    #[derive(Deserialize, Debug)]
+    #[serde(untagged)]
+    enum Untagged {
+        Float(f32),
+    }
+    #[derive(Deserialize, Debug)]
+    struct Inner {
+        x: f32,
+    }
+    #[derive(Deserialize, Debug)]
+    struct Flat {
+        #[serde(flatten)]
+        inner: Inner,
+    }
+
+    let Untagged::Float(untagged) = from_str("1e39").unwrap();
+    assert!(untagged.is_infinite());
+    let flattened: Flat = from_str(r#"{"x": 1e39}"#).unwrap();
+    assert!(flattened.inner.x.is_infinite());
+
+    for err in [
+        from_str::<Untagged>("1e400").unwrap_err(),
+        from_str::<Flat>(r#"{"x": 1e400}"#).unwrap_err(),
+    ] {
+        let Error::Syntax(err) = err else {
+            panic!("expected a syntax error, got {err:?}")
+        };
+        assert_eq!(err.error_type, jiter::JsonErrorType::NumberOutOfRange);
+    }
+}
+
+#[test]
+#[cfg(feature = "num-bigint")]
+fn f32_integer_overflow_rejected_by_default() {
+    let json = "340282366920938463463374607431768211455";
+    assert!(from_str::<f64>(json).unwrap().is_finite());
+    assert!(serde_json::from_str::<f32>(json).is_err());
+    let Error::Syntax(err) = from_str::<f32>(json).unwrap_err() else {
+        panic!("expected a syntax error")
+    };
+    assert_eq!(err.error_type, jiter::JsonErrorType::NumberOutOfRange);
+    assert_eq!(
+        from_str::<f32>("340282346638528859811704183484516925440")
+            .unwrap()
+            .to_bits(),
+        f32::MAX.to_bits()
+    );
+}
+
+#[test]
+fn overflow_is_infinity_when_enabled() {
+    assert_eq!(de_value_inf_nan("1e400"), serde_json::Value::String("Infinity".into()));
+    assert_eq!(
+        de_value_inf_nan("-1e400"),
+        serde_json::Value::String("-Infinity".into())
+    );
+    assert!(de_f64_inf_nan("1e400").is_infinite());
 }
 
 #[test]

@@ -35,7 +35,6 @@ impl<'j> Jiter<'j> {
     ///
     /// # Arguments
     /// - `data`: The JSON data to be parsed.
-    /// - `allow_inf_nan`: Whether to allow `NaN`, `Infinity` and `-Infinity` as numbers.
     pub fn new(data: &'j [u8]) -> Self {
         Self {
             data,
@@ -65,6 +64,8 @@ impl<'j> Jiter<'j> {
         self.tape
     }
 
+    /// Allow `NaN`, `Infinity` and `-Infinity` as numbers, and read numbers too large for an `f64`,
+    /// such as `1e400`, as infinity. Without this they are errors.
     pub fn with_allow_inf_nan(mut self) -> Self {
         self.allow_inf_nan = true;
         self
@@ -271,7 +272,8 @@ impl<'j> Jiter<'j> {
     /// This should be faster than returning the value, useful when you don't care about this value.
     /// Error if it is invalid JSON.
     ///
-    /// *WARNING:* For performance reasons, this method does not check that strings would be valid UTF-8.
+    /// *WARNING:* For performance reasons, this method does not check that strings would be valid UTF-8,
+    /// or that floats fit in an `f64`.
     pub fn next_skip(&mut self) -> JiterResult<()> {
         let peek = self.peek()?;
         self.known_skip(peek)
@@ -402,6 +404,12 @@ impl<'j> Jiter<'j> {
         let actual = match parser2.consume_number::<NumberAny>(first, self.allow_inf_nan) {
             Ok(NumberAny::Int { .. }) => JsonType::Int,
             Ok(NumberAny::Float { .. }) => JsonType::Float,
+            Err(e) if e.error_type == JsonErrorType::NumberOutOfRange => {
+                match self.parser.clone().consume_number::<NumberAny>(first, true) {
+                    Ok(NumberAny::Float { .. }) => JsonType::Float,
+                    _ => return e.into(),
+                }
+            }
             Err(e) => return e.into(),
         };
         JiterError::wrong_type(expected, actual, self.parser.index)

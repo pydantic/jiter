@@ -65,6 +65,12 @@ pub(crate) struct Parser<'j> {
 }
 
 impl<'j> Parser<'j> {
+    /// The input from `start` up to the current position.
+    #[cfg(feature = "serde")]
+    pub fn consumed_since(&self, start: usize) -> &'j [u8] {
+        &self.data[start..self.index]
+    }
+
     pub fn new(data: &'j [u8]) -> Self {
         Self { data, index: 0 }
     }
