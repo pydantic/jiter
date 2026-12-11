@@ -10,9 +10,14 @@
 //!
 //! ## Numbers
 //!
-//! Integers up to `i64`/`u64` deserialize losslessly. Larger integers need the `num-bigint` feature
-//! (on by default): values widen to `i128`/`u128`, falling back to `f64` past `u128`. Without it,
-//! integers outside the `i64` range error with [`JsonErrorType::NumberOutOfRange`].
+//! Integers in the `i64` range deserialize losslessly. Larger integers need the `num-bigint`
+//! feature (on by default): values widen to `u64`, then `i128`/`u128`, falling back to `f64` past
+//! `u128`, and a typed `f64`/`f32` target gets the nearest float. Without it, integers outside the
+//! `i64` range error with [`JsonErrorType::NumberOutOfRange`].
+//!
+//! A `deserialize_any` target sees an integer outside the `i64` and `u64` ranges as an `i128` or
+//! `u128`, which serde's buffered formats (untagged and internally tagged enums, flattened fields)
+//! do not accept.
 //!
 //! Non-finite floats (`NaN`/`Infinity`, enabled via [`JiterDeserializer::with_allow_inf_nan`], or
 //! produced by overflow) reach a typed `f64`/`f32` target as the real value, but a
@@ -197,12 +202,18 @@ impl<'j> JiterDeserializer<'j> {
 
     /// Set the max nesting depth (default [`DEFAULT_RECURSION_LIMIT`]); deeper input errors with
     /// [`JsonErrorType::RecursionLimitExceeded`].
+    ///
+    /// A value that is skipped, such as an unknown field, can nest at most 255 levels below where
+    /// the skip starts, whatever limit is set here.
     pub fn with_recursion_limit(mut self, limit: usize) -> Self {
         self.recursion_limit = Some(limit);
         self
     }
 
     /// Disable the recursion limit; deeply nested input may then overflow the stack.
+    ///
+    /// A value that is skipped, such as an unknown field, can still nest at most 255 levels below
+    /// where the skip starts.
     pub fn disable_recursion_limit(mut self) -> Self {
         self.recursion_limit = None;
         self
@@ -385,6 +396,11 @@ fn deserialize_number<'de, V: Visitor<'de>>(de: &mut JiterDeserializer<'de>, vis
             .parser
             .consume_number::<NumberAny>(peek.into_inner(), de.allow_inf_nan)?
         {
+            #[cfg(feature = "num-bigint")]
+            NumberAny::Int(NumberInt::BigInt(big)) => {
+                use num_traits::ToPrimitive;
+                visitor.visit_f64(big.to_f64().unwrap_or(f64::NAN))
+            }
             NumberAny::Int(int) => visit_int(int, visitor),
             NumberAny::Float(f) => visitor.visit_f64(f),
         }
@@ -422,7 +438,9 @@ fn visit_int<'de, V: Visitor<'de>>(int: NumberInt, visitor: V) -> Result<V::Valu
         #[cfg(feature = "num-bigint")]
         NumberInt::BigInt(big) => {
             use num_traits::ToPrimitive;
-            if let Some(i) = big.to_i128() {
+            if let Some(u) = big.to_u64() {
+                visitor.visit_u64(u)
+            } else if let Some(i) = big.to_i128() {
                 visitor.visit_i128(i)
             } else if let Some(u) = big.to_u128() {
                 visitor.visit_u128(u)
@@ -620,8 +638,20 @@ impl<'de> de::Deserializer<'de> for MapKeyDeserializer<'_, 'de> {
     deserialize_key_parsed!(deserialize_f32, visit_f32, f32, is_finite_json_number);
     deserialize_key_parsed!(deserialize_f64, visit_f64, f64, is_finite_json_number);
 
+    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        visitor.visit_some(self)
+    }
+
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        visitor.visit_newtype_struct(self)
+    }
+
     forward_to_deserialize_any! {
-        char str string bytes byte_buf option unit unit_struct newtype_struct
+        char str string bytes byte_buf unit unit_struct
         seq tuple tuple_struct map struct identifier ignored_any
     }
 }
