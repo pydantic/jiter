@@ -2232,3 +2232,18 @@ fn jiter_with_tape_reuses_buffer() {
     jiter.finish().unwrap();
     assert_eq!(jiter.into_tape().capacity(), 64);
 }
+
+/// `TrailingStrings` keeps what there is of a string the input ends inside; a string that is
+/// closed still has to be valid UTF-8.
+#[test]
+fn test_trailing_strings_checks_closed_strings() {
+    let mode = jiter::PartialMode::TrailingStrings;
+    let e = JsonValue::parse_with_config(b"{\"role\": \"admin\xf0\x9f\", \"b\": 1}", false, mode).unwrap_err();
+    assert_eq!(e.error_type, JsonErrorType::InvalidUnicodeCodePoint);
+    let e = JsonValue::parse_with_config(b"[\"\\nadmin\xf0\x9f\", 1]", false, mode).unwrap_err();
+    assert_eq!(e.error_type, JsonErrorType::InvalidUnicodeCodePoint);
+
+    let v = JsonValue::parse_with_config(b"{\"b\": 1, \"role\": \"admin\xf0\x9f", false, mode).unwrap();
+    let expected = JsonValue::parse(br#"{"b": 1, "role": "admin"}"#, false).unwrap();
+    assert_eq!(v, expected);
+}
