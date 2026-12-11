@@ -399,7 +399,7 @@ impl<'de> de::Deserializer<'de> for &mut JiterDeserializer<'de> {
 fn deserialize_number<'de, V: Visitor<'de>>(
     de: &mut JiterDeserializer<'de>,
     visitor: V,
-    fits: fn(f64) -> bool,
+    fits: impl Fn(f64) -> bool,
 ) -> Result<V::Value, Error> {
     let peek = de.parser.peek()?;
     if peek.is_num() {
