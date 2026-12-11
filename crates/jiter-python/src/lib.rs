@@ -1,5 +1,7 @@
 use std::sync::OnceLock;
 
+mod dumps;
+
 pub fn get_jiter_version() -> &'static str {
     static JITER_VERSION: OnceLock<String> = OnceLock::new();
 
@@ -18,6 +20,7 @@ pub fn get_jiter_version() -> &'static str {
 #[pyo3(name = "jiter")]
 mod jiter_python {
     use pyo3::prelude::*;
+    use pyo3::types::PyBytes;
 
     use jiter::{FloatMode, LosslessFloat, PartialMode, PythonParse, StringCacheMode, map_json_error};
 
@@ -57,6 +60,16 @@ mod jiter_python {
             .map_err(|e| map_json_error(json_data, &e))
     }
 
+    #[pyfunction(signature = (value, /, *, indent=None, allow_inf_nan=true))]
+    pub fn to_json<'py>(
+        py: Python<'py>,
+        value: &Bound<'py, PyAny>,
+        indent: Option<usize>,
+        allow_inf_nan: bool,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        crate::dumps::to_json(py, value, indent, allow_inf_nan)
+    }
+
     #[pyfunction]
     pub fn cache_clear() {
         jiter::cache_clear();
@@ -72,6 +85,7 @@ mod jiter_python {
         m.add("__version__", get_jiter_version())?;
         m.add_class::<LosslessFloat>()?;
         m.add("loads", m.getattr("from_json")?)?;
+        m.add("dumps", m.getattr("to_json")?)?;
         Ok(())
     }
 }

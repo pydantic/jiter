@@ -1,6 +1,8 @@
+import enum
 import gc
 import json
 import sys
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from math import inf
@@ -461,3 +463,165 @@ def test_loads_alias():
     assert jiter.loads is jiter.from_json
     assert jiter.loads(b'{"a": [1, 2.5, null]}') == {'a': [1, 2.5, None]}
     assert jiter.loads(b'["foo', partial_mode='trailing-strings') == ['foo']
+
+
+def test_dumps_alias():
+    assert jiter.dumps is jiter.to_json
+
+
+@pytest.mark.parametrize(
+    'value,expected',
+    [
+        (None, b'null'),
+        (True, b'true'),
+        (False, b'false'),
+        (0, b'0'),
+        (-(2**63), b'-9223372036854775808'),
+        (2**64, b'18446744073709551616'),
+        (-(10**40), b'-' + b'1' + b'0' * 40),
+        (1.0, b'1.0'),
+        (0.1, b'0.1'),
+        (-0.0, b'-0.0'),
+        ('', b'""'),
+        ('h\u00e9llo "q"\n\x00', 'h\u00e9llo \\"q\\"\\n\\u0000'.join('""').encode()),
+        ('\U0001f600', b'"\xf0\x9f\x98\x80"'),
+        ([], b'[]'),
+        ({}, b'{}'),
+        ([1, [2, (3, 4)], {}], b'[1,[2,[3,4]],{}]'),
+        ({'a': 1, 'b': [None, 'c']}, b'{"a":1,"b":[null,"c"]}'),
+        (
+            {1: 1, 2**70: 2, None: 3, 1.5: 4, False: 5},
+            b'{"1":1,"1180591620717411303424":2,"null":3,"1.5":4,"false":5}',
+        ),
+        (Decimal('1.10'), b'1.10'),
+        (
+            Decimal('1.000000000000000000000000000001'),
+            b'1.000000000000000000000000000001',
+        ),
+        (
+            jiter.LosslessFloat(b'1.000000000000000000000000000001'),
+            b'1.000000000000000000000000000001',
+        ),
+    ],
+)
+def test_to_json(value: Any, expected: bytes):
+    assert jiter.to_json(value) == expected
+
+
+def test_to_json_subclasses():
+    class Repr(int):
+        def __repr__(self):
+            return 'junk'
+
+        __str__ = __repr__
+
+    class IntEnum(enum.IntEnum):
+        A = 1
+
+    class StrEnum(str, enum.Enum):
+        A = 'a'
+
+    value = [
+        Repr(5),
+        Repr(2**80),
+        IntEnum.A,
+        StrEnum.A,
+        OrderedDict(a=1),
+        {Repr(2**80): IntEnum.A},
+    ]
+    expected = (
+        b'[5,1208925819614629174706176,1,"a",{"a":1},{"1208925819614629174706176":1}]'
+    )
+    assert jiter.to_json(value) == expected
+
+
+@pytest.mark.parametrize('json_data', JITER_BENCH_DATAS)
+def test_to_json_round_trip(json_data: bytes):
+    value = jiter.from_json(json_data)
+    assert jiter.from_json(jiter.to_json(value)) == value
+    assert jiter.to_json(value, indent=2).decode() == json.dumps(
+        value, indent=2, ensure_ascii=False
+    )
+
+    lossless = jiter.from_json(json_data, float_mode='lossless-float')
+    assert jiter.from_json(jiter.to_json(lossless)) == value
+
+
+def test_to_json_indent():
+    value = {'a': [1, {'b': []}], 'c': {}}
+    assert jiter.to_json(value, indent=2).decode() == (
+        '{\n  "a": [\n    1,\n    {\n      "b": []\n    }\n  ],\n  "c": {}\n}'
+    )
+    assert jiter.to_json([1, 2], indent=0) == b'[\n1,\n2\n]'
+    with pytest.raises(OverflowError):
+        jiter.to_json(value, indent=-1)
+
+
+def test_to_json_inf_nan():
+    value = [
+        inf,
+        -inf,
+        float('nan'),
+        None,
+        Decimal('NaN'),
+        Decimal('-Infinity'),
+        {inf: 1},
+    ]
+    json_data = jiter.to_json(value)
+    assert json_data == b'[Infinity,-Infinity,NaN,null,NaN,-Infinity,{"Infinity":1}]'
+    assert jiter.to_json([float('nan')], indent=1) == b'[\n NaN\n]'
+    assert jiter.from_json(json_data)[:4] == [inf, -inf, IsFloatNan(), None]
+
+    lossless = jiter.from_json(b'[NaN, -Infinity]', float_mode='lossless-float')
+    assert jiter.to_json(lossless) == b'[NaN,-Infinity]'
+
+
+@pytest.mark.parametrize(
+    'value,repr_',
+    [
+        (inf, 'inf'),
+        (-inf, '-inf'),
+        (float('nan'), 'nan'),
+        ([1, {'a': inf}], 'inf'),
+        ({float('nan'): 1}, 'nan'),
+        (Decimal('Infinity'), 'inf'),
+    ],
+)
+def test_to_json_inf_nan_disallowed(value: Any, repr_: str):
+    with pytest.raises(
+        ValueError, match=f'^Out of range float values are not JSON compliant: {repr_}$'
+    ):
+        jiter.to_json(value, allow_inf_nan=False)
+
+
+@pytest.mark.parametrize(
+    'value,exc_type,message',
+    [
+        (object(), TypeError, 'Object of type object is not JSON serializable'),
+        ([1, {2, 3}], TypeError, 'Object of type set is not JSON serializable'),
+        ({'a': b'x'}, TypeError, 'Object of type bytes is not JSON serializable'),
+        ({(1,): 1}, TypeError, 'keys must be str, int, float, bool or None, not tuple'),
+        (Decimal('sNaN'), ValueError, '"sNaN" is not a JSON number'),
+        ('\ud800', UnicodeEncodeError, 'surrogates not allowed'),
+    ],
+)
+def test_to_json_errors(value: Any, exc_type: type[Exception], message: str):
+    with pytest.raises(exc_type, match=message):
+        jiter.to_json(value)
+
+
+def test_to_json_recursion():
+    nested: Any = 1
+    for _ in range(200):
+        nested = [nested]
+    json_data = jiter.to_json(nested)
+    assert json_data == b'[' * 200 + b'1' + b']' * 200
+    assert jiter.from_json(json_data) == nested
+
+    with pytest.raises(RecursionError, match='nested more than 200 deep'):
+        jiter.to_json({'a': nested})
+
+    circular: list[Any] = []
+    circular.append(circular)
+    with pytest.raises(RecursionError, match='nested more than 200 deep'):
+        jiter.to_json(circular)
