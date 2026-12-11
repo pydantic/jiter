@@ -12,9 +12,14 @@ fn errors_equal(value_error: &JsonError, jiter_error: &JiterError) {
     assert_eq!(value_error.index, jiter_error.index);
 }
 
-fn float_overflow(json_data: &[u8], json_error: &JsonError) -> bool {
-    json_error.error_type == JsonErrorType::NumberOutOfRange
-        && JsonValue::parse(json_data, true).err().as_ref() != Some(json_error)
+/// For input that fails only because a float overflows, the result of parsing it with
+/// `allow_inf_nan` on, which skipping with `allow_inf_nan` on has to match.
+fn float_overflow<'j>(json_data: &'j [u8], json_error: &JsonError) -> Option<Result<JsonValue<'j>, JsonError>> {
+    if json_error.error_type != JsonErrorType::NumberOutOfRange {
+        return None;
+    }
+    let parsed = JsonValue::parse(json_data, true);
+    (parsed.as_ref().err() != Some(json_error)).then_some(parsed)
 }
 
 fuzz_target!(|json: String| {
@@ -25,16 +30,17 @@ fuzz_target!(|json: String| {
             jiter.next_skip().unwrap();
             jiter.finish().unwrap();
         }
-        Err(json_error) if float_overflow(json_data, &json_error) => {
-            let mut jiter = Jiter::new(json_data).with_allow_inf_nan();
-            let skipped = jiter.next_skip().and_then(|()| jiter.finish());
-            match (JsonValue::parse(json_data, true), skipped) {
-                (Ok(_), Ok(())) => {}
-                (Err(json_error), Err(jiter_error)) => errors_equal(&json_error, &jiter_error),
-                (parsed, skipped) => panic!("parse and skip disagree: {parsed:?} {skipped:?}"),
-            }
-        }
         Err(json_error) => {
+            if let Some(parsed) = float_overflow(json_data, &json_error) {
+                let mut jiter = Jiter::new(json_data).with_allow_inf_nan();
+                let skipped = jiter.next_skip().and_then(|()| jiter.finish());
+                match (parsed, skipped) {
+                    (Ok(_), Ok(())) => {}
+                    (Err(json_error), Err(jiter_error)) => errors_equal(&json_error, &jiter_error),
+                    (parsed, skipped) => panic!("parse and skip disagree: {parsed:?} {skipped:?}"),
+                }
+                return;
+            }
             let mut jiter = Jiter::new(json_data);
             let jiter_error = match jiter.next_skip() {
                 Ok(_) => jiter.finish().unwrap_err(),
