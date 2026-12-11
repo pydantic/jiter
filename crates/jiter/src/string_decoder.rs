@@ -123,7 +123,7 @@ where
 
         match decode_string_chunk(data, start, true, allow_partial)? {
             (StringChunk::StringEnd, ascii_only, index) => {
-                let s = to_str(&data[start..index], ascii_only, start, allow_partial)?;
+                let s = to_str(&data[start..index], ascii_only, start, index == data.len())?;
                 // SAFETY: `ascii_only` tracks whether the decoded string contains only ASCII.
                 Ok((unsafe { StringOutput::data(s, ascii_only) }, index + 1))
             }
@@ -193,7 +193,7 @@ fn decode_to_tape<'t, 'j>(
             (StringChunk::StringEnd, ascii_only, new_index) => {
                 tape.extend_from_slice(&data[index..new_index]);
                 index = new_index + 1;
-                let s = to_str(tape, ascii_only, start, allow_partial)?;
+                let s = to_str(tape, ascii_only, start, new_index == data.len())?;
                 // SAFETY: `ascii_only` tracks whether the decoded string contains only ASCII.
                 return Ok((unsafe { StringOutput::tape(s, ascii_only) }, index));
             }
@@ -326,6 +326,70 @@ where
             } else {
                 return json_err!(EofWhileParsingString, index);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// String bodies built from the pieces the decoder treats differently, long enough to cross
+    /// the 16-byte SIMD chunks: ASCII runs, multi-byte characters, escapes, raw bytes that may
+    /// not be UTF-8, and quotes.
+    fn string_soup() -> impl Strategy<Value = Vec<u8>> {
+        let piece = prop_oneof![
+            8 => r"[ -!#-\[\]-~]{0,20}".prop_map(String::into_bytes),
+            3 => prop::sample::select(vec!["é", "€", "😀", "\u{7f}"]).prop_map(|s| s.as_bytes().to_vec()),
+            3 => prop::sample::select(vec![
+                "\\n", "\\\"", "\\\\", "\\/", "\\u0041", "\\u00e9", "\\u20ac", "\\ud83d\\ude00", "\\ud83d", "\\ude00",
+                "\\u12", "\\x", "\\",
+            ])
+            .prop_map(|s| s.as_bytes().to_vec()),
+            2 => prop::collection::vec(0x80u8.., 1..4),
+            1 => prop::collection::vec(any::<u8>(), 1..3),
+            2 => Just(b"\"".to_vec()),
+        ];
+        prop::collection::vec(piece, 0..12).prop_map(|pieces| {
+            let mut data = vec![b'"'];
+            data.extend(pieces.into_iter().flatten());
+            data
+        })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(8192))]
+
+        /// What the `unsafe` users of [`StringOutput`] rely on: the output is UTF-8, it is ASCII
+        /// whenever it says so, and a closed string is the one serde_json reads.
+        #[test]
+        fn output_upholds_its_invariants(data in string_soup(), allow_partial in any::<bool>()) {
+            let mut tape = Tape::default();
+            if let Ok((output, end)) = StringDecoder::decode(&data, 0, &mut tape, allow_partial) {
+                let s = output.as_str();
+                prop_assert!(from_utf8(s.as_bytes()).is_ok());
+                prop_assert!(!output.ascii_only() || s.is_ascii());
+                if end < data.len() || !allow_partial {
+                    let expected: String = serde_json::from_slice(&data[..end]).unwrap();
+                    prop_assert_eq!(s, expected);
+                }
+            }
+        }
+    }
+
+    /// Only a string cut short by the end of the input may lose an incomplete UTF-8 sequence; one
+    /// that is closed has to be valid as it stands.
+    #[test]
+    fn closed_string_keeps_its_utf8_check() {
+        let mut tape = Tape::default();
+        for data in [&b"\"admin\xf0\x9f\""[..], b"\"\\nadmin\xf0\x9f\""] {
+            let e = StringDecoder::decode(data, 0, &mut tape, true).unwrap_err();
+            assert_eq!(e.error_type, JsonErrorType::InvalidUnicodeCodePoint);
+        }
+        for (data, expected) in [(&b"\"admin\xf0\x9f"[..], "admin"), (b"\"\\nadmin\xf0\x9f", "\nadmin")] {
+            let (output, _) = StringDecoder::decode(data, 0, &mut tape, true).unwrap();
+            assert_eq!(output.as_str(), expected);
         }
     }
 }
