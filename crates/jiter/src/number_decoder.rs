@@ -122,10 +122,10 @@ impl AbstractNumberDecoder for NumberFloat {
 #[inline(always)]
 fn parse_json_float(data: &[u8], start: usize, allow_inf_nan: bool) -> JsonResult<(f64, usize)> {
     let options = ParseFloatOptions::new();
-    if let Ok((float, index)) = f64::from_lexical_partial_with_options::<JSON>(&data[start..], &options) {
-        Ok((float, index + start))
-    } else {
-        float_error(data, start, allow_inf_nan)
+    match f64::from_lexical_partial_with_options::<JSON>(&data[start..], &options) {
+        Ok((float, _)) if float.is_infinite() && !allow_inf_nan => json_err!(NumberOutOfRange, start),
+        Ok((float, index)) => Ok((float, index + start)),
+        Err(_) => float_error(data, start, allow_inf_nan),
     }
 }
 

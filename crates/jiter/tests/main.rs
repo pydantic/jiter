@@ -2083,7 +2083,8 @@ fn test_partial_medium_response() {
 /// through both the `NumberAny` (`next_number`) and `NumberFloat` (`next_float`) decoders.
 fn check_float_bits(json: &str) {
     let expected: f64 = json.parse().unwrap();
-    let NumberAny::Float(any) = Jiter::new(json.as_bytes()).next_number().unwrap() else {
+    let jiter = || Jiter::new(json.as_bytes()).with_allow_inf_nan();
+    let NumberAny::Float(any) = jiter().next_number().unwrap() else {
         panic!("{json}: expected a float");
     };
     assert_eq!(
@@ -2091,12 +2092,52 @@ fn check_float_bits(json: &str) {
         expected.to_bits(),
         "{json}: next_number {any} != std {expected}"
     );
-    let float = Jiter::new(json.as_bytes()).next_float().unwrap();
+    let float = jiter().next_float().unwrap();
     assert_eq!(
         float.to_bits(),
         expected.to_bits(),
         "{json}: next_float {float} != std {expected}"
     );
+}
+
+#[test]
+fn float_overflow_needs_allow_inf_nan() {
+    for (json, expected) in [
+        ("1e309", f64::INFINITY),
+        ("-1e309", f64::NEG_INFINITY),
+        ("1.7976931348623159e308", f64::INFINITY),
+        ("123456789e999999999999999999", f64::INFINITY),
+        ("-0.1e400", f64::NEG_INFINITY),
+    ] {
+        let data = json.as_bytes();
+        let start = 0;
+
+        let e = Jiter::new(data).next_number().unwrap_err();
+        assert_eq!(e.error_type, JiterErrorType::JsonError(JsonErrorType::NumberOutOfRange));
+        assert_eq!(e.index, start, "{json}");
+        let e = Jiter::new(data).next_float().unwrap_err();
+        assert_eq!(e.error_type, JiterErrorType::JsonError(JsonErrorType::NumberOutOfRange));
+        let e = JsonValue::parse(data, false).unwrap_err();
+        assert_eq!(e.error_type, JsonErrorType::NumberOutOfRange, "{json}");
+        let nested = format!("[1, {json}]");
+        let e = JsonValue::parse(nested.as_bytes(), false).unwrap_err();
+        assert_eq!(e.error_type, JsonErrorType::NumberOutOfRange);
+        assert_eq!(e.index, 4, "{json}");
+        assert!(NumberFloat::from_bytes(data, false).is_err(), "{json}");
+
+        let mut jiter = Jiter::new(data).with_allow_inf_nan();
+        assert_eq!(jiter.next_number().unwrap(), NumberAny::Float(expected), "{json}");
+        assert_eq!(Jiter::new(data).with_allow_inf_nan().next_float().unwrap(), expected);
+        assert_eq!(JsonValue::parse(data, true).unwrap(), JsonValue::Float(expected));
+
+        assert_eq!(Jiter::new(data).next_number_bytes().unwrap(), data, "{json}");
+        Jiter::new(data).next_skip().unwrap();
+    }
+
+    for json in ["1e308", "-1.7976931348623157e308", "1e-400", "0e999999999999999999"] {
+        let value = JsonValue::parse(json.as_bytes(), false).unwrap();
+        assert!(matches!(value, JsonValue::Float(f) if f.is_finite()), "{json}");
+    }
 }
 
 #[test]

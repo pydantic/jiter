@@ -1,6 +1,6 @@
 #![no_main]
 
-use jiter::{Jiter, JiterError, JiterErrorType, JsonError, JsonValue};
+use jiter::{Jiter, JiterError, JiterErrorType, JsonError, JsonErrorType, JsonValue};
 
 use libfuzzer_sys::fuzz_target;
 fn errors_equal(value_error: &JsonError, jiter_error: &JiterError) {
@@ -12,6 +12,11 @@ fn errors_equal(value_error: &JsonError, jiter_error: &JiterError) {
     assert_eq!(value_error.index, jiter_error.index);
 }
 
+fn float_overflow(json_data: &[u8], json_error: &JsonError) -> bool {
+    json_error.error_type == JsonErrorType::NumberOutOfRange
+        && JsonValue::parse(json_data, true).err().as_ref() != Some(json_error)
+}
+
 fuzz_target!(|json: String| {
     let json_data = json.as_bytes();
     match JsonValue::parse(json_data, false) {
@@ -20,6 +25,7 @@ fuzz_target!(|json: String| {
             jiter.next_skip().unwrap();
             jiter.finish().unwrap();
         }
+        Err(json_error) if float_overflow(json_data, &json_error) => {}
         Err(json_error) => {
             let mut jiter = Jiter::new(json_data);
             let jiter_error = match jiter.next_skip() {

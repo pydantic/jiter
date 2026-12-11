@@ -14,10 +14,11 @@
 //! (on by default): values widen to `i128`/`u128`, falling back to `f64` past `u128`. Without it,
 //! integers outside the `i64` range error with [`JsonErrorType::NumberOutOfRange`].
 //!
-//! Non-finite floats (`NaN`/`Infinity`, enabled via [`JiterDeserializer::with_allow_inf_nan`], or
-//! produced by overflow) reach a typed `f64`/`f32` target as the real value, but a
-//! `deserialize_any` target (which can't hold them) receives the canonical string
-//! `"NaN"`/`"Infinity"`/`"-Infinity"`.
+//! Non-finite floats are an error unless enabled via [`JiterDeserializer::with_allow_inf_nan`]:
+//! that covers `NaN`/`Infinity` and numbers too large for an `f64`, such as `1e400`, which error
+//! with [`JsonErrorType::NumberOutOfRange`]. When enabled they reach a typed `f64`/`f32` target as
+//! the real value, but a `deserialize_any` target (which can't hold them) receives the canonical
+//! string `"NaN"`/`"Infinity"`/`"-Infinity"`.
 //!
 //! ```rust
 //! use serde::Deserialize;
@@ -189,7 +190,8 @@ impl<'j> JiterDeserializer<'j> {
         }
     }
 
-    /// Allow `NaN`, `Infinity` and `-Infinity` in numbers (off by default).
+    /// Allow `NaN`, `Infinity` and `-Infinity` in numbers, and numbers too large for an `f64` as
+    /// infinity (off by default).
     pub fn with_allow_inf_nan(mut self) -> Self {
         self.allow_inf_nan = true;
         self

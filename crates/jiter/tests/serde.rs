@@ -398,13 +398,29 @@ fn non_finite_into_f64_keeps_real_value() {
 }
 
 #[test]
-fn overflow_into_value_no_longer_null() {
-    // 1e400 overflows to inf; into `Value` it becomes a string
-    let v: serde_json::Value = from_str("1e400").unwrap();
-    assert_eq!(v, serde_json::Value::String("Infinity".into()));
-    // into a typed f64 it's the real infinity
-    let f: f64 = from_str("1e400").unwrap();
-    assert!(f.is_infinite());
+fn overflow_rejected_by_default() {
+    for json in ["1e400", "-1e400"] {
+        assert!(serde_json::from_str::<f64>(json).is_err());
+        for err in [
+            from_str::<f64>(json).unwrap_err(),
+            from_str::<serde_json::Value>(json).unwrap_err(),
+        ] {
+            let Error::Syntax(err) = err else {
+                panic!("expected a syntax error, got {err:?}")
+            };
+            assert_eq!(err.error_type, jiter::JsonErrorType::NumberOutOfRange);
+        }
+    }
+}
+
+#[test]
+fn overflow_is_infinity_when_enabled() {
+    assert_eq!(de_value_inf_nan("1e400"), serde_json::Value::String("Infinity".into()));
+    assert_eq!(
+        de_value_inf_nan("-1e400"),
+        serde_json::Value::String("-Infinity".into())
+    );
+    assert!(de_f64_inf_nan("1e400").is_infinite());
 }
 
 #[test]
