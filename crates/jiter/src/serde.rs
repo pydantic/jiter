@@ -531,7 +531,9 @@ impl<'de> MapAccess<'de> for &mut JiterMapAccess<'_, 'de> {
     }
 
     fn next_value_seed<V: de::DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, Self::Error> {
-        self.pending_value = false;
+        if !std::mem::take(&mut self.pending_value) {
+            return Err(de::Error::custom("map value requested without a key"));
+        }
         seed.deserialize(&mut *self.de)
     }
 }

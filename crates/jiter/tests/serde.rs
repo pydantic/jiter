@@ -352,6 +352,40 @@ impl<'de> Deserialize<'de> for Keys {
     }
 }
 
+#[derive(Debug, PartialEq)]
+struct TwoValues(i64, Option<i64>);
+
+impl<'de> Deserialize<'de> for TwoValues {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TwoValuesVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for TwoValuesVisitor {
+            type Value = TwoValues;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a map")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<TwoValues, A::Error> {
+                let _: Option<String> = map.next_key()?;
+                let first = map.next_value()?;
+                Ok(TwoValues(first, map.next_value().ok()))
+            }
+        }
+
+        deserializer.deserialize_map(TwoValuesVisitor)
+    }
+}
+
+#[test]
+fn object_value_needs_a_key() {
+    assert_eq!(from_str::<TwoValues>(r#"{"a": 1}"#).unwrap(), TwoValues(1, None));
+    for invalid in [r#"{"a": 1 2}"#, r#"{"a": 1 2, "b": 3}"#, r#"{"a": 1, 2}"#] {
+        let err = from_str::<TwoValues>(invalid).unwrap_err();
+        assert!(matches!(err, Error::Syntax(_)), "{invalid}: {err:?}");
+    }
+}
+
 #[test]
 fn unread_object_values_rejected() {
     let keys = |keys: &[&str]| Keys(keys.iter().map(|&k| k.to_owned()).collect());
