@@ -522,3 +522,124 @@ proptest! {
         );
     }
 }
+
+/// A number in a map key is read by the JSON grammar, as serde_json reads it, so two keys that
+/// are different strings only become the same key when they are the same JSON number.
+#[test]
+fn numeric_map_keys_follow_the_json_grammar() {
+    macro_rules! check {
+        ($ty:ty, $key:expr) => {{
+            let json = format!(r#"{{"{}": true}}"#, $key);
+            let jiter: Option<Vec<($ty, bool)>> = from_str(&json)
+                .ok()
+                .map(|m: BTreeMap<Key<$ty>, bool>| m.into_iter().map(|(k, v)| (k.0, v)).collect());
+            let serde: Option<Vec<($ty, bool)>> = serde_json::from_str(&json)
+                .ok()
+                .map(|m: BTreeMap<Key<$ty>, bool>| m.into_iter().map(|(k, v)| (k.0, v)).collect());
+            assert_eq!(jiter, serde, "{} as {}", json, stringify!($ty));
+            jiter.is_some()
+        }};
+    }
+    let valid = "0|1|-1|7|42|255|256|-128|-129|65536|18446744073709551615|18446744073709551616";
+    let not_integers = "1.0|1e0|0.5|-0.5|1.5e3|1E-2";
+    let not_json = "01|001|+1|+0|-01|00||-|+| 1|1 |1_0|0x1|.5|5.|+1.5|01.5|1e|1e+|1.5f";
+    let not_finite = "NaN|nan|inf|-inf|infinity|Infinity|-Infinity|1e999|-1e999|2e999|1e39|-1e39|1e-999";
+    let bounds = [
+        i128::from(i16::MIN) - 1,
+        i128::from(i16::MIN),
+        i128::from(u16::MAX),
+        i128::from(u16::MAX) + 1,
+        i128::from(i32::MIN) - 1,
+        i128::from(i32::MIN),
+        i128::from(u32::MAX),
+        i128::from(u32::MAX) + 1,
+        i128::from(i64::MIN) - 1,
+        i128::from(i64::MIN),
+        i128::from(i64::MAX),
+        i128::from(i64::MAX) + 1,
+        i128::MIN,
+        i128::MAX,
+    ]
+    .map(|bound| bound.to_string())
+    .join("|");
+    let wide = format!(
+        "{}|{}0|-{}0|{}|1{}",
+        u128::MAX,
+        u128::MAX,
+        i128::MAX,
+        "9".repeat(400),
+        "0".repeat(5000)
+    );
+    let keys = [valid, &bounds, &wide, not_integers, not_json, not_finite].join("|");
+    let mut accepted = 0;
+    for key in keys.split('|') {
+        accepted += usize::from(check!(u8, key));
+        accepted += usize::from(check!(i8, key));
+        accepted += usize::from(check!(u16, key));
+        accepted += usize::from(check!(i16, key));
+        accepted += usize::from(check!(u32, key));
+        accepted += usize::from(check!(i32, key));
+        accepted += usize::from(check!(u64, key));
+        accepted += usize::from(check!(i64, key));
+        accepted += usize::from(check!(u128, key));
+        accepted += usize::from(check!(i128, key));
+        accepted += usize::from(check!(f64, key));
+        accepted += usize::from(check!(f32, key));
+    }
+    assert!(accepted > 200, "{accepted}");
+
+    // an escape is decoded first, the key is the same string either way; serde_json refuses it
+    assert_eq!(
+        from_str::<BTreeMap<u8, bool>>(r#"{"\u0031": true}"#).unwrap(),
+        BTreeMap::from([(1, true)])
+    );
+    // serde_json takes `-0` as an `i128` key but not as any narrower integer; here it is never one
+    assert!(from_str::<BTreeMap<i64, bool>>(r#"{"-0": true}"#).is_err());
+    assert!(from_str::<BTreeMap<i128, bool>>(r#"{"-0": true}"#).is_err());
+    assert!(from_str::<BTreeMap<Key<f64>, bool>>(r#"{"-0": true}"#).is_ok());
+
+    // `with_allow_inf_nan` is for number tokens, a key that is not finite stays refused with it
+    for key in not_finite.split('|') {
+        let json = format!(r#"{{"{key}": true}}"#);
+        let mut de = JiterDeserializer::new(json.as_bytes()).with_allow_inf_nan();
+        let f64_keys = BTreeMap::<Key<f64>, bool>::deserialize(&mut de);
+        let mut de = JiterDeserializer::new(json.as_bytes()).with_allow_inf_nan();
+        let f32_keys = BTreeMap::<Key<f32>, bool>::deserialize(&mut de);
+        if key == "1e-999" {
+            assert_eq!(f64_keys.unwrap().into_keys().next().unwrap().0, 0.0);
+            assert_eq!(f32_keys.unwrap().into_keys().next().unwrap().0, 0.0);
+        } else if key.ends_with("e39") {
+            assert!(f64_keys.is_ok(), "{json}");
+            assert!(f32_keys.is_err(), "{json}");
+        } else {
+            assert!(f64_keys.is_err(), "{json}");
+            assert!(f32_keys.is_err(), "{json}");
+        }
+    }
+
+    let e = from_str::<BTreeMap<u32, String>>(r#"{"1": "user", "01": "admin"}"#).unwrap_err();
+    assert_eq!(e.to_string(), r#"invalid type: string "01", expected u32 at index 19"#);
+}
+
+#[derive(PartialEq, Debug)]
+struct Key<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Key<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        T::deserialize(deserializer).map(Key)
+    }
+}
+
+impl<T: PartialOrd> Eq for Key<T> {}
+
+impl<T: PartialOrd> PartialOrd for Key<T> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<T: PartialOrd> Ord for Key<T> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0.partial_cmp(&other.0).unwrap()
+    }
+}
