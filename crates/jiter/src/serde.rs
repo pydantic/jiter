@@ -282,6 +282,7 @@ impl<'de> de::Deserializer<'de> for &mut JiterDeserializer<'de> {
                     de: &mut *self,
                     first: true,
                     ended: false,
+                    pending_value: false,
                 };
                 let value = visitor.visit_map(&mut map)?;
                 map.finish()?;
@@ -484,25 +485,30 @@ struct JiterMapAccess<'a, 'de> {
     first: bool,
     /// `true` once the closing `}` has been consumed.
     ended: bool,
+    /// `true` while a key has been read and its value has not.
+    pending_value: bool,
 }
 
 impl<'de> JiterMapAccess<'_, 'de> {
     /// The next key, with its colon consumed, or `None` (consuming `}`) at the end.
     fn step(&mut self) -> Result<Option<StringOutput<'_, 'de>>, Error> {
+        if std::mem::take(&mut self.pending_value) {
+            <de::IgnoredAny as de::Deserialize>::deserialize(&mut *self.de)?;
+        }
         let output = if std::mem::take(&mut self.first) {
             self.de.parser.object_first::<StringDecoder>(&mut self.de.tape)?
         } else {
             self.de.parser.object_step::<StringDecoder>(&mut self.de.tape)?
         };
-        if output.is_none() {
-            self.ended = true;
-        }
+        self.ended = output.is_none();
+        self.pending_value = output.is_some();
         Ok(output)
     }
 
-    /// Consume `}`; error if members remain (the visitor took fewer than the object holds).
+    /// Consume `}`; error if a value or members remain (the visitor took fewer than the object holds).
     fn finish(&mut self) -> Result<(), Error> {
-        if !self.ended && self.step()?.is_some() {
+        let unread_value = self.pending_value;
+        if !self.ended && (self.step()?.is_some() || unread_value) {
             return Err(Error::Syntax(JsonError::new(
                 JsonErrorType::TrailingCharacters,
                 self.de.parser.index,
@@ -525,6 +531,7 @@ impl<'de> MapAccess<'de> for &mut JiterMapAccess<'_, 'de> {
     }
 
     fn next_value_seed<V: de::DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, Self::Error> {
+        self.pending_value = false;
         seed.deserialize(&mut *self.de)
     }
 }

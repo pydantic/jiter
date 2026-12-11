@@ -323,6 +323,57 @@ fn unread_object_members_rejected() {
     assert!(matches!(err, Error::Syntax(_)), "{err:?}");
 }
 
+#[derive(Debug, PartialEq)]
+struct Keys(Vec<String>);
+
+impl<'de> Deserialize<'de> for Keys {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct KeysVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for KeysVisitor {
+            type Value = Keys;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a map")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Keys, A::Error> {
+                let mut keys = Vec::new();
+                while keys.len() < 2
+                    && let Some(key) = map.next_key()?
+                {
+                    keys.push(key);
+                }
+                Ok(Keys(keys))
+            }
+        }
+
+        deserializer.deserialize_map(KeysVisitor)
+    }
+}
+
+#[test]
+fn unread_object_values_rejected() {
+    let keys = |keys: &[&str]| Keys(keys.iter().map(|&k| k.to_owned()).collect());
+    assert_eq!(from_str::<Keys>("{}").unwrap(), keys(&[]));
+    assert_eq!(from_str::<Keys>(r#"{"a": [1, {"x": 2}]}"#).unwrap(), keys(&["a"]));
+    for invalid in [
+        r#"{"a":}"#,
+        r#"{"a":,"b":1}"#,
+        r#"{"a":1 "b":2}"#,
+        r#"{"a":1,}"#,
+        r#"{"a":[1,}"#,
+        r#"{"a":1,"b":}"#,
+        r#"{"a":1,"b":2}"#,
+        r#"{"a":1,"b":2,"c":3}"#,
+        r#"{"a":1,"b":[}"#,
+        r#"{"a":1,"b""#,
+    ] {
+        let err = from_str::<Keys>(invalid).unwrap_err();
+        assert!(matches!(err, Error::Syntax(_)), "{invalid}: {err:?}");
+    }
+}
+
 #[derive(Deserialize, Debug, PartialEq)]
 enum Tree {
     Leaf,
