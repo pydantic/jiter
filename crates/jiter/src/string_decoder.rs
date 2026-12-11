@@ -214,16 +214,23 @@ pub(crate) enum StringChunk {
     Backslash,
 }
 
-/// Check that the bytes of a decoded string are UTF-8.
+/// Check that the bytes of a decoded string are UTF-8 and return them as a `str`.
 ///
-/// `truncated` says that this string was cut short by the end of the input, which is narrower
-/// than partial strings being allowed. Only then may the input have ended inside a character, so
-/// only then is an incomplete UTF-8 sequence at the end dropped rather than reported; a string
-/// that was closed is checked as it stands. Invalid UTF-8 anywhere else is an error either way.
+/// # Arguments
 ///
-/// Callers that reach the end of a string through [`StringChunk::StringEnd`] pass
-/// `index == data.len()`: the scan only reports `StringEnd` there when partial strings are allowed
-/// and no closing quote was found, and otherwise the index is that of the quote.
+/// - `bytes`: The decoded string, without its quotes.
+/// - `ascii_only`: Whether `bytes` is known to be ASCII, in which case it is not checked.
+/// - `start`: The index in the JSON data the string's contents start at, used to position an error.
+/// - `truncated`: Whether the string was cut short by the end of the input instead of being closed
+///   by a quote. This is narrower than partial strings being allowed: only a truncated string can
+///   end inside a character, so only then is an incomplete UTF-8 sequence at its end dropped
+///   rather than reported. Callers that got to the end of the string through
+///   [`StringChunk::StringEnd`] pass `index == data.len()`, since the scan only reports `StringEnd`
+///   there when partial strings are allowed and no closing quote was found.
+///
+/// # Returns
+///
+/// The string, or an `InvalidUnicodeCodePoint` error at the first byte that is not valid UTF-8.
 fn to_str(bytes: &[u8], ascii_only: bool, start: usize, truncated: bool) -> JsonResult<&str> {
     if ascii_only {
         // safety: in this case we've already confirmed that all characters are ascii, we can safely
