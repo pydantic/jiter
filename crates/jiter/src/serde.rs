@@ -663,6 +663,15 @@ struct JiterVariantAccess<'a, 'de> {
 }
 
 impl JiterVariantAccess<'_, '_> {
+    /// Error if the variant was a bare string, which carries no content for `expected` to read.
+    fn content(&self, expected: &'static str) -> Result<(), Error> {
+        if self.unit {
+            Err(de::Error::invalid_type(de::Unexpected::UnitVariant, &expected))
+        } else {
+            Ok(())
+        }
+    }
+
     /// Consume the closing `}` of an object variant, erroring on extra keys.
     fn finish(&mut self) -> Result<(), Error> {
         if self.unit {
@@ -694,12 +703,14 @@ impl<'de> VariantAccess<'de> for JiterVariantAccess<'_, 'de> {
     }
 
     fn newtype_variant_seed<T: de::DeserializeSeed<'de>>(mut self, seed: T) -> Result<T::Value, Self::Error> {
+        self.content("newtype variant")?;
         let value = seed.deserialize(&mut *self.de)?;
         self.finish()?;
         Ok(value)
     }
 
     fn tuple_variant<V: Visitor<'de>>(mut self, _len: usize, visitor: V) -> Result<V::Value, Self::Error> {
+        self.content("tuple variant")?;
         let value = (&mut *self.de).deserialize_seq(visitor)?;
         self.finish()?;
         Ok(value)
@@ -710,6 +721,7 @@ impl<'de> VariantAccess<'de> for JiterVariantAccess<'_, 'de> {
         _fields: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Self::Error> {
+        self.content("struct variant")?;
         let value = (&mut *self.de).deserialize_map(visitor)?;
         self.finish()?;
         Ok(value)

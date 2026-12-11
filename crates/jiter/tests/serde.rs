@@ -329,6 +329,69 @@ enum Tree {
     Node(Box<Tree>),
 }
 
+#[derive(Deserialize, PartialEq, Debug)]
+enum Payload {
+    Empty,
+    Newtype(i64),
+    Tuple(i64, i64),
+    Struct { x: i64 },
+}
+
+#[test]
+fn bare_string_variant_has_no_content() {
+    assert_eq!(from_str::<Payload>(r#""Empty""#).unwrap(), Payload::Empty);
+    assert_eq!(from_str::<Payload>(r#"{"Newtype": 1}"#).unwrap(), Payload::Newtype(1));
+    assert_eq!(
+        from_str::<Vec<Payload>>(r#"["Empty", {"Tuple": [1, 2]}, {"Struct": {"x": 1}}]"#).unwrap(),
+        [Payload::Empty, Payload::Tuple(1, 2), Payload::Struct { x: 1 }]
+    );
+
+    for (json, expected) in [
+        (r#""Newtype""#, "newtype"),
+        (r#""Tuple""#, "tuple"),
+        (r#""Struct""#, "struct"),
+        (r#""Newtype" 1"#, "newtype"),
+        (r#""Tuple" [1, 2]"#, "tuple"),
+        (r#""Struct" {"x": 1}"#, "struct"),
+    ] {
+        assert!(serde_json::from_str::<Payload>(json).is_err(), "{json}");
+        let err = from_str::<Payload>(json).unwrap_err();
+        let message = format!("invalid type: unit variant, expected {expected} variant");
+        assert!(err.to_string().starts_with(&message), "{json}: {err}");
+    }
+
+    for json in [
+        r#"["Newtype" 1]"#,
+        r#"["Empty", "Newtype" 1]"#,
+        r#"["Tuple" [1, 2]]"#,
+        r#"["Struct" {"x": 1}]"#,
+        r#"["Newtype", 1]"#,
+    ] {
+        assert!(serde_json::from_str::<Vec<Payload>>(json).is_err(), "{json}");
+        let err = from_str::<Vec<Payload>>(json).unwrap_err();
+        assert!(
+            err.to_string().starts_with("invalid type: unit variant"),
+            "{json}: {err}"
+        );
+    }
+
+    for json in [
+        r#"{"k": "Newtype" 1}"#,
+        r#"{"k": "Tuple" [1, 2]}"#,
+        r#"{"k": "Struct" {"x": 1}}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<BTreeMap<String, Payload>>(json).is_err(),
+            "{json}"
+        );
+        let err = from_str::<BTreeMap<String, Payload>>(json).unwrap_err();
+        assert!(
+            err.to_string().starts_with("invalid type: unit variant"),
+            "{json}: {err}"
+        );
+    }
+}
+
 #[test]
 fn recursion_limit_counts_enum_wrappers() {
     let nested = r#"{"Node":{"Node":{"Node":"Leaf"}}}"#; // 3 nested Node objects
