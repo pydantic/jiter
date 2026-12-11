@@ -516,6 +516,8 @@ jobs:
         with:
           toolchain: stable
 
+      # remove once the ubuntu runner image ships Docker 29.4.3 or later,
+      # see https://github.com/actions/runner-images/issues/14790
       - name: upgrade docker
         if: matrix.os == 'linux' && matrix.target == 'i686'
         run: |
