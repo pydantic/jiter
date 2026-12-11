@@ -292,7 +292,7 @@ impl<'de> de::Deserializer<'de> for &mut JiterDeserializer<'de> {
                 .parser
                 .consume_number::<NumberAny>(peek.into_inner(), self.allow_inf_nan)?
             {
-                NumberAny::Int(int) => visit_int(int, visitor),
+                NumberAny::Int(int) => visit_int(int, visitor, start, self.allow_inf_nan, true),
                 NumberAny::Float(f) if f.is_finite() => visitor.visit_f64(f),
                 // this target can't hold a non-finite float; emit the canonical string instead.
                 // typed `f64`/`f32` bypass this via `deserialize_number` and get the real value.
@@ -379,11 +379,12 @@ impl<'de> de::Deserializer<'de> for &mut JiterDeserializer<'de> {
 fn deserialize_number<'de, V: Visitor<'de>>(de: &mut JiterDeserializer<'de>, visitor: V) -> Result<V::Value, Error> {
     let peek = de.parser.peek()?;
     if peek.is_num() {
+        let start = de.parser.index;
         match de
             .parser
             .consume_number::<NumberAny>(peek.into_inner(), de.allow_inf_nan)?
         {
-            NumberAny::Int(int) => visit_int(int, visitor),
+            NumberAny::Int(int) => visit_int(int, visitor, start, de.allow_inf_nan, false),
             NumberAny::Float(f) => visitor.visit_f64(f),
         }
     } else {
@@ -414,7 +415,20 @@ fn visit_str_output<'de, V: Visitor<'de>>(output: &StringOutput<'_, 'de>, visito
 }
 
 /// Visit an integer, narrowing big ints to the smallest primitive that fits.
-fn visit_int<'de, V: Visitor<'de>>(int: NumberInt, visitor: V) -> Result<V::Value, Error> {
+///
+/// # Arguments
+/// - `start`: Index of the number in the input, for the error position.
+/// - `allow_inf_nan`: Whether an integer too large for an `f64` is infinity instead of an error.
+/// - `non_finite_as_str`: Whether that infinity is visited as its canonical string, for targets
+///   that cannot hold it, instead of as an `f64`.
+#[cfg_attr(not(feature = "num-bigint"), allow(unused_variables))]
+fn visit_int<'de, V: Visitor<'de>>(
+    int: NumberInt,
+    visitor: V,
+    start: usize,
+    allow_inf_nan: bool,
+    non_finite_as_str: bool,
+) -> Result<V::Value, Error> {
     match int {
         NumberInt::Int(i) => visitor.visit_i64(i),
         #[cfg(feature = "num-bigint")]
@@ -425,7 +439,16 @@ fn visit_int<'de, V: Visitor<'de>>(int: NumberInt, visitor: V) -> Result<V::Valu
             } else if let Some(u) = big.to_u128() {
                 visitor.visit_u128(u)
             } else {
-                visitor.visit_f64(big.to_f64().unwrap_or(f64::NAN))
+                let float = big.to_f64().unwrap_or(f64::NAN);
+                if float.is_finite() {
+                    visitor.visit_f64(float)
+                } else if !allow_inf_nan {
+                    Err(Error::Syntax(JsonError::new(JsonErrorType::NumberOutOfRange, start)))
+                } else if non_finite_as_str {
+                    visitor.visit_borrowed_str(non_finite_str(float))
+                } else {
+                    visitor.visit_f64(float)
+                }
             }
         }
     }

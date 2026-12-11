@@ -414,6 +414,43 @@ fn overflow_rejected_by_default() {
 }
 
 #[test]
+#[cfg(feature = "num-bigint")]
+fn integer_overflow_rejected_by_default() {
+    for json in ["9".repeat(400), format!("-{}", "9".repeat(400))] {
+        assert!(serde_json::from_str::<f64>(&json).is_err());
+        for err in [
+            from_str::<f64>(&json).unwrap_err(),
+            from_str::<serde_json::Value>(&json).unwrap_err(),
+            from_str::<Vec<serde_json::Value>>(&format!("[1, {json}]")).unwrap_err(),
+        ] {
+            let Error::Syntax(err) = err else {
+                panic!("expected a syntax error, got {err:?}")
+            };
+            assert_eq!(err.error_type, jiter::JsonErrorType::NumberOutOfRange);
+        }
+    }
+    let Error::Syntax(err) = from_str::<Vec<f64>>(&format!("[1, {}]", "9".repeat(400))).unwrap_err() else {
+        panic!("expected a syntax error")
+    };
+    assert_eq!(err.index, 4);
+
+    let finite: f64 = from_str(&"9".repeat(300)).unwrap();
+    assert!(finite.is_finite());
+}
+
+#[test]
+#[cfg(feature = "num-bigint")]
+fn integer_overflow_is_infinity_when_enabled() {
+    let json = "9".repeat(400);
+    assert_eq!(de_value_inf_nan(&json), serde_json::Value::String("Infinity".into()));
+    assert_eq!(
+        de_value_inf_nan(&format!("-{json}")),
+        serde_json::Value::String("-Infinity".into())
+    );
+    assert!(de_f64_inf_nan(&json).is_infinite());
+}
+
+#[test]
 fn overflow_is_infinity_when_enabled() {
     assert_eq!(de_value_inf_nan("1e400"), serde_json::Value::String("Infinity".into()));
     assert_eq!(

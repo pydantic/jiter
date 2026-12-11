@@ -25,7 +25,15 @@ fuzz_target!(|json: String| {
             jiter.next_skip().unwrap();
             jiter.finish().unwrap();
         }
-        Err(json_error) if float_overflow(json_data, &json_error) => {}
+        Err(json_error) if float_overflow(json_data, &json_error) => {
+            let mut jiter = Jiter::new(json_data).with_allow_inf_nan();
+            let skipped = jiter.next_skip().and_then(|()| jiter.finish());
+            match (JsonValue::parse(json_data, true), skipped) {
+                (Ok(_), Ok(())) => {}
+                (Err(json_error), Err(jiter_error)) => errors_equal(&json_error, &jiter_error),
+                (parsed, skipped) => panic!("parse and skip disagree: {parsed:?} {skipped:?}"),
+            }
+        }
         Err(json_error) => {
             let mut jiter = Jiter::new(json_data);
             let jiter_error = match jiter.next_skip() {

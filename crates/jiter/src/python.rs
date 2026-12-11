@@ -21,8 +21,9 @@ use crate::{JsonErrorType, LosslessFloat, PartialMode};
 #[derive(Default)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct PythonParse {
-    /// Whether to allow `(-)Infinity` and `NaN` values, and floats too large for an `f64`, which
-    /// are then read as infinity.
+    /// Whether to allow `(-)Infinity` and `NaN` values, and, in float mode, floats too large for an
+    /// `f64`, which are then read as infinity. The decimal and lossless float modes keep such a
+    /// float exactly whatever this is set to.
     pub allow_inf_nan: bool,
     /// Whether to cache strings to avoid constructing new Python objects,
     pub cache_mode: StringCacheMode,
