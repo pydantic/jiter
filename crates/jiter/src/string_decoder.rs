@@ -173,7 +173,7 @@ fn decode_to_tape<'t, 'j>(
                     }
                     Err(e) => {
                         if allow_partial && e.error_type == JsonErrorType::EofWhileParsingString {
-                            let s = to_str(tape, ascii_only, start, false)?;
+                            let s = tape_to_str(tape, data, start, ascii_only, false)?;
                             // SAFETY: `ascii_only` tracks whether the decoded string contains only ASCII.
                             return Ok((unsafe { StringOutput::tape(s, ascii_only) }, e.index));
                         }
@@ -185,7 +185,7 @@ fn decode_to_tape<'t, 'j>(
             index += 1;
         } else {
             if allow_partial {
-                let s = to_str(tape, ascii_only, start, false)?;
+                let s = tape_to_str(tape, data, start, ascii_only, false)?;
                 // SAFETY: `ascii_only` tracks whether the decoded string contains only ASCII.
                 return Ok((unsafe { StringOutput::tape(s, ascii_only) }, index));
             }
@@ -196,7 +196,7 @@ fn decode_to_tape<'t, 'j>(
             (StringChunk::StringEnd, ascii_only, new_index) => {
                 tape.extend_from_slice(&data[index..new_index]);
                 index = (new_index + 1).min(data.len());
-                let s = to_str(tape, ascii_only, start, new_index == data.len())?;
+                let s = tape_to_str(tape, data, start, ascii_only, new_index == data.len())?;
                 // SAFETY: `ascii_only` tracks whether the decoded string contains only ASCII.
                 return Ok((unsafe { StringOutput::tape(s, ascii_only) }, index));
             }
@@ -212,6 +212,24 @@ fn decode_to_tape<'t, 'j>(
 pub(crate) enum StringChunk {
     StringEnd,
     Backslash,
+}
+
+/// Like [`to_str`], for a tape holding the decoded string that starts at `data[start]`.
+fn tape_to_str<'t>(
+    tape: &'t [u8],
+    data: &[u8],
+    start: usize,
+    ascii_only: bool,
+    truncated: bool,
+) -> JsonResult<&'t str> {
+    to_str(tape, ascii_only, start, truncated).map_err(|mut error| {
+        if error.error_type == JsonErrorType::InvalidUnicodeCodePoint {
+            // Escapes shorten the tape, so its offsets are not input offsets. They also decode to valid UTF-8, so
+            // the invalid bytes were copied from the input: find them there.
+            error.index = start + from_utf8(&data[start..]).map_or_else(|e| e.valid_up_to(), str::len);
+        }
+        error
+    })
 }
 
 /// Check that the bytes of a decoded string are UTF-8 and return them as a `str`.
