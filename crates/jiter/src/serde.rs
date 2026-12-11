@@ -278,10 +278,14 @@ impl<'de> de::Deserializer<'de> for &mut JiterDeserializer<'de> {
             }
             Peek::Object => {
                 self.enter()?;
-                let value = visitor.visit_map(JiterMapAccess {
+                let mut map = JiterMapAccess {
                     de: &mut *self,
                     first: true,
-                })?;
+                    ended: false,
+                    pending_value: false,
+                };
+                let value = visitor.visit_map(&mut map)?;
+                map.finish()?;
                 self.leave();
                 Ok(value)
             }
@@ -479,26 +483,57 @@ impl<'de> SeqAccess<'de> for &mut JiterSeqAccess<'_, 'de> {
 struct JiterMapAccess<'a, 'de> {
     de: &'a mut JiterDeserializer<'de>,
     first: bool,
+    /// `true` once the closing `}` has been consumed.
+    ended: bool,
+    /// `true` while a key has been read and its value has not.
+    pending_value: bool,
 }
 
-impl<'de> MapAccess<'de> for JiterMapAccess<'_, 'de> {
-    type Error = Error;
-
-    fn next_key_seed<K: de::DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>, Self::Error> {
+impl<'de> JiterMapAccess<'_, 'de> {
+    /// The next key, with its colon consumed, or `None` (consuming `}`) at the end.
+    fn step(&mut self) -> Result<Option<StringOutput<'_, 'de>>, Error> {
+        if std::mem::take(&mut self.pending_value) {
+            <de::IgnoredAny as de::Deserialize>::deserialize(&mut *self.de)?;
+        }
         let output = if std::mem::take(&mut self.first) {
             self.de.parser.object_first::<StringDecoder>(&mut self.de.tape)?
         } else {
             self.de.parser.object_step::<StringDecoder>(&mut self.de.tape)?
         };
+        self.ended = output.is_none();
+        self.pending_value = output.is_some();
+        Ok(output)
+    }
+
+    /// Consume `}`; error if a value or members remain (the visitor took fewer than the object holds).
+    fn finish(&mut self) -> Result<(), Error> {
+        let unread_value = self.pending_value;
+        if !self.ended && (self.step()?.is_some() || unread_value) {
+            return Err(Error::Syntax(JsonError::new(
+                JsonErrorType::TrailingCharacters,
+                self.de.parser.index,
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl<'de> MapAccess<'de> for &mut JiterMapAccess<'_, 'de> {
+    type Error = Error;
+
+    fn next_key_seed<K: de::DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>, Self::Error> {
         // the key parse also consumes the colon; the key is fully deserialized here, before the
         // value reuses the tape, so a tape-backed key is safe
-        match output {
+        match self.step()? {
             Some(output) => seed.deserialize(MapKeyDeserializer { key: output.data }).map(Some),
             None => Ok(None),
         }
     }
 
     fn next_value_seed<V: de::DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, Self::Error> {
+        if !std::mem::take(&mut self.pending_value) {
+            return Err(de::Error::custom("map value requested without a key"));
+        }
         seed.deserialize(&mut *self.de)
     }
 }
@@ -637,6 +672,15 @@ struct JiterVariantAccess<'a, 'de> {
 }
 
 impl JiterVariantAccess<'_, '_> {
+    /// Error if the variant was a bare string, which carries no content for `expected` to read.
+    fn content(&self, expected: &'static str) -> Result<(), Error> {
+        if self.unit {
+            Err(de::Error::invalid_type(de::Unexpected::UnitVariant, &expected))
+        } else {
+            Ok(())
+        }
+    }
+
     /// Consume the closing `}` of an object variant, erroring on extra keys.
     fn finish(&mut self) -> Result<(), Error> {
         if self.unit {
@@ -668,12 +712,14 @@ impl<'de> VariantAccess<'de> for JiterVariantAccess<'_, 'de> {
     }
 
     fn newtype_variant_seed<T: de::DeserializeSeed<'de>>(mut self, seed: T) -> Result<T::Value, Self::Error> {
+        self.content("newtype variant")?;
         let value = seed.deserialize(&mut *self.de)?;
         self.finish()?;
         Ok(value)
     }
 
     fn tuple_variant<V: Visitor<'de>>(mut self, _len: usize, visitor: V) -> Result<V::Value, Self::Error> {
+        self.content("tuple variant")?;
         let value = (&mut *self.de).deserialize_seq(visitor)?;
         self.finish()?;
         Ok(value)
@@ -684,6 +730,7 @@ impl<'de> VariantAccess<'de> for JiterVariantAccess<'_, 'de> {
         _fields: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Self::Error> {
+        self.content("struct variant")?;
         let value = (&mut *self.de).deserialize_map(visitor)?;
         self.finish()?;
         Ok(value)
