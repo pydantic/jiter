@@ -2,9 +2,10 @@ use std::cell::{Cell, RefCell};
 use std::io;
 use std::str::FromStr;
 
-use pyo3::exceptions::{PyRecursionError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyMemoryError, PyRecursionError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
+use pyo3::sync::critical_section::with_critical_section;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
 use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
 use serde_json::ser::{CompactFormatter, Formatter, PrettyFormatter};
@@ -36,9 +37,13 @@ pub fn to_json<'py>(
     let root = PyValue { value, state: &state };
     let mut buf = Vec::with_capacity(1024);
     let result = if let Some(indent) = indent {
-        let indent = vec![b' '; indent];
+        let mut spaces = Vec::new();
+        spaces
+            .try_reserve_exact(indent)
+            .map_err(|_| PyMemoryError::new_err(format!("cannot allocate an indent of {indent} spaces")))?;
+        spaces.resize(indent, b' ');
         let formatter = ConstantFormatter {
-            inner: PrettyFormatter::with_indent(&indent),
+            inner: PrettyFormatter::with_indent(&spaces),
             state: &state,
         };
         root.serialize(&mut serde_json::Serializer::with_formatter(&mut buf, formatter))
@@ -158,13 +163,15 @@ impl Serialize for PyValue<'_, '_> {
             self.serialize_seq(tuple.len(), tuple.iter(), serializer)
         } else if let Ok(dict) = value.cast::<PyDict>() {
             self.serialize_dict(dict, serializer)
-        } else if value.is_instance_of::<LosslessFloat>()
-            || value
-                .is_instance(decimal_type(py).map_err(|e| state.fail(e))?)
-                .map_err(|e| state.fail(e))?
-        {
+        } else if value.is_instance_of::<LosslessFloat>() {
             let s = value.str().map_err(|e| state.fail(e))?;
             state.serialize_number(s.to_str().map_err(|e| state.fail(e))?, serializer)
+        } else if value
+            .is_instance(decimal_type(py).map_err(|e| state.fail(e))?)
+            .map_err(|e| state.fail(e))?
+        {
+            let s = decimal_str(value).map_err(|e| state.fail(e))?;
+            state.serialize_number(&s, serializer)
         } else {
             let type_name = value.get_type().name().map_err(|e| state.fail(e))?;
             let msg = format!("Object of type {type_name} is not JSON serializable");
@@ -193,30 +200,42 @@ impl<'py> PyValue<'_, 'py> {
     fn serialize_dict<S: Serializer>(&self, dict: &Bound<'py, PyDict>, serializer: S) -> Result<S::Ok, S::Error> {
         let state = self.state;
         state.enter()?;
-        let mut map = serializer.serialize_map(Some(dict.len()))?;
-        for (key, value) in dict.iter() {
-            if let Ok(s) = key.cast::<PyString>() {
-                map.serialize_key(s.to_str().map_err(|e| state.fail(e))?)?;
-            } else if key.is_none() {
-                map.serialize_key("null")?;
-            } else if let Ok(b) = key.cast::<PyBool>() {
-                map.serialize_key(if b.is_true() { "true" } else { "false" })?;
-            } else if let Ok(int) = key.cast::<PyInt>() {
-                map.serialize_key(&int_repr(int).map_err(|e| state.fail(e))?)?;
-            } else if let Ok(float) = key.cast::<PyFloat>() {
-                let float = float.value();
-                if float.is_finite() {
-                    map.serialize_key(&float)?;
-                } else {
-                    map.serialize_key(state.inf_nan(float)?)?;
+        let map = with_critical_section(dict, || {
+            let len = dict.len();
+            let mut map = serializer.serialize_map(Some(len))?;
+            let mut entries = dict.iter();
+            for _ in 0..len {
+                if dict.len() != len {
+                    let msg = "dictionary changed size during iteration";
+                    return Err(state.fail(PyRuntimeError::new_err(msg)));
                 }
-            } else {
-                let type_name = key.get_type().name().map_err(|e| state.fail(e))?;
-                let msg = format!("keys must be str, int, float, bool or None, not {type_name}");
-                return Err(state.fail(PyTypeError::new_err(msg)));
+                let Some((key, value)) = entries.next() else {
+                    break;
+                };
+                if let Ok(s) = key.cast::<PyString>() {
+                    map.serialize_key(s.to_str().map_err(|e| state.fail(e))?)?;
+                } else if key.is_none() {
+                    map.serialize_key("null")?;
+                } else if let Ok(b) = key.cast::<PyBool>() {
+                    map.serialize_key(if b.is_true() { "true" } else { "false" })?;
+                } else if let Ok(int) = key.cast::<PyInt>() {
+                    map.serialize_key(&int_repr(int).map_err(|e| state.fail(e))?)?;
+                } else if let Ok(float) = key.cast::<PyFloat>() {
+                    let float = float.value();
+                    if float.is_finite() {
+                        map.serialize_key(&float)?;
+                    } else {
+                        map.serialize_key(state.inf_nan(float)?)?;
+                    }
+                } else {
+                    let type_name = key.get_type().name().map_err(|e| state.fail(e))?;
+                    let msg = format!("keys must be str, int, float, bool or None, not {type_name}");
+                    return Err(state.fail(PyTypeError::new_err(msg)));
+                }
+                map.serialize_value(&PyValue { value: &value, state })?;
             }
-            map.serialize_value(&PyValue { value: &value, state })?;
-        }
+            Ok(map)
+        })?;
         state.leave();
         map.end()
     }
@@ -227,6 +246,14 @@ fn int_repr(int: &Bound<'_, PyInt>) -> PyResult<String> {
     int.py()
         .get_type::<PyInt>()
         .call_method1(pyo3::intern!(int.py(), "__repr__"), (int,))?
+        .extract()
+}
+
+/// `Decimal.__str__(value)`, which a subclass overriding `__str__` does not change.
+fn decimal_str(value: &Bound<'_, PyAny>) -> PyResult<String> {
+    let py = value.py();
+    decimal_type(py)?
+        .call_method1(pyo3::intern!(py, "__str__"), (value,))?
         .extract()
 }
 
