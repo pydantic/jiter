@@ -520,6 +520,11 @@ jobs:
         if: matrix.os == 'linux' && matrix.target == 'i686'
         run: |
           docker version --format 'before: {{.Server.Version}}'
+          sudo install -m 0755 -d /etc/apt/keyrings
+          sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+          . /etc/os-release
+          echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $VERSION_CODENAME stable" \
+            | sudo tee /etc/apt/sources.list.d/docker.list
           sudo apt-get update
           sudo apt-get install --yes --only-upgrade docker-ce docker-ce-cli
           docker version --format 'after: {{.Server.Version}}'
