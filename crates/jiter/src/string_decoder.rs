@@ -125,7 +125,10 @@ where
             (StringChunk::StringEnd, ascii_only, index) => {
                 let s = to_str(&data[start..index], ascii_only, start, index == data.len())?;
                 // SAFETY: `ascii_only` tracks whether the decoded string contains only ASCII.
-                Ok((unsafe { StringOutput::data(s, ascii_only) }, index + 1))
+                Ok((
+                    unsafe { StringOutput::data(s, ascii_only) },
+                    (index + 1).min(data.len()),
+                ))
             }
             (StringChunk::Backslash, ascii_only, index) => {
                 decode_to_tape(data, index, tape, start, ascii_only, allow_partial)
@@ -192,7 +195,7 @@ fn decode_to_tape<'t, 'j>(
         match decode_string_chunk(data, index, ascii_only, allow_partial)? {
             (StringChunk::StringEnd, ascii_only, new_index) => {
                 tape.extend_from_slice(&data[index..new_index]);
-                index = new_index + 1;
+                index = (new_index + 1).min(data.len());
                 let s = to_str(tape, ascii_only, start, new_index == data.len())?;
                 // SAFETY: `ascii_only` tracks whether the decoded string contains only ASCII.
                 return Ok((unsafe { StringOutput::tape(s, ascii_only) }, index));
@@ -307,7 +310,7 @@ where
             index = match decode_string_chunk(data, index, true, allow_partial)? {
                 (StringChunk::StringEnd, _, index) => {
                     let r = start..index;
-                    return Ok((r, index + 1));
+                    return Ok((r, (index + 1).min(data.len())));
                 }
                 (StringChunk::Backslash, _, index) => index,
             };
@@ -370,6 +373,7 @@ mod tests {
                 let s = output.as_str();
                 prop_assert!(from_utf8(s.as_bytes()).is_ok());
                 prop_assert!(!output.ascii_only() || s.is_ascii());
+                prop_assert!(end <= data.len());
                 if end < data.len() || !allow_partial {
                     let expected: String = serde_json::from_slice(&data[..end]).unwrap();
                     prop_assert_eq!(s, expected);
