@@ -59,6 +59,9 @@ pub(crate) fn find_digit_run_end(data: &[u8], mut index: usize, limit: usize) ->
     while index + SIMD_STEP <= limit
         && let Some(byte_chunk) = data.get(index..index + SIMD_STEP)
     {
+        let byte_chunk: &[u8; SIMD_STEP] = byte_chunk
+            .try_into()
+            .expect("a slice of `index..index + SIMD_STEP` is SIMD_STEP bytes long");
         let digits = simd_sub_16(load_slice(byte_chunk), ZERO_DIGIT_16);
         let last_digit = first_non_digit(digits);
         if last_digit != SIMD_STEP as u32 {
@@ -73,6 +76,9 @@ pub(crate) fn find_digit_run_end(data: &[u8], mut index: usize, limit: usize) ->
 #[target_feature(enable = "sse2")]
 pub(crate) fn decode_int_chunk_big(data: &[u8], index: usize) -> (IntChunk, usize) {
     if let Some(byte_chunk) = data.get(index..index + SIMD_STEP) {
+        let byte_chunk: &[u8; SIMD_STEP] = byte_chunk
+            .try_into()
+            .expect("a slice of `index..index + SIMD_STEP` is SIMD_STEP bytes long");
         let byte_vec = load_slice(byte_chunk);
         let digits = simd_sub_16(byte_vec, ZERO_DIGIT_16);
 
@@ -160,6 +166,9 @@ pub(crate) fn decode_string_chunk(
     allow_partial: bool,
 ) -> JsonResult<(StringChunk, bool, usize)> {
     while let Some(byte_chunk) = data.get(index..index + SIMD_STEP) {
+        let byte_chunk: &[u8; SIMD_STEP] = byte_chunk
+            .try_into()
+            .expect("a slice of `index..index + SIMD_STEP` is SIMD_STEP bytes long");
         let byte_vec = load_slice(byte_chunk);
 
         if mask_to_u32(string_ascii_mask(byte_vec)) != 0 {
@@ -236,7 +245,6 @@ fn mask_to_u32(mask: SimdVec) -> u32 {
 }
 
 #[target_feature(enable = "sse2")]
-fn load_slice(bytes: &[u8]) -> SimdVec {
-    debug_assert_eq!(bytes.len(), 16);
+fn load_slice(bytes: &[u8; SIMD_STEP]) -> SimdVec {
     unsafe { simd_load_16(bytes.as_ptr().cast()) }
 }
