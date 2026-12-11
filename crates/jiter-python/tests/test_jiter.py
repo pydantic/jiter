@@ -2,6 +2,7 @@ import enum
 import gc
 import json
 import sys
+import threading
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -535,6 +536,59 @@ def test_to_json_subclasses():
     assert jiter.to_json(value) == expected
 
 
+def test_to_json_decimal_subclass():
+    calls: list[str] = []
+
+    class Str(Decimal):
+        def __str__(self):
+            calls.append('str')
+            return 'junk'
+
+        def __repr__(self):
+            calls.append('repr')
+            return 'junk'
+
+    assert jiter.to_json([Str('1.50'), Str('NaN')]) == b'[1.50,NaN]'
+    assert calls == []
+
+
+def test_to_json_dict_cleared_by_value():
+    value: dict[str, Any] = {}
+
+    class Clear(Decimal):
+        def __str__(self):
+            value.clear()
+            return '0'
+
+    value.update(a=Clear('1.5'), b=2, c=3)
+    assert jiter.to_json(value) == b'{"a":1.5,"b":2,"c":3}'
+    assert len(value) == 3
+
+
+def test_to_json_dict_resized_by_another_thread():
+    value: dict[str, Any] = {str(i): [i, None] for i in range(500)}
+    stop = threading.Event()
+
+    def resize():
+        while not stop.is_set():
+            value['extra'] = 1
+            del value['extra']
+
+    thread = threading.Thread(target=resize)
+    thread.start()
+    try:
+        for _ in range(300):
+            try:
+                json_data = jiter.to_json(value)
+            except RuntimeError as exc:
+                assert str(exc) == 'dictionary changed size during iteration'
+            else:
+                assert len(jiter.from_json(json_data)) in (500, 501)
+    finally:
+        stop.set()
+        thread.join()
+
+
 @pytest.mark.parametrize('json_data', JITER_BENCH_DATAS)
 def test_to_json_round_trip(json_data: bytes):
     value = jiter.from_json(json_data)
@@ -555,6 +609,8 @@ def test_to_json_indent():
     assert jiter.to_json([1, 2], indent=0) == b'[\n1,\n2\n]'
     with pytest.raises(OverflowError):
         jiter.to_json(value, indent=-1)
+    with pytest.raises(MemoryError, match='cannot allocate an indent of'):
+        jiter.to_json(1, indent=sys.maxsize)
 
 
 def test_to_json_inf_nan():
@@ -602,6 +658,8 @@ def test_to_json_inf_nan_disallowed(value: Any, repr_: str):
         ({'a': b'x'}, TypeError, 'Object of type bytes is not JSON serializable'),
         ({(1,): 1}, TypeError, 'keys must be str, int, float, bool or None, not tuple'),
         (Decimal('sNaN'), ValueError, '"sNaN" is not a JSON number'),
+        (Decimal('-NaN'), ValueError, '"-NaN" is not a JSON number'),
+        ({'\ud800': 1}, UnicodeEncodeError, 'surrogates not allowed'),
         ('\ud800', UnicodeEncodeError, 'surrogates not allowed'),
     ],
 )

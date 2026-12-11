@@ -44,6 +44,7 @@ def to_json(
 
     `None`, `bool`, `int`, `float`, `str`, `list`, `tuple` and `dict` are supported, along with their subclasses.
     `Decimal` and `LosslessFloat` are written as JSON numbers with every digit kept.
+    A non-finite `Decimal` or `LosslessFloat` is treated as a non-finite float.
     Dict keys may be `str`, `int`, `float`, `bool` or `None`, and are written as strings.
 
     Arguments:
@@ -58,8 +59,12 @@ def to_json(
 
     Raises:
         TypeError: if a value or dict key has an unsupported type
-        ValueError: if a float is non-finite and `allow_inf_nan` is False
+        ValueError: if a float or `Decimal` is non-finite and `allow_inf_nan` is False, or if a `Decimal` is
+            a NaN other than `Decimal('NaN')`, such as `Decimal('sNaN')` or `Decimal('-NaN')`
+        UnicodeEncodeError: if a `str` value or dict key contains a lone surrogate
         RecursionError: if containers are nested more than 200 deep, which includes circular references
+        RuntimeError: if a dict changes size while it is being serialized
+        MemoryError: if `indent` is too large to allocate
     """
 
 dumps = to_json
