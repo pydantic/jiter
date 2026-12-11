@@ -1837,6 +1837,68 @@ fn jiter_partial_string_invalid_utf8_position() {
 }
 
 #[test]
+fn jiter_partial_string_current_index() {
+    // https://github.com/pydantic/jiter/issues/267
+    // a partial string ending at the end of the input must not advance the index past the data
+    let json = br#"["foo"#;
+    let mut jiter = Jiter::new(json).with_allow_partial_strings();
+    assert_eq!(jiter.next_array().unwrap(), Some(Peek::String));
+    let start = jiter.current_index();
+    assert_eq!(jiter.next_str().unwrap(), "foo");
+    assert_eq!(jiter.current_index(), json.len());
+    assert_eq!(jiter.slice_to_current(start), br#""foo"#);
+
+    // same for the tape path (string containing an escape)
+    let json = br#""foo\nbar"#;
+    let mut jiter = Jiter::new(json).with_allow_partial_strings();
+    assert_eq!(jiter.next_str().unwrap(), "foo\nbar");
+    assert_eq!(jiter.current_index(), json.len());
+    assert_eq!(jiter.slice_to_current(0), json.as_slice());
+
+    // same for the range decoder used by next_bytes
+    let json = br#"["bar"#;
+    let mut jiter = Jiter::new(json).with_allow_partial_strings();
+    assert_eq!(jiter.next_array().unwrap(), Some(Peek::String));
+    let start = jiter.current_index();
+    assert_eq!(jiter.next_bytes().unwrap(), b"bar");
+    assert_eq!(jiter.current_index(), json.len());
+    assert_eq!(jiter.slice_to_current(start), br#""bar"#);
+}
+
+#[test]
+fn jiter_partial_string_index_never_past_end() {
+    let full =
+        "[\"plain\", \"esc \\n \\u00e9 é tail\", \"ααα\", \"long enough to cross a simd chunk boundary\"]".as_bytes();
+    for use_bytes in [false, true] {
+        for i in 1..=full.len() {
+            let json = &full[..i];
+            let mut jiter = Jiter::new(json).with_allow_partial_strings();
+            let mut peek = jiter.next_array().ok().flatten();
+            while peek.is_some() {
+                let start = jiter.current_index();
+                let value_len = if use_bytes {
+                    jiter.next_bytes().map(<[u8]>::len)
+                } else {
+                    jiter.next_str().map(str::len)
+                };
+                let index = jiter.current_index();
+                assert!(index <= json.len(), "prefix {i}: index {index} > len {}", json.len());
+                // next_bytes rejects an incomplete escape even in partial mode (next_str truncates it
+                // instead). On that error the index must not have moved
+                let Ok(value_len) = value_len else {
+                    assert_eq!(index, start, "prefix {i}");
+                    assert!(jiter.slice_to_current(start).is_empty(), "prefix {i}");
+                    break;
+                };
+                let raw = jiter.slice_to_current(start);
+                assert!(raw.len() > value_len, "prefix {i}: raw {raw:?} shorter than value");
+                peek = jiter.array_step().ok().flatten();
+            }
+        }
+    }
+}
+
+#[test]
 fn test_unicode_roundtrip() {
     // '"中文"'
     let json_bytes = b"\"\\u4e2d\\u6587\"";
@@ -2186,4 +2248,19 @@ fn jiter_with_tape_reuses_buffer() {
     assert_eq!(jiter.next_key().unwrap(), None);
     jiter.finish().unwrap();
     assert_eq!(jiter.into_tape().capacity(), 64);
+}
+
+/// `TrailingStrings` keeps what there is of a string the input ends inside; a string that is
+/// closed still has to be valid UTF-8.
+#[test]
+fn test_trailing_strings_checks_closed_strings() {
+    let mode = jiter::PartialMode::TrailingStrings;
+    let e = JsonValue::parse_with_config(b"{\"role\": \"admin\xf0\x9f\", \"b\": 1}", false, mode).unwrap_err();
+    assert_eq!(e.error_type, JsonErrorType::InvalidUnicodeCodePoint);
+    let e = JsonValue::parse_with_config(b"[\"\\nadmin\xf0\x9f\", 1]", false, mode).unwrap_err();
+    assert_eq!(e.error_type, JsonErrorType::InvalidUnicodeCodePoint);
+
+    let v = JsonValue::parse_with_config(b"{\"b\": 1, \"role\": \"admin\xf0\x9f", false, mode).unwrap();
+    let expected = JsonValue::parse(br#"{"b": 1, "role": "admin"}"#, false).unwrap();
+    assert_eq!(v, expected);
 }
