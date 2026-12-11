@@ -173,7 +173,7 @@ fn decode_to_tape<'t, 'j>(
                     }
                     Err(e) => {
                         if allow_partial && e.error_type == JsonErrorType::EofWhileParsingString {
-                            let s = to_str(tape, ascii_only, start, allow_partial)?;
+                            let s = to_str(tape, ascii_only, start, true)?;
                             // SAFETY: `ascii_only` tracks whether the decoded string contains only ASCII.
                             return Ok((unsafe { StringOutput::tape(s, ascii_only) }, e.index));
                         }
@@ -185,7 +185,7 @@ fn decode_to_tape<'t, 'j>(
             index += 1;
         } else {
             if allow_partial {
-                let s = to_str(tape, ascii_only, start, allow_partial)?;
+                let s = to_str(tape, ascii_only, start, true)?;
                 // SAFETY: `ascii_only` tracks whether the decoded string contains only ASCII.
                 return Ok((unsafe { StringOutput::tape(s, ascii_only) }, index));
             }
@@ -216,16 +216,15 @@ pub(crate) enum StringChunk {
 
 /// Check that the bytes of a decoded string are UTF-8.
 ///
-/// `allow_partial` is narrower than the decoders' flag of the same name: it says that this string
-/// was cut short by the end of the input, not just that partial strings are allowed. Only then may
-/// the input have ended inside a character, so only then is an incomplete UTF-8 sequence at the
-/// end dropped rather than reported; a string that was closed is checked as it stands. Invalid
-/// UTF-8 anywhere else is an error either way.
+/// `truncated` says that this string was cut short by the end of the input, which is narrower
+/// than partial strings being allowed. Only then may the input have ended inside a character, so
+/// only then is an incomplete UTF-8 sequence at the end dropped rather than reported; a string
+/// that was closed is checked as it stands. Invalid UTF-8 anywhere else is an error either way.
 ///
 /// Callers that reach the end of a string through [`StringChunk::StringEnd`] pass
 /// `index == data.len()`: the scan only reports `StringEnd` there when partial strings are allowed
 /// and no closing quote was found, and otherwise the index is that of the quote.
-fn to_str(bytes: &[u8], ascii_only: bool, start: usize, allow_partial: bool) -> JsonResult<&str> {
+fn to_str(bytes: &[u8], ascii_only: bool, start: usize, truncated: bool) -> JsonResult<&str> {
     if ascii_only {
         // safety: in this case we've already confirmed that all characters are ascii, we can safely
         // transmute from bytes to str
@@ -233,8 +232,8 @@ fn to_str(bytes: &[u8], ascii_only: bool, start: usize, allow_partial: bool) -> 
     } else {
         match from_utf8(bytes) {
             Ok(s) => Ok(s),
-            Err(e) if allow_partial && e.error_len().is_none() => {
-                // In partial mode, we handle incomplete (not invalid) UTF-8 sequences
+            Err(e) if truncated && e.error_len().is_none() => {
+                // In a truncated string, we handle incomplete (not invalid) UTF-8 sequences
                 // by truncating to the last valid UTF-8 boundary
                 // (`error_len()` is `None` for incomplete sequences)
                 let valid_up_to = e.valid_up_to();
