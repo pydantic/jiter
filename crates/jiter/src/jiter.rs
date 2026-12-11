@@ -404,6 +404,12 @@ impl<'j> Jiter<'j> {
         let actual = match parser2.consume_number::<NumberAny>(first, self.allow_inf_nan) {
             Ok(NumberAny::Int { .. }) => JsonType::Int,
             Ok(NumberAny::Float { .. }) => JsonType::Float,
+            Err(e) if e.error_type == JsonErrorType::NumberOutOfRange => {
+                match self.parser.clone().consume_number::<NumberAny>(first, true) {
+                    Ok(NumberAny::Float { .. }) => JsonType::Float,
+                    _ => return e.into(),
+                }
+            }
             Err(e) => return e.into(),
         };
         JiterError::wrong_type(expected, actual, self.parser.index)

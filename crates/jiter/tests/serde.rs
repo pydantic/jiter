@@ -776,6 +776,55 @@ fn f32_overflow_rejected_by_default() {
 }
 
 #[test]
+fn f32_just_below_the_overflow_midpoint() {
+    for json in [
+        "3.4028235677973365e38",
+        "-3.4028235677973365e38",
+        "3.40282356779733661637539395458142568447e38",
+        "340282356779733661637539395458142568447",
+        "340282356779733661637539395458142568447.0",
+        "[340282356779733661637539395458142568447]",
+    ] {
+        let number = json.trim_matches(['[', ']']);
+        if !cfg!(feature = "num-bigint") && !number.contains(['.', 'e']) {
+            continue;
+        }
+        let expected: f32 = number.parse().unwrap();
+        assert!(expected.is_finite(), "{json}");
+        let (jiter, serde) = if json.starts_with('[') {
+            (
+                from_str::<[f32; 1]>(json).unwrap()[0],
+                serde_json::from_str::<[f32; 1]>(json).unwrap()[0],
+            )
+        } else {
+            (
+                from_str::<f32>(json).unwrap(),
+                serde_json::from_str::<f32>(json).unwrap(),
+            )
+        };
+        assert_eq!(jiter.to_bits(), expected.to_bits(), "{json}");
+        assert_eq!(serde.to_bits(), expected.to_bits(), "{json}");
+
+        let mut de = JiterDeserializer::new(number.as_bytes()).with_allow_inf_nan();
+        assert_eq!(
+            f32::deserialize(&mut de).unwrap().to_bits(),
+            expected.to_bits(),
+            "{json}"
+        );
+    }
+
+    for json in ["3.4028235677973367e38", "340282356779733661637539395458142568448"] {
+        assert!(json.parse::<f32>().unwrap().is_infinite(), "{json}");
+        assert!(from_str::<f32>(json).is_err(), "{json}");
+        if !cfg!(feature = "num-bigint") && !json.contains('e') {
+            continue;
+        }
+        let mut de = JiterDeserializer::new(json.as_bytes()).with_allow_inf_nan();
+        assert!(f32::deserialize(&mut de).unwrap().is_infinite(), "{json}");
+    }
+}
+
+#[test]
 fn f32_overflow_in_buffered_formats() {
     #[derive(Deserialize, Debug)]
     #[serde(untagged)]
@@ -797,8 +846,15 @@ fn f32_overflow_in_buffered_formats() {
     let flattened: Flat = from_str(r#"{"x": 1e39}"#).unwrap();
     assert!(flattened.inner.x.is_infinite());
 
-    assert!(from_str::<Untagged>("1e400").is_err());
-    assert!(from_str::<Flat>(r#"{"x": 1e400}"#).is_err());
+    for err in [
+        from_str::<Untagged>("1e400").unwrap_err(),
+        from_str::<Flat>(r#"{"x": 1e400}"#).unwrap_err(),
+    ] {
+        let Error::Syntax(err) = err else {
+            panic!("expected a syntax error, got {err:?}")
+        };
+        assert_eq!(err.error_type, jiter::JsonErrorType::NumberOutOfRange);
+    }
 }
 
 #[test]

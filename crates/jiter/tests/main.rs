@@ -2181,6 +2181,25 @@ fn float_overflow_needs_allow_inf_nan() {
 
         assert_eq!(Jiter::new(data).next_number_bytes().unwrap(), data, "{json}");
         Jiter::new(data).next_skip().unwrap();
+
+        let wrong_type = JiterErrorType::WrongType {
+            expected: JsonType::String,
+            actual: JsonType::Float,
+        };
+        assert_eq!(
+            Jiter::new(data).next_str().unwrap_err().error_type,
+            wrong_type,
+            "{json}"
+        );
+        let wrong_type = JiterErrorType::WrongType {
+            expected: JsonType::Int,
+            actual: JsonType::Float,
+        };
+        assert_eq!(
+            Jiter::new(data).next_int().unwrap_err().error_type,
+            wrong_type,
+            "{json}"
+        );
     }
 
     for json in ["1e308", "-1.7976931348623157e308", "1e-400", "0e999999999999999999"] {

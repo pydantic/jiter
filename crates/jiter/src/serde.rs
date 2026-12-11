@@ -19,15 +19,17 @@
 //! `u128`, which serde's buffered formats (untagged and internally tagged enums, flattened fields)
 //! do not accept.
 //!
-//! Non-finite floats are an error unless enabled via [`JiterDeserializer::with_allow_inf_nan`]:
-//! that covers `NaN`/`Infinity` and numbers too large for an `f64`, such as `1e400`, or for an
-//! `f32` target, such as `1e39`, which error with [`JsonErrorType::NumberOutOfRange`]. When
-//! enabled they reach a typed `f64`/`f32` target as the real value, but a `deserialize_any` target
-//! (which can't hold them) receives the canonical string `"NaN"`/`"Infinity"`/`"-Infinity"`.
+//! Non-finite floats are an error unless enabled via [`JiterDeserializer::with_allow_inf_nan`].
+//! That covers the `NaN`, `Infinity` and `-Infinity` tokens, and numbers too large for an `f64`,
+//! such as `1e400`, or for an `f32` target, such as `1e39`; the numbers error with
+//! [`JsonErrorType::NumberOutOfRange`]. When enabled they reach a typed `f64`/`f32` target as the
+//! real value, but a `deserialize_any` target (which can't hold them) receives the canonical
+//! string `"NaN"`/`"Infinity"`/`"-Infinity"`.
 //!
-//! serde's buffered formats hold a float as an `f64` and narrow it themselves, so an `f32` inside
-//! an untagged or internally tagged enum or a flattened field still becomes infinity for a number
-//! such as `1e39`.
+//! Where serde buffers a value before deserializing it, it holds a float as an `f64` and narrows
+//! it itself, so an `f32` there still becomes infinity for a number such as `1e39`. That applies
+//! to untagged and internally tagged enums, flattened fields, and an adjacently tagged enum whose
+//! content comes before its tag.
 //!
 //! ```rust
 //! use serde::Deserialize;
@@ -367,12 +369,11 @@ impl<'de> de::Deserializer<'de> for &mut JiterDeserializer<'de> {
 
     /// Typed float target: receives the real value, including non-finite (unlike `deserialize_any`).
     fn deserialize_f64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        deserialize_number(self, visitor, f64::is_finite)
+        deserialize_number(self, visitor, false)
     }
 
-    #[allow(clippy::cast_possible_truncation)]
     fn deserialize_f32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        deserialize_number(self, visitor, |float| (float as f32).is_finite())
+        deserialize_number(self, visitor, true)
     }
 
     /// Skip the next value without decoding it.
@@ -398,12 +399,13 @@ impl<'de> de::Deserializer<'de> for &mut JiterDeserializer<'de> {
 /// Deserialize a number for a typed float target, keeping non-finite values as real `f64`s.
 ///
 /// # Arguments
-/// - `fits`: Whether a float is finite once narrowed to the target type. A number that does not
-///   fit is an error unless `allow_inf_nan` is set.
+/// - `narrow`: Whether the target is an `f32`. A number that is finite as an `f64` but not as an
+///   `f32` is then an error unless `allow_inf_nan` is set.
+#[allow(clippy::cast_possible_truncation)]
 fn deserialize_number<'de, V: Visitor<'de>>(
     de: &mut JiterDeserializer<'de>,
     visitor: V,
-    fits: impl Fn(f64) -> bool,
+    narrow: bool,
 ) -> Result<V::Value, Error> {
     let peek = de.parser.peek()?;
     if peek.is_num() {
@@ -420,7 +422,10 @@ fn deserialize_number<'de, V: Visitor<'de>>(
             NumberAny::Int(int) => return visit_int(int, visitor, start, de.allow_inf_nan),
             NumberAny::Float(f) => f,
         };
-        if fits(float) || de.allow_inf_nan {
+        if narrow && float.is_finite() && (float as f32).is_infinite() {
+            return visit_f32_near_max(de, visitor, start);
+        }
+        if float.is_finite() || de.allow_inf_nan {
             visitor.visit_f64(float)
         } else {
             Err(Error::Syntax(JsonError::new(JsonErrorType::NumberOutOfRange, start)))
@@ -428,6 +433,28 @@ fn deserialize_number<'de, V: Visitor<'de>>(
     } else {
         // not a number: let `deserialize_any` produce the type error
         (&mut *de).deserialize_any(visitor)
+    }
+}
+
+/// Visit a number that narrows from `f64` to an infinite `f32`, reading it again as an `f32`.
+///
+/// Rounding to `f64` first can land on the midpoint between `f32::MAX` and infinity, which then
+/// rounds up, for a number whose nearest `f32` is `f32::MAX`. The number's own text decides.
+///
+/// # Arguments
+/// - `start`: Index of the number in the input, which ends at the parser's position.
+#[cold]
+fn visit_f32_near_max<'de, V: Visitor<'de>>(
+    de: &JiterDeserializer<'de>,
+    visitor: V,
+    start: usize,
+) -> Result<V::Value, Error> {
+    let nearest = std::str::from_utf8(de.parser.consumed_since(start))
+        .ok()
+        .and_then(|number| number.parse::<f32>().ok());
+    match nearest {
+        Some(float) if float.is_finite() || de.allow_inf_nan => visitor.visit_f32(float),
+        _ => Err(Error::Syntax(JsonError::new(JsonErrorType::NumberOutOfRange, start))),
     }
 }
 
