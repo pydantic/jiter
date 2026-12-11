@@ -778,6 +778,23 @@ pub(crate) fn take_value_skip(
 const ARRAY: bool = false;
 const OBJECT: bool = true;
 
+/// Whether each enclosing container is an [`ARRAY`] or an [`OBJECT`], one bit per depth. The
+/// recursion limit is a `u8`, so 256 bits cover every depth a skip can reach.
+#[derive(Default)]
+struct ContainerKinds([u64; 4]);
+
+impl ContainerKinds {
+    fn set(&mut self, depth: usize, kind: bool) {
+        let word = &mut self.0[depth / 64];
+        let bit = depth % 64;
+        *word = (*word & !(1 << bit)) | (u64::from(kind) << bit);
+    }
+
+    fn get(&self, depth: usize) -> bool {
+        (self.0[depth / 64] >> (depth % 64)) & 1 == 1
+    }
+}
+
 #[inline(never)] // this is an iterative algo called only from take_value_skip, no point in inlining
 fn take_value_skip_recursive(
     mut peek: Peek,
@@ -787,7 +804,7 @@ fn take_value_skip_recursive(
     recursion_limit: u8,
     allow_inf_nan: bool,
 ) -> JsonResult<()> {
-    let mut recursion_stack = bitvec::bitarr![0; 256];
+    let mut recursion_stack = ContainerKinds::default();
     let recursion_limit: usize = recursion_limit.into();
     let mut current_recursion_depth = 0;
 
@@ -861,7 +878,7 @@ fn take_value_skip_recursive(
                 None => return Ok(()),
             };
 
-            current_recursion = recursion_stack[current_recursion_depth];
+            current_recursion = recursion_stack.get(current_recursion_depth);
         };
     }
 }
