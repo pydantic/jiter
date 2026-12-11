@@ -598,6 +598,25 @@ fn numeric_map_keys_follow_the_json_grammar() {
     assert!(from_str::<BTreeMap<i128, bool>>(r#"{"-0": true}"#).is_err());
     assert!(from_str::<BTreeMap<Key<f64>, bool>>(r#"{"-0": true}"#).is_ok());
 
+    // `with_allow_inf_nan` is for number tokens, a key that is not finite stays refused with it
+    for key in not_finite.split('|') {
+        let json = format!(r#"{{"{key}": true}}"#);
+        let mut de = JiterDeserializer::new(json.as_bytes()).with_allow_inf_nan();
+        let f64_keys = BTreeMap::<Key<f64>, bool>::deserialize(&mut de);
+        let mut de = JiterDeserializer::new(json.as_bytes()).with_allow_inf_nan();
+        let f32_keys = BTreeMap::<Key<f32>, bool>::deserialize(&mut de);
+        if key == "1e-999" {
+            assert_eq!(f64_keys.unwrap().into_keys().next().unwrap().0, 0.0);
+            assert_eq!(f32_keys.unwrap().into_keys().next().unwrap().0, 0.0);
+        } else if key.ends_with("e39") {
+            assert!(f64_keys.is_ok(), "{json}");
+            assert!(f32_keys.is_err(), "{json}");
+        } else {
+            assert!(f64_keys.is_err(), "{json}");
+            assert!(f32_keys.is_err(), "{json}");
+        }
+    }
+
     let e = from_str::<BTreeMap<u32, String>>(r#"{"1": "user", "01": "admin"}"#).unwrap_err();
     assert_eq!(e.to_string(), r#"invalid type: string "01", expected u32 at index 19"#);
 }
