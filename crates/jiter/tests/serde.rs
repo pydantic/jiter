@@ -581,7 +581,12 @@ fn big_integers_into_floats() {
         assert_eq!(from_str::<f64>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
         assert_eq!(serde_json::from_str::<f64>(json).unwrap().to_bits(), expected.to_bits());
         let expected: f32 = json.parse().unwrap();
-        assert_eq!(from_str::<f32>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
+        if expected.is_finite() {
+            assert_eq!(from_str::<f32>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
+        } else {
+            assert!(from_str::<f32>(json).is_err(), "{json}");
+            assert!(serde_json::from_str::<f32>(json).is_err(), "{json}");
+        }
         assert_eq!(
             from_str::<Option<f64>>(json).unwrap().map(f64::to_bits),
             Some(json.parse::<f64>().unwrap().to_bits())
@@ -732,6 +737,60 @@ fn integer_overflow_is_infinity_when_enabled() {
         serde_json::Value::String("-Infinity".into())
     );
     assert!(de_f64_inf_nan(&json).is_infinite());
+}
+
+#[test]
+fn f32_overflow_rejected_by_default() {
+    for json in ["1e39", "-1e39", "3.4028236e38", "1.7976931348623157e308"] {
+        assert!(serde_json::from_str::<f32>(json).is_err(), "{json}");
+        for err in [
+            from_str::<f32>(json).unwrap_err(),
+            from_str::<Option<f32>>(json).unwrap_err(),
+            from_str::<Vec<f32>>(&format!("[{json}]")).unwrap_err(),
+        ] {
+            let Error::Syntax(err) = err else {
+                panic!("expected a syntax error, got {err:?}")
+            };
+            assert_eq!(err.error_type, jiter::JsonErrorType::NumberOutOfRange, "{json}");
+        }
+        assert!(from_str::<f64>(json).unwrap().is_finite(), "{json}");
+
+        let mut de = JiterDeserializer::new(json.as_bytes()).with_allow_inf_nan();
+        assert!(f32::deserialize(&mut de).unwrap().is_infinite(), "{json}");
+    }
+
+    for (json, expected) in [
+        ("3.4028235e38", f32::MAX),
+        ("-3.4028235e38", f32::MIN),
+        ("3.40282356e38", f32::MAX),
+        ("1e-50", 0.0),
+        ("16777217", 16_777_216.0),
+    ] {
+        assert_eq!(from_str::<f32>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
+        assert_eq!(
+            serde_json::from_str::<f32>(json).unwrap().to_bits(),
+            expected.to_bits(),
+            "{json}"
+        );
+    }
+}
+
+#[test]
+#[cfg(feature = "num-bigint")]
+fn f32_integer_overflow_rejected_by_default() {
+    let json = "340282366920938463463374607431768211455";
+    assert!(from_str::<f64>(json).unwrap().is_finite());
+    assert!(serde_json::from_str::<f32>(json).is_err());
+    let Error::Syntax(err) = from_str::<f32>(json).unwrap_err() else {
+        panic!("expected a syntax error")
+    };
+    assert_eq!(err.error_type, jiter::JsonErrorType::NumberOutOfRange);
+    assert_eq!(
+        from_str::<f32>("340282346638528859811704183484516925440")
+            .unwrap()
+            .to_bits(),
+        f32::MAX.to_bits()
+    );
 }
 
 #[test]

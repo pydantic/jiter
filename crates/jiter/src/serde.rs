@@ -20,8 +20,8 @@
 //! do not accept.
 //!
 //! Non-finite floats are an error unless enabled via [`JiterDeserializer::with_allow_inf_nan`]:
-//! that covers `NaN`/`Infinity` and numbers too large for an `f64`, such as `1e400`, which error
-//! with [`JsonErrorType::NumberOutOfRange`]. When enabled they reach a typed `f64`/`f32` target as
+//! that covers `NaN`/`Infinity` and numbers too large for an `f64`, such as `1e400`, or for an
+//! `f32` target, such as `1e39`, which error with [`JsonErrorType::NumberOutOfRange`]. When enabled they reach a typed `f64`/`f32` target as
 //! the real value, but a `deserialize_any` target (which can't hold them) receives the canonical
 //! string `"NaN"`/`"Infinity"`/`"-Infinity"`.
 //!
@@ -363,11 +363,12 @@ impl<'de> de::Deserializer<'de> for &mut JiterDeserializer<'de> {
 
     /// Typed float target: receives the real value, including non-finite (unlike `deserialize_any`).
     fn deserialize_f64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        deserialize_number(self, visitor)
+        deserialize_number(self, visitor, f64::is_finite)
     }
 
+    #[allow(clippy::cast_possible_truncation)]
     fn deserialize_f32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        deserialize_number(self, visitor)
+        deserialize_number(self, visitor, |float| (float as f32).is_finite())
     }
 
     /// Skip the next value without decoding it.
@@ -391,26 +392,34 @@ impl<'de> de::Deserializer<'de> for &mut JiterDeserializer<'de> {
 }
 
 /// Deserialize a number for a typed float target, keeping non-finite values as real `f64`s.
-fn deserialize_number<'de, V: Visitor<'de>>(de: &mut JiterDeserializer<'de>, visitor: V) -> Result<V::Value, Error> {
+///
+/// # Arguments
+/// - `fits`: Whether a float is finite once narrowed to the target type. A number that does not
+///   fit is an error unless `allow_inf_nan` is set.
+fn deserialize_number<'de, V: Visitor<'de>>(
+    de: &mut JiterDeserializer<'de>,
+    visitor: V,
+    fits: fn(f64) -> bool,
+) -> Result<V::Value, Error> {
     let peek = de.parser.peek()?;
     if peek.is_num() {
         let start = de.parser.index;
-        match de
+        let float = match de
             .parser
             .consume_number::<NumberAny>(peek.into_inner(), de.allow_inf_nan)?
         {
             #[cfg(feature = "num-bigint")]
             NumberAny::Int(NumberInt::BigInt(big)) => {
                 use num_traits::ToPrimitive;
-                let float = big.to_f64().unwrap_or(f64::NAN);
-                if float.is_finite() || de.allow_inf_nan {
-                    visitor.visit_f64(float)
-                } else {
-                    Err(Error::Syntax(JsonError::new(JsonErrorType::NumberOutOfRange, start)))
-                }
+                big.to_f64().unwrap_or(f64::NAN)
             }
-            NumberAny::Int(int) => visit_int(int, visitor, start, de.allow_inf_nan),
-            NumberAny::Float(f) => visitor.visit_f64(f),
+            NumberAny::Int(int) => return visit_int(int, visitor, start, de.allow_inf_nan),
+            NumberAny::Float(f) => f,
+        };
+        if fits(float) || de.allow_inf_nan {
+            visitor.visit_f64(float)
+        } else {
+            Err(Error::Syntax(JsonError::new(JsonErrorType::NumberOutOfRange, start)))
         }
     } else {
         // not a number: let `deserialize_any` produce the type error
