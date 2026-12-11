@@ -173,7 +173,7 @@ fn decode_to_tape<'t, 'j>(
                     }
                     Err(e) => {
                         if allow_partial && e.error_type == JsonErrorType::EofWhileParsingString {
-                            let s = to_str(tape, ascii_only, start, true)?;
+                            let s = to_str(tape, ascii_only, start, false)?;
                             // SAFETY: `ascii_only` tracks whether the decoded string contains only ASCII.
                             return Ok((unsafe { StringOutput::tape(s, ascii_only) }, e.index));
                         }
@@ -185,7 +185,7 @@ fn decode_to_tape<'t, 'j>(
             index += 1;
         } else {
             if allow_partial {
-                let s = to_str(tape, ascii_only, start, true)?;
+                let s = to_str(tape, ascii_only, start, false)?;
                 // SAFETY: `ascii_only` tracks whether the decoded string contains only ASCII.
                 return Ok((unsafe { StringOutput::tape(s, ascii_only) }, index));
             }
@@ -226,7 +226,9 @@ pub(crate) enum StringChunk {
 ///   end inside a character, so only then is an incomplete UTF-8 sequence at its end dropped
 ///   rather than reported. Callers that got to the end of the string through
 ///   [`StringChunk::StringEnd`] pass `index == data.len()`, since the scan only reports `StringEnd`
-///   there when partial strings are allowed and no closing quote was found.
+///   there when partial strings are allowed and no closing quote was found. When the
+///   input ends inside an escape this is `false`: the bytes stop at the backslash, so an incomplete
+///   sequence before it is already invalid.
 ///
 /// # Returns
 ///
@@ -398,6 +400,26 @@ mod tests {
                     prop_assert_eq!(s, expected);
                 }
             }
+        }
+    }
+
+    /// A backslash cannot complete a UTF-8 sequence, so one left incomplete before an escape is
+    /// invalid whatever input might follow, even when the input ends inside that escape.
+    #[test]
+    fn incomplete_utf8_before_a_partial_escape_is_invalid() {
+        let mut tape = Tape::default();
+        for data in [
+            &b"\"admin\xf0\x9f\\"[..],
+            b"\"admin\xf0\x9f\\u00",
+            b"\"\\nadmin\xf0\x9f\\",
+        ] {
+            let e = StringDecoder::decode(data, 0, &mut tape, true).unwrap_err();
+            assert_eq!(e.error_type, JsonErrorType::InvalidUnicodeCodePoint, "{data:?}");
+        }
+        for (data, expected) in [(&b"\"admin\\"[..], "admin"), (b"\"adm\xc3\xa9n\\u00", "adm\u{e9}n")] {
+            let (output, end) = StringDecoder::decode(data, 0, &mut tape, true).unwrap();
+            assert_eq!(output.as_str(), expected);
+            assert_eq!(end, data.len());
         }
     }
 
