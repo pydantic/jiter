@@ -516,6 +516,22 @@ jobs:
         with:
           toolchain: stable
 
+      # remove once the ubuntu runner image ships Docker 29.4.3 or later,
+      # see https://github.com/actions/runner-images/issues/14790
+      - name: upgrade docker
+        if: matrix.os == 'linux' && matrix.target == 'i686'
+        run: |
+          docker version --format 'before: {{.Server.Version}}'
+          sudo install -m 0755 -d /etc/apt/keyrings
+          sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+          . /etc/os-release
+          echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $VERSION_CODENAME stable" \
+            | sudo tee /etc/apt/sources.list.d/docker.list
+          sudo apt-get update
+          sudo apt-get install --yes --only-upgrade docker-ce docker-ce-cli
+          docker version --format 'after: {{.Server.Version}}'
+          docker run --rm i386/debian:bookworm getent hosts github.com
+
       - name: build wheels
         uses: PyO3/maturin-action@04ac600d27cdf7a9a280dadf7147097c42b757ad # v1.50.1
         with:
