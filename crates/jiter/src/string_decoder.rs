@@ -377,6 +377,8 @@ mod tests {
                 if end < data.len() || !allow_partial {
                     let expected: String = serde_json::from_slice(&data[..end]).unwrap();
                     prop_assert_eq!(s, expected);
+                } else if let Ok(expected) = serde_json::from_slice::<String>(&data[..end]) {
+                    prop_assert_eq!(s, expected);
                 }
             }
         }
