@@ -776,6 +776,32 @@ fn f32_overflow_rejected_by_default() {
 }
 
 #[test]
+fn f32_overflow_in_buffered_formats() {
+    #[derive(Deserialize, Debug)]
+    #[serde(untagged)]
+    enum Untagged {
+        Float(f32),
+    }
+    #[derive(Deserialize, Debug)]
+    struct Inner {
+        x: f32,
+    }
+    #[derive(Deserialize, Debug)]
+    struct Flat {
+        #[serde(flatten)]
+        inner: Inner,
+    }
+
+    let Untagged::Float(untagged) = from_str("1e39").unwrap();
+    assert!(untagged.is_infinite());
+    let flattened: Flat = from_str(r#"{"x": 1e39}"#).unwrap();
+    assert!(flattened.inner.x.is_infinite());
+
+    assert!(from_str::<Untagged>("1e400").is_err());
+    assert!(from_str::<Flat>(r#"{"x": 1e400}"#).is_err());
+}
+
+#[test]
 #[cfg(feature = "num-bigint")]
 fn f32_integer_overflow_rejected_by_default() {
     let json = "340282366920938463463374607431768211455";

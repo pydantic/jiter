@@ -21,9 +21,13 @@
 //!
 //! Non-finite floats are an error unless enabled via [`JiterDeserializer::with_allow_inf_nan`]:
 //! that covers `NaN`/`Infinity` and numbers too large for an `f64`, such as `1e400`, or for an
-//! `f32` target, such as `1e39`, which error with [`JsonErrorType::NumberOutOfRange`]. When enabled they reach a typed `f64`/`f32` target as
-//! the real value, but a `deserialize_any` target (which can't hold them) receives the canonical
-//! string `"NaN"`/`"Infinity"`/`"-Infinity"`.
+//! `f32` target, such as `1e39`, which error with [`JsonErrorType::NumberOutOfRange`]. When
+//! enabled they reach a typed `f64`/`f32` target as the real value, but a `deserialize_any` target
+//! (which can't hold them) receives the canonical string `"NaN"`/`"Infinity"`/`"-Infinity"`.
+//!
+//! serde's buffered formats hold a float as an `f64` and narrow it themselves, so an `f32` inside
+//! an untagged or internally tagged enum or a flattened field still becomes infinity for a number
+//! such as `1e39`.
 //!
 //! ```rust
 //! use serde::Deserialize;
