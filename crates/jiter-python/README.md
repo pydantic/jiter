@@ -45,6 +45,10 @@ def from_json(
     """
 
 
+loads = from_json
+"""Alias of `from_json`, named after `json.loads`."""
+
+
 def cache_clear() -> None:
     """
     Reset the string cache.
@@ -72,6 +76,9 @@ json_data = b'{"name": "John", "age": 30}'
 parsed_data = jiter.from_json(json_data)
 print(parsed_data)  # Output: {'name': 'John', 'age': 30}
 ```
+
+`jiter.loads` is an alias of `from_json()`, for code written against the standard library's `json` module.
+Like `from_json()` it takes `bytes`, not `str`.
 
 ### Handling Partial JSON
 

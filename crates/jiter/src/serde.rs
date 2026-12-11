@@ -10,9 +10,14 @@
 //!
 //! ## Numbers
 //!
-//! Integers up to `i64`/`u64` deserialize losslessly. Larger integers need the `num-bigint` feature
-//! (on by default): values widen to `i128`/`u128`, falling back to `f64` past `u128`. Without it,
-//! integers outside the `i64` range error with [`JsonErrorType::NumberOutOfRange`].
+//! Integers in the `i64` range deserialize losslessly. Larger integers need the `num-bigint`
+//! feature (on by default): values widen to `u64`, then `i128`/`u128`, falling back to `f64` past
+//! `u128`, and a typed `f64`/`f32` target gets the nearest float. Without it, integers outside the
+//! `i64` range error with [`JsonErrorType::NumberOutOfRange`].
+//!
+//! A `deserialize_any` target sees an integer outside the `i64` and `u64` ranges as an `i128` or
+//! `u128`, which serde's buffered formats (untagged and internally tagged enums, flattened fields)
+//! do not accept.
 //!
 //! Non-finite floats are an error unless enabled via [`JiterDeserializer::with_allow_inf_nan`]:
 //! that covers `NaN`/`Infinity` and numbers too large for an `f64`, such as `1e400`, which error
@@ -199,12 +204,18 @@ impl<'j> JiterDeserializer<'j> {
 
     /// Set the max nesting depth (default [`DEFAULT_RECURSION_LIMIT`]); deeper input errors with
     /// [`JsonErrorType::RecursionLimitExceeded`].
+    ///
+    /// A value that is skipped, such as an unknown field, can nest at most 255 levels below where
+    /// the skip starts, whatever limit is set here.
     pub fn with_recursion_limit(mut self, limit: usize) -> Self {
         self.recursion_limit = Some(limit);
         self
     }
 
     /// Disable the recursion limit; deeply nested input may then overflow the stack.
+    ///
+    /// A value that is skipped, such as an unknown field, can still nest at most 255 levels below
+    /// where the skip starts.
     pub fn disable_recursion_limit(mut self) -> Self {
         self.recursion_limit = None;
         self
@@ -280,10 +291,14 @@ impl<'de> de::Deserializer<'de> for &mut JiterDeserializer<'de> {
             }
             Peek::Object => {
                 self.enter()?;
-                let value = visitor.visit_map(JiterMapAccess {
+                let mut map = JiterMapAccess {
                     de: &mut *self,
                     first: true,
-                })?;
+                    ended: false,
+                    pending_value: false,
+                };
+                let value = visitor.visit_map(&mut map)?;
+                map.finish()?;
                 self.leave();
                 Ok(value)
             }
@@ -292,7 +307,7 @@ impl<'de> de::Deserializer<'de> for &mut JiterDeserializer<'de> {
                 .parser
                 .consume_number::<NumberAny>(peek.into_inner(), self.allow_inf_nan)?
             {
-                NumberAny::Int(int) => visit_int(int, visitor, start, self.allow_inf_nan, true),
+                NumberAny::Int(int) => visit_int(int, visitor, start, self.allow_inf_nan),
                 NumberAny::Float(f) if f.is_finite() => visitor.visit_f64(f),
                 // this target can't hold a non-finite float; emit the canonical string instead.
                 // typed `f64`/`f32` bypass this via `deserialize_number` and get the real value.
@@ -384,7 +399,17 @@ fn deserialize_number<'de, V: Visitor<'de>>(de: &mut JiterDeserializer<'de>, vis
             .parser
             .consume_number::<NumberAny>(peek.into_inner(), de.allow_inf_nan)?
         {
-            NumberAny::Int(int) => visit_int(int, visitor, start, de.allow_inf_nan, false),
+            #[cfg(feature = "num-bigint")]
+            NumberAny::Int(NumberInt::BigInt(big)) => {
+                use num_traits::ToPrimitive;
+                let float = big.to_f64().unwrap_or(f64::NAN);
+                if float.is_finite() || de.allow_inf_nan {
+                    visitor.visit_f64(float)
+                } else {
+                    Err(Error::Syntax(JsonError::new(JsonErrorType::NumberOutOfRange, start)))
+                }
+            }
+            NumberAny::Int(int) => visit_int(int, visitor, start, de.allow_inf_nan),
             NumberAny::Float(f) => visitor.visit_f64(f),
         }
     } else {
@@ -418,23 +443,23 @@ fn visit_str_output<'de, V: Visitor<'de>>(output: &StringOutput<'_, 'de>, visito
 ///
 /// # Arguments
 /// - `start`: Index of the number in the input, for the error position.
-/// - `allow_inf_nan`: Whether an integer too large for an `f64` is infinity instead of an error.
-/// - `non_finite_as_str`: Whether that infinity is visited as its canonical string, for targets
-///   that cannot hold it, instead of as an `f64`.
+/// - `allow_inf_nan`: Whether an integer too large for an `f64` is visited as the canonical
+///   infinity string instead of being an error.
 #[cfg_attr(not(feature = "num-bigint"), allow(unused_variables))]
 fn visit_int<'de, V: Visitor<'de>>(
     int: NumberInt,
     visitor: V,
     start: usize,
     allow_inf_nan: bool,
-    non_finite_as_str: bool,
 ) -> Result<V::Value, Error> {
     match int {
         NumberInt::Int(i) => visitor.visit_i64(i),
         #[cfg(feature = "num-bigint")]
         NumberInt::BigInt(big) => {
             use num_traits::ToPrimitive;
-            if let Some(i) = big.to_i128() {
+            if let Some(u) = big.to_u64() {
+                visitor.visit_u64(u)
+            } else if let Some(i) = big.to_i128() {
                 visitor.visit_i128(i)
             } else if let Some(u) = big.to_u128() {
                 visitor.visit_u128(u)
@@ -444,10 +469,8 @@ fn visit_int<'de, V: Visitor<'de>>(
                     visitor.visit_f64(float)
                 } else if !allow_inf_nan {
                     Err(Error::Syntax(JsonError::new(JsonErrorType::NumberOutOfRange, start)))
-                } else if non_finite_as_str {
-                    visitor.visit_borrowed_str(non_finite_str(float))
                 } else {
-                    visitor.visit_f64(float)
+                    visitor.visit_borrowed_str(non_finite_str(float))
                 }
             }
         }
@@ -504,26 +527,57 @@ impl<'de> SeqAccess<'de> for &mut JiterSeqAccess<'_, 'de> {
 struct JiterMapAccess<'a, 'de> {
     de: &'a mut JiterDeserializer<'de>,
     first: bool,
+    /// `true` once the closing `}` has been consumed.
+    ended: bool,
+    /// `true` while a key has been read and its value has not.
+    pending_value: bool,
 }
 
-impl<'de> MapAccess<'de> for JiterMapAccess<'_, 'de> {
-    type Error = Error;
-
-    fn next_key_seed<K: de::DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>, Self::Error> {
+impl<'de> JiterMapAccess<'_, 'de> {
+    /// The next key, with its colon consumed, or `None` (consuming `}`) at the end.
+    fn step(&mut self) -> Result<Option<StringOutput<'_, 'de>>, Error> {
+        if std::mem::take(&mut self.pending_value) {
+            <de::IgnoredAny as de::Deserialize>::deserialize(&mut *self.de)?;
+        }
         let output = if std::mem::take(&mut self.first) {
             self.de.parser.object_first::<StringDecoder>(&mut self.de.tape)?
         } else {
             self.de.parser.object_step::<StringDecoder>(&mut self.de.tape)?
         };
+        self.ended = output.is_none();
+        self.pending_value = output.is_some();
+        Ok(output)
+    }
+
+    /// Consume `}`; error if a value or members remain (the visitor took fewer than the object holds).
+    fn finish(&mut self) -> Result<(), Error> {
+        let unread_value = self.pending_value;
+        if !self.ended && (self.step()?.is_some() || unread_value) {
+            return Err(Error::Syntax(JsonError::new(
+                JsonErrorType::TrailingCharacters,
+                self.de.parser.index,
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl<'de> MapAccess<'de> for &mut JiterMapAccess<'_, 'de> {
+    type Error = Error;
+
+    fn next_key_seed<K: de::DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>, Self::Error> {
         // the key parse also consumes the colon; the key is fully deserialized here, before the
         // value reuses the tape, so a tape-backed key is safe
-        match output {
+        match self.step()? {
             Some(output) => seed.deserialize(MapKeyDeserializer { key: output.data }).map(Some),
             None => Ok(None),
         }
     }
 
     fn next_value_seed<V: de::DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, Self::Error> {
+        if !std::mem::take(&mut self.pending_value) {
+            return Err(de::Error::custom("map value requested without a key"));
+        }
         seed.deserialize(&mut *self.de)
     }
 }
@@ -610,8 +664,20 @@ impl<'de> de::Deserializer<'de> for MapKeyDeserializer<'_, 'de> {
     deserialize_key_parsed!(deserialize_f32, visit_f32, f32, is_finite_json_number);
     deserialize_key_parsed!(deserialize_f64, visit_f64, f64, is_finite_json_number);
 
+    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        visitor.visit_some(self)
+    }
+
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        visitor.visit_newtype_struct(self)
+    }
+
     forward_to_deserialize_any! {
-        char str string bytes byte_buf option unit unit_struct newtype_struct
+        char str string bytes byte_buf unit unit_struct
         seq tuple tuple_struct map struct identifier ignored_any
     }
 }
@@ -662,6 +728,15 @@ struct JiterVariantAccess<'a, 'de> {
 }
 
 impl JiterVariantAccess<'_, '_> {
+    /// Error if the variant was a bare string, which carries no content for `expected` to read.
+    fn content(&self, expected: &'static str) -> Result<(), Error> {
+        if self.unit {
+            Err(de::Error::invalid_type(de::Unexpected::UnitVariant, &expected))
+        } else {
+            Ok(())
+        }
+    }
+
     /// Consume the closing `}` of an object variant, erroring on extra keys.
     fn finish(&mut self) -> Result<(), Error> {
         if self.unit {
@@ -693,12 +768,14 @@ impl<'de> VariantAccess<'de> for JiterVariantAccess<'_, 'de> {
     }
 
     fn newtype_variant_seed<T: de::DeserializeSeed<'de>>(mut self, seed: T) -> Result<T::Value, Self::Error> {
+        self.content("newtype variant")?;
         let value = seed.deserialize(&mut *self.de)?;
         self.finish()?;
         Ok(value)
     }
 
     fn tuple_variant<V: Visitor<'de>>(mut self, _len: usize, visitor: V) -> Result<V::Value, Self::Error> {
+        self.content("tuple variant")?;
         let value = (&mut *self.de).deserialize_seq(visitor)?;
         self.finish()?;
         Ok(value)
@@ -709,6 +786,7 @@ impl<'de> VariantAccess<'de> for JiterVariantAccess<'_, 'de> {
         _fields: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Self::Error> {
+        self.content("struct variant")?;
         let value = (&mut *self.de).deserialize_map(visitor)?;
         self.finish()?;
         Ok(value)

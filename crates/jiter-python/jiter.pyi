@@ -35,6 +35,9 @@ def from_json(
         Python object built from the JSON input.
     """
 
+loads = from_json
+"""Alias of `from_json`, named after `json.loads`."""
+
 def cache_clear() -> None:
     """
     Reset the string cache. A cache in use by a parse on another thread is left as it is.

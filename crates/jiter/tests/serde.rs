@@ -278,10 +278,203 @@ fn extra_tuple_elements_rejected() {
     assert!(from_str::<[i64; 2]>("[1, 2, 3]").is_err());
 }
 
+/// Reads the first member of an object and stops, as a visitor is free to do.
+#[derive(Debug, PartialEq)]
+struct FirstMember(String, i64);
+
+impl<'de> Deserialize<'de> for FirstMember {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct FirstMemberVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for FirstMemberVisitor {
+            type Value = FirstMember;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("an object")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<FirstMember, A::Error> {
+                let (key, value) = map.next_entry()?.ok_or_else(|| serde::de::Error::custom("empty"))?;
+                Ok(FirstMember(key, value))
+            }
+        }
+
+        deserializer.deserialize_map(FirstMemberVisitor)
+    }
+}
+
+#[test]
+fn unread_object_members_rejected() {
+    let first = FirstMember("a".to_owned(), 1);
+    assert_eq!(from_str::<FirstMember>(r#"{"a": 1}"#).unwrap(), first);
+    assert_eq!(from_str::<Vec<FirstMember>>(r#"[{"a": 1}]"#).unwrap(), [first]);
+    for invalid in [
+        r#"[{"a": 1]"#,
+        r#"[{"a": 1, 2]"#,
+        r#"[{"a": 1, "b"]"#,
+        r#"[{"a": 1 "b": 2}]"#,
+        r#"{"a": 1"#,
+    ] {
+        assert!(serde_json::from_str::<Vec<FirstMember>>(invalid).is_err(), "{invalid}");
+        assert!(from_str::<Vec<FirstMember>>(invalid).is_err(), "{invalid}");
+    }
+    let err = from_str::<FirstMember>(r#"{"a": 1, "b": 2}"#).unwrap_err();
+    assert!(serde_json::from_str::<FirstMember>(r#"{"a": 1, "b": 2}"#).is_err());
+    assert!(matches!(err, Error::Syntax(_)), "{err:?}");
+}
+
+#[derive(Debug, PartialEq)]
+struct Keys(Vec<String>);
+
+impl<'de> Deserialize<'de> for Keys {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct KeysVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for KeysVisitor {
+            type Value = Keys;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a map")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Keys, A::Error> {
+                let mut keys = Vec::new();
+                while keys.len() < 2
+                    && let Some(key) = map.next_key()?
+                {
+                    keys.push(key);
+                }
+                Ok(Keys(keys))
+            }
+        }
+
+        deserializer.deserialize_map(KeysVisitor)
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct TwoValues(i64, Option<i64>);
+
+impl<'de> Deserialize<'de> for TwoValues {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TwoValuesVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for TwoValuesVisitor {
+            type Value = TwoValues;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a map")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<TwoValues, A::Error> {
+                let _: Option<String> = map.next_key()?;
+                let first = map.next_value()?;
+                Ok(TwoValues(first, map.next_value().ok()))
+            }
+        }
+
+        deserializer.deserialize_map(TwoValuesVisitor)
+    }
+}
+
+#[test]
+fn object_value_needs_a_key() {
+    assert_eq!(from_str::<TwoValues>(r#"{"a": 1}"#).unwrap(), TwoValues(1, None));
+    for invalid in [r#"{"a": 1 2}"#, r#"{"a": 1 2, "b": 3}"#, r#"{"a": 1, 2}"#] {
+        let err = from_str::<TwoValues>(invalid).unwrap_err();
+        assert!(matches!(err, Error::Syntax(_)), "{invalid}: {err:?}");
+    }
+}
+
+#[test]
+fn unread_object_values_rejected() {
+    let keys = |keys: &[&str]| Keys(keys.iter().map(|&k| k.to_owned()).collect());
+    assert_eq!(from_str::<Keys>("{}").unwrap(), keys(&[]));
+    assert_eq!(from_str::<Keys>(r#"{"a": [1, {"x": 2}]}"#).unwrap(), keys(&["a"]));
+    for invalid in [
+        r#"{"a":}"#,
+        r#"{"a":,"b":1}"#,
+        r#"{"a":1 "b":2}"#,
+        r#"{"a":1,}"#,
+        r#"{"a":[1,}"#,
+        r#"{"a":1,"b":}"#,
+        r#"{"a":1,"b":2}"#,
+        r#"{"a":1,"b":2,"c":3}"#,
+        r#"{"a":1,"b":[}"#,
+        r#"{"a":1,"b""#,
+    ] {
+        let err = from_str::<Keys>(invalid).unwrap_err();
+        assert!(matches!(err, Error::Syntax(_)), "{invalid}: {err:?}");
+    }
+}
+
 #[derive(Deserialize, Debug, PartialEq)]
 enum Tree {
     Leaf,
     Node(Box<Tree>),
+}
+
+#[derive(Deserialize, PartialEq, Debug)]
+enum Payload {
+    Empty,
+    Newtype(i64),
+    Tuple(i64, i64),
+    Struct { x: i64 },
+}
+
+#[test]
+fn bare_string_variant_has_no_content() {
+    assert_eq!(from_str::<Payload>(r#""Empty""#).unwrap(), Payload::Empty);
+    assert_eq!(from_str::<Payload>(r#"{"Newtype": 1}"#).unwrap(), Payload::Newtype(1));
+    assert_eq!(
+        from_str::<Vec<Payload>>(r#"["Empty", {"Tuple": [1, 2]}, {"Struct": {"x": 1}}]"#).unwrap(),
+        [Payload::Empty, Payload::Tuple(1, 2), Payload::Struct { x: 1 }]
+    );
+
+    for (json, expected) in [
+        (r#""Newtype""#, "newtype"),
+        (r#""Tuple""#, "tuple"),
+        (r#""Struct""#, "struct"),
+        (r#""Newtype" 1"#, "newtype"),
+        (r#""Tuple" [1, 2]"#, "tuple"),
+        (r#""Struct" {"x": 1}"#, "struct"),
+    ] {
+        assert!(serde_json::from_str::<Payload>(json).is_err(), "{json}");
+        let err = from_str::<Payload>(json).unwrap_err();
+        let message = format!("invalid type: unit variant, expected {expected} variant");
+        assert!(err.to_string().starts_with(&message), "{json}: {err}");
+    }
+
+    for json in [
+        r#"["Newtype" 1]"#,
+        r#"["Empty", "Newtype" 1]"#,
+        r#"["Tuple" [1, 2]]"#,
+        r#"["Struct" {"x": 1}]"#,
+        r#"["Newtype", 1]"#,
+    ] {
+        assert!(serde_json::from_str::<Vec<Payload>>(json).is_err(), "{json}");
+        let err = from_str::<Vec<Payload>>(json).unwrap_err();
+        assert!(
+            err.to_string().starts_with("invalid type: unit variant"),
+            "{json}: {err}"
+        );
+    }
+
+    for json in [
+        r#"{"k": "Newtype" 1}"#,
+        r#"{"k": "Tuple" [1, 2]}"#,
+        r#"{"k": "Struct" {"x": 1}}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<BTreeMap<String, Payload>>(json).is_err(),
+            "{json}"
+        );
+        let err = from_str::<BTreeMap<String, Payload>>(json).unwrap_err();
+        assert!(
+            err.to_string().starts_with("invalid type: unit variant"),
+            "{json}: {err}"
+        );
+    }
 }
 
 #[test]
@@ -321,6 +514,7 @@ fn recursion_limit_applies_to_skipped_fields() {
 }
 
 #[test]
+#[cfg(feature = "num-bigint")]
 fn big_integers() {
     // fits in i128 but not i64
     let n: i128 = from_str("170141183460469231731687303715884105727").unwrap();
@@ -337,6 +531,96 @@ fn big_integers() {
     let huge = format!("1{}", "0".repeat(40)); // 1e40
     let f: f64 = from_str(&huge).unwrap();
     assert!((f - 1e40).abs() / 1e40 < 1e-10);
+}
+
+#[test]
+#[cfg(feature = "num-bigint")]
+fn integers_above_i64_max() {
+    #[derive(Deserialize, PartialEq, Debug)]
+    #[serde(untagged)]
+    enum Untagged {
+        Int(u64),
+        Text(String),
+    }
+
+    assert_eq!(from_str::<u64>("9223372036854775808").unwrap(), 1 << 63);
+    assert_eq!(from_str::<u64>("18446744073709551615").unwrap(), u64::MAX);
+    assert_eq!(
+        from_str::<Vec<u64>>("[18446744073709551615, 1]").unwrap(),
+        [u64::MAX, 1]
+    );
+    assert_eq!(from_str::<u128>("18446744073709551615").unwrap(), u128::from(u64::MAX));
+    assert_eq!(from_str::<i128>("18446744073709551615").unwrap(), i128::from(u64::MAX));
+    assert!(from_str::<u64>("18446744073709551616").is_err());
+    assert!(from_str::<i64>("9223372036854775808").is_err());
+
+    assert_eq!(
+        from_str::<Untagged>("18446744073709551615").unwrap(),
+        Untagged::Int(u64::MAX)
+    );
+    assert_eq!(
+        from_str::<serde_json::Value>("18446744073709551615").unwrap(),
+        serde_json::from_str::<serde_json::Value>("18446744073709551615").unwrap()
+    );
+}
+
+#[test]
+#[cfg(feature = "num-bigint")]
+fn big_integers_into_floats() {
+    for json in [
+        "9223372036854775807",
+        "9223372036854775808",
+        "18446744073709551615",
+        "18446744073709551616",
+        "-9223372036854775809",
+        "340282366920938463463374607431768211455",
+        "340282366920938463463374607431768211456",
+        "-340282366920938463463374607431768211456",
+    ] {
+        let expected: f64 = json.parse().unwrap();
+        assert_eq!(from_str::<f64>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
+        assert_eq!(serde_json::from_str::<f64>(json).unwrap().to_bits(), expected.to_bits());
+        let expected: f32 = json.parse().unwrap();
+        assert_eq!(from_str::<f32>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
+        assert_eq!(
+            from_str::<Option<f64>>(json).unwrap().map(f64::to_bits),
+            Some(json.parse::<f64>().unwrap().to_bits())
+        );
+    }
+}
+
+#[test]
+fn option_and_newtype_map_keys() {
+    #[derive(Deserialize, PartialEq, Eq, PartialOrd, Ord, Debug)]
+    struct Id(u32);
+    #[derive(Deserialize, PartialEq, Eq, PartialOrd, Ord, Debug)]
+    struct Name(String);
+
+    let json = r#"{"1": true, "20": false}"#;
+    let ids: BTreeMap<Id, bool> = from_str(json).unwrap();
+    assert_eq!(ids, BTreeMap::from([(Id(1), true), (Id(20), false)]));
+    assert_eq!(ids, serde_json::from_str(json).unwrap());
+
+    let json = r#"{"a": 1, "b\n": 2}"#;
+    let names: BTreeMap<Name, u8> = from_str(json).unwrap();
+    assert_eq!(names, BTreeMap::from([(Name("a".into()), 1), (Name("b\n".into()), 2)]));
+    assert_eq!(names, serde_json::from_str(json).unwrap());
+
+    let json = r#"{"a": 1, "null": 2}"#;
+    let optional: BTreeMap<Option<String>, u8> = from_str(json).unwrap();
+    assert_eq!(
+        optional,
+        BTreeMap::from([(Some("a".into()), 1), (Some("null".into()), 2)])
+    );
+    assert_eq!(optional, serde_json::from_str(json).unwrap());
+
+    let optional: BTreeMap<Option<Id>, u8> = from_str(r#"{"7": 1}"#).unwrap();
+    assert_eq!(optional, BTreeMap::from([(Some(Id(7)), 1)]));
+
+    for json in [r#"{"x": true}"#, r#"{"01": true}"#, r#"{"-1": true}"#] {
+        assert!(serde_json::from_str::<BTreeMap<Id, bool>>(json).is_err(), "{json}");
+        assert!(from_str::<BTreeMap<Id, bool>>(json).is_err(), "{json}");
+    }
 }
 
 #[test]

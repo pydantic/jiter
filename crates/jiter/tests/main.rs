@@ -2079,6 +2079,55 @@ fn test_partial_medium_response() {
     }
 }
 
+/// Nest containers to `kinds.len()` levels, an object where `kinds` is true and an array where it
+/// is false, each with a member after its child so that closing the child has to resume the
+/// parent as the right kind.
+fn nested_containers(kinds: &[bool]) -> String {
+    let mut json = String::new();
+    for &object in kinds {
+        json.push_str(if object { r#"{"a": 1, "b": "# } else { "[1, " });
+    }
+    json.push_str("null");
+    for &object in kinds.iter().rev() {
+        json.push_str(if object { r#", "c": 2}"# } else { ", 2]" });
+    }
+    json
+}
+
+#[test]
+fn skip_resumes_each_container_kind() {
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut rand = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let mut cases: Vec<Vec<bool>> = vec![
+        vec![false; 199],
+        vec![true; 199],
+        (0..199).map(|depth| depth % 2 == 0).collect(),
+        (0..199).map(|depth| depth % 2 == 1).collect(),
+        (0..199).map(|depth| depth / 64 % 2 == 0).collect(),
+    ];
+    for boundary in [63, 64, 65, 127, 128, 129, 191, 192, 193] {
+        cases.push((0..199).map(|depth| depth == boundary).collect());
+        cases.push((0..199).map(|depth| depth != boundary).collect());
+    }
+    for _ in 0..200 {
+        let depth = 1 + (rand() % 199) as usize;
+        cases.push((0..depth).map(|_| rand() % 2 == 0).collect());
+    }
+
+    for kinds in cases {
+        let json = nested_containers(&kinds);
+        JsonValue::parse(json.as_bytes(), false).unwrap();
+        let mut jiter = Jiter::new(json.as_bytes());
+        jiter.next_skip().unwrap_or_else(|e| panic!("{kinds:?}: {e}"));
+        jiter.finish().unwrap();
+    }
+}
+
 /// Check `json` against Rust std's float parsing, which is guaranteed correctly rounded,
 /// through both the `NumberAny` (`next_number`) and `NumberFloat` (`next_float`) decoders.
 fn check_float_bits(json: &str) {
