@@ -543,12 +543,42 @@ fn numeric_map_keys_follow_the_json_grammar() {
     let valid = "0|1|-1|7|42|255|256|-128|-129|65536|18446744073709551615|18446744073709551616";
     let not_integers = "1.0|1e0|0.5|-0.5|1.5e3|1E-2";
     let not_json = "01|001|+1|+0|-01|00||-|+| 1|1 |1_0|0x1|.5|5.|+1.5|01.5|1e|1e+|1.5f";
-    let not_finite = "NaN|nan|inf|-inf|infinity|Infinity|-Infinity";
-    let keys = [valid, not_integers, not_json, not_finite].join("|");
+    let not_finite = "NaN|nan|inf|-inf|infinity|Infinity|-Infinity|1e999|-1e999|2e999|1e39|-1e39|1e-999";
+    let bounds = [
+        i128::from(i16::MIN) - 1,
+        i128::from(i16::MIN),
+        i128::from(u16::MAX),
+        i128::from(u16::MAX) + 1,
+        i128::from(i32::MIN) - 1,
+        i128::from(i32::MIN),
+        i128::from(u32::MAX),
+        i128::from(u32::MAX) + 1,
+        i128::from(i64::MIN) - 1,
+        i128::from(i64::MIN),
+        i128::from(i64::MAX),
+        i128::from(i64::MAX) + 1,
+        i128::MIN,
+        i128::MAX,
+    ]
+    .map(|bound| bound.to_string())
+    .join("|");
+    let wide = format!(
+        "{}|{}0|-{}0|{}|1{}",
+        u128::MAX,
+        u128::MAX,
+        i128::MAX,
+        "9".repeat(400),
+        "0".repeat(5000)
+    );
+    let keys = [valid, &bounds, &wide, not_integers, not_json, not_finite].join("|");
     let mut accepted = 0;
     for key in keys.split('|') {
         accepted += usize::from(check!(u8, key));
         accepted += usize::from(check!(i8, key));
+        accepted += usize::from(check!(u16, key));
+        accepted += usize::from(check!(i16, key));
+        accepted += usize::from(check!(u32, key));
+        accepted += usize::from(check!(i32, key));
         accepted += usize::from(check!(u64, key));
         accepted += usize::from(check!(i64, key));
         accepted += usize::from(check!(u128, key));
@@ -556,7 +586,7 @@ fn numeric_map_keys_follow_the_json_grammar() {
         accepted += usize::from(check!(f64, key));
         accepted += usize::from(check!(f32, key));
     }
-    assert!(accepted > 50, "{accepted}");
+    assert!(accepted > 200, "{accepted}");
 
     // an escape is decoded first, the key is the same string either way; serde_json refuses it
     assert_eq!(
