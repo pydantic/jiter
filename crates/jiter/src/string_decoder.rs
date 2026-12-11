@@ -214,6 +214,17 @@ pub(crate) enum StringChunk {
     Backslash,
 }
 
+/// Check that the bytes of a decoded string are UTF-8.
+///
+/// `allow_partial` is narrower than the decoders' flag of the same name: it says that this string
+/// was cut short by the end of the input, not just that partial strings are allowed. Only then may
+/// the input have ended inside a character, so only then is an incomplete UTF-8 sequence at the
+/// end dropped rather than reported; a string that was closed is checked as it stands. Invalid
+/// UTF-8 anywhere else is an error either way.
+///
+/// Callers that reach the end of a string through [`StringChunk::StringEnd`] pass
+/// `index == data.len()`: the scan only reports `StringEnd` there when partial strings are allowed
+/// and no closing quote was found, and otherwise the index is that of the quote.
 fn to_str(bytes: &[u8], ascii_only: bool, start: usize, allow_partial: bool) -> JsonResult<&str> {
     if ascii_only {
         // safety: in this case we've already confirmed that all characters are ascii, we can safely
