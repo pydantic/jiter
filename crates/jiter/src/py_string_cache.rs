@@ -404,6 +404,33 @@ pub unsafe fn pystring_ascii_new<'py>(py: Python<'py>, s: &str) -> Bound<'py, Py
 mod tests {
     use super::*;
 
+    /// A hit takes an equal string, not just an equal hash: with every slot a string can land in
+    /// already holding another string under its hash, a lookup must still return the string asked
+    /// for, and go on doing so.
+    #[test]
+    fn equal_hash_is_not_a_hit() {
+        Python::initialize();
+        Python::attach(|py| {
+            let mut cache = PyStringCache::default();
+            for (wanted, ascii_only) in [("group:tkim2bobgfja6gmln7n", true), ("group:\u{e9}", false)] {
+                let hash = cache.hash_builder.hash_one(wanted);
+                let first = hash as usize % CAPACITY;
+                for entry in cache.entries.iter_mut().skip(first).take(5) {
+                    *entry = Some((hash, PyString::new(py, "admin").unbind()));
+                }
+                // SAFETY: `ascii_only` matches `wanted`.
+                let got = unsafe { cache.get_or_insert(py, wanted, ascii_only) };
+                assert_eq!(got.to_str().unwrap(), wanted);
+                // SAFETY: as above.
+                let again = unsafe { cache.get_or_insert(py, wanted, ascii_only) };
+                assert!(got.is(&again), "the string asked for should now be the cached one");
+                // SAFETY: "admin" is ASCII only.
+                let admin = unsafe { cache.get_or_insert(py, "admin", true) };
+                assert_eq!(admin.to_str().unwrap(), "admin");
+            }
+        });
+    }
+
     /// The pool must hand back every cache it is given, keep only as many as it has slots, and be
     /// empty again once they are all taken out. Nothing here needs the interpreter: a cache that
     /// has held no strings owns no Python objects.
