@@ -278,6 +278,51 @@ fn extra_tuple_elements_rejected() {
     assert!(from_str::<[i64; 2]>("[1, 2, 3]").is_err());
 }
 
+/// Reads the first member of an object and stops, as a visitor is free to do.
+#[derive(Debug, PartialEq)]
+struct FirstMember(String, i64);
+
+impl<'de> Deserialize<'de> for FirstMember {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct FirstMemberVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for FirstMemberVisitor {
+            type Value = FirstMember;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("an object")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<FirstMember, A::Error> {
+                let (key, value) = map.next_entry()?.ok_or_else(|| serde::de::Error::custom("empty"))?;
+                Ok(FirstMember(key, value))
+            }
+        }
+
+        deserializer.deserialize_map(FirstMemberVisitor)
+    }
+}
+
+#[test]
+fn unread_object_members_rejected() {
+    let first = FirstMember("a".to_owned(), 1);
+    assert_eq!(from_str::<FirstMember>(r#"{"a": 1}"#).unwrap(), first);
+    assert_eq!(from_str::<Vec<FirstMember>>(r#"[{"a": 1}]"#).unwrap(), [first]);
+    for invalid in [
+        r#"[{"a": 1]"#,
+        r#"[{"a": 1, 2]"#,
+        r#"[{"a": 1, "b"]"#,
+        r#"[{"a": 1 "b": 2}]"#,
+        r#"{"a": 1"#,
+    ] {
+        assert!(serde_json::from_str::<Vec<FirstMember>>(invalid).is_err(), "{invalid}");
+        assert!(from_str::<Vec<FirstMember>>(invalid).is_err(), "{invalid}");
+    }
+    let err = from_str::<FirstMember>(r#"{"a": 1, "b": 2}"#).unwrap_err();
+    assert!(serde_json::from_str::<FirstMember>(r#"{"a": 1, "b": 2}"#).is_err());
+    assert!(matches!(err, Error::Syntax(_)), "{err:?}");
+}
+
 #[derive(Deserialize, Debug, PartialEq)]
 enum Tree {
     Leaf,

@@ -278,10 +278,13 @@ impl<'de> de::Deserializer<'de> for &mut JiterDeserializer<'de> {
             }
             Peek::Object => {
                 self.enter()?;
-                let value = visitor.visit_map(JiterMapAccess {
+                let mut map = JiterMapAccess {
                     de: &mut *self,
                     first: true,
-                })?;
+                    ended: false,
+                };
+                let value = visitor.visit_map(&mut map)?;
+                map.finish()?;
                 self.leave();
                 Ok(value)
             }
@@ -479,20 +482,43 @@ impl<'de> SeqAccess<'de> for &mut JiterSeqAccess<'_, 'de> {
 struct JiterMapAccess<'a, 'de> {
     de: &'a mut JiterDeserializer<'de>,
     first: bool,
+    /// `true` once the closing `}` has been consumed.
+    ended: bool,
 }
 
-impl<'de> MapAccess<'de> for JiterMapAccess<'_, 'de> {
-    type Error = Error;
-
-    fn next_key_seed<K: de::DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>, Self::Error> {
+impl<'de> JiterMapAccess<'_, 'de> {
+    /// The next key, with its colon consumed, or `None` (consuming `}`) at the end.
+    fn step(&mut self) -> Result<Option<StringOutput<'_, 'de>>, Error> {
         let output = if std::mem::take(&mut self.first) {
             self.de.parser.object_first::<StringDecoder>(&mut self.de.tape)?
         } else {
             self.de.parser.object_step::<StringDecoder>(&mut self.de.tape)?
         };
+        if output.is_none() {
+            self.ended = true;
+        }
+        Ok(output)
+    }
+
+    /// Consume `}`; error if members remain (the visitor took fewer than the object holds).
+    fn finish(&mut self) -> Result<(), Error> {
+        if !self.ended && self.step()?.is_some() {
+            return Err(Error::Syntax(JsonError::new(
+                JsonErrorType::TrailingCharacters,
+                self.de.parser.index,
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl<'de> MapAccess<'de> for &mut JiterMapAccess<'_, 'de> {
+    type Error = Error;
+
+    fn next_key_seed<K: de::DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>, Self::Error> {
         // the key parse also consumes the colon; the key is fully deserialized here, before the
         // value reuses the tape, so a tape-backed key is safe
-        match output {
+        match self.step()? {
             Some(output) => seed.deserialize(MapKeyDeserializer { key: output.data }).map(Some),
             None => Ok(None),
         }
