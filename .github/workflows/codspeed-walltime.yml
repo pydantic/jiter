@@ -59,11 +59,47 @@ jobs:
       - name: build the json-cases corpus
         run: make -C json-cases build
 
-      - run: cargo codspeed build -m walltime -F python -p jiter
+      # the serialization benchmarks have a job of their own, walltime-serialize
+      - run: cargo codspeed build -m walltime -F python -p jiter --bench main --bench json_cases --bench python
 
       - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         with:
           # ASLR shifts the memory layout per process, see https://github.com/pydantic/jiter/pull/284
-          run: setarch $(uname -m) -R cargo codspeed run
+          run: setarch $(uname -m) -R cargo codspeed run --bench main --bench json_cases --bench python
+          mode: walltime
+          token: ${{ secrets.CODSPEED_TOKEN }}
+
+  # the serialization benchmarks, apart from the parsing ones so that the two run side by side
+  walltime-serialize:
+    name: serialization benchmarks (walltime)
+    if: >-
+      contains(github.event.pull_request.labels.*.name, 'Full Codspeed')
+      && (github.event.action != 'labeled' || github.event.label.name == 'Full Codspeed')
+    runs-on: codspeed-macro
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      # the benchmark unpacks its documents with python, and pyo3 is a dev-dependency whose build
+      # script needs an interpreter
+      - name: set up python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.14'
+
+      - uses: moonrepo/setup-rust@abb2d32350334249b178c401e5ec5836e0cd88d3 # v1.3.0
+        with:
+          channel: stable
+          cache-target: release
+          bins: cargo-codspeed
+
+      - run: cargo codspeed build -m walltime -F serde -p jiter --bench serialize
+
+      - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
+        with:
+          # without ASLR, as for the walltime job
+          run: setarch $(uname -m) -R cargo codspeed run --bench serialize
           mode: walltime
           token: ${{ secrets.CODSPEED_TOKEN }}

@@ -10,6 +10,7 @@ use crate::errors::{DEFAULT_RECURSION_LIMIT, JsonError, json_error};
 use crate::number_decoder::{NumberAny, NumberInt, NumberRange};
 use crate::parse::{Parser, Peek};
 use crate::string_decoder::{StringDecoder, StringDecoderRange, StringOutput, Tape};
+use crate::writer::JsonWriter;
 
 /// Enum representing a JSON value.
 #[derive(Clone, Debug, PartialEq)]
@@ -120,6 +121,34 @@ impl<'j> JsonValue<'j> {
         value_static(self.clone())
     }
 
+    /// Serialize the value as compact JSON.
+    ///
+    /// `NaN` and infinite floats, which a value only holds if it was parsed with `allow_inf_nan`,
+    /// are written as `null`.
+    pub fn to_json(&self) -> Vec<u8> {
+        let mut json = Vec::with_capacity(1024);
+        let mut writer = JsonWriter::new(&mut json);
+        self.write_json(&mut writer);
+        writer.finish();
+        json
+    }
+
+    /// Write the value as the next JSON value of `writer`, see [`to_json`](Self::to_json).
+    #[inline]
+    pub fn write_json(&self, writer: &mut JsonWriter) {
+        match self {
+            Self::Null => writer.write_null(),
+            Self::Bool(b) => writer.write_bool(*b),
+            Self::Int(i) => writer.write_i64(*i),
+            #[cfg(feature = "num-bigint")]
+            Self::BigInt(b) => writer.write_raw(&b.to_string()),
+            Self::Float(f) => writer.write_f64(*f),
+            Self::Str(s) => writer.write_str(s),
+            Self::Array(array) => write_array(array, writer),
+            Self::Object(object) => write_object(object, writer),
+        }
+    }
+
     fn empty_array() -> JsonValue<'static> {
         static EMPTY_ARRAY: OnceLock<JsonArray<'static>> = OnceLock::new();
         JsonValue::Array(EMPTY_ARRAY.get_or_init(|| Arc::new(Vec::new())).clone())
@@ -129,6 +158,31 @@ impl<'j> JsonValue<'j> {
         static EMPTY_OBJECT: OnceLock<JsonObject<'static>> = OnceLock::new();
         JsonValue::Object(EMPTY_OBJECT.get_or_init(|| Arc::new(Vec::new())).clone())
     }
+}
+
+#[inline(never)]
+fn write_array(array: &[JsonValue], parent: &mut JsonWriter) {
+    let mut writer = parent.nested();
+    writer.start_array();
+    for value in array {
+        value.write_json(&mut writer);
+    }
+    writer.end_array_of(array.is_empty());
+    let position = writer.position();
+    parent.resume(position);
+}
+
+#[inline(never)]
+fn write_object(object: &[(Cow<str>, JsonValue)], parent: &mut JsonWriter) {
+    let mut writer = parent.nested();
+    writer.start_object();
+    for (key, value) in object {
+        writer.write_key(key);
+        value.write_json(&mut writer);
+    }
+    writer.end_object_of(object.is_empty());
+    let position = writer.position();
+    parent.resume(position);
 }
 
 fn value_static(v: JsonValue<'_>) -> JsonValue<'static> {

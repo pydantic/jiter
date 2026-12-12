@@ -27,6 +27,14 @@ fn skip_under_codspeed() -> bool {
 
 /// Benchmark serializing `value` into a new `Vec` on every iteration.
 fn bench_to_vec<T: Serialize>(c: &mut Criterion, payload: &str, value: &T) {
+    assert_eq!(
+        jiter::serde::to_vec(value).unwrap(),
+        serde_json::to_vec(value).unwrap(),
+        "{payload}: jiter and serde_json differ"
+    );
+    c.bench_function(&format!("ser_{payload}_jiter"), |bench| {
+        bench.iter(|| black_box(jiter::serde::to_vec(black_box(value)).unwrap()));
+    });
     if !skip_under_codspeed() {
         c.bench_function(&format!("ser_{payload}_serde"), |bench| {
             bench.iter(|| black_box(serde_json::to_vec(black_box(value)).unwrap()));
@@ -36,6 +44,19 @@ fn bench_to_vec<T: Serialize>(c: &mut Criterion, payload: &str, value: &T) {
 
 /// Benchmark serializing `value` into a buffer which keeps its capacity between iterations.
 fn bench_reuse<T: Serialize>(c: &mut Criterion, payload: &str, value: &T) {
+    assert_eq!(
+        jiter::serde::to_vec(value).unwrap(),
+        serde_json::to_vec(value).unwrap(),
+        "{payload}: jiter and serde_json differ"
+    );
+    let mut buf = Vec::new();
+    c.bench_function(&format!("ser_{payload}_jiter"), |bench| {
+        bench.iter(|| {
+            buf.clear();
+            jiter::serde::write_to_vec(&mut buf, black_box(value)).unwrap();
+            black_box(buf.len())
+        });
+    });
     if !skip_under_codspeed() {
         let mut buf = Vec::new();
         c.bench_function(&format!("ser_{payload}_serde"), |bench| {
@@ -97,7 +118,19 @@ fn document<T: Serialize + DeserializeOwned + PartialEq>(c: &mut Criterion, name
     bench_to_vec(c, &format!("{name}_struct"), &typed);
 
     let value = JsonValue::parse(&json_data, false).unwrap();
-    bench_to_vec(c, &format!("{name}_value"), &SerdeJsonValue(&value));
+    assert_eq!(
+        value.to_json(),
+        serde_json::to_vec(&SerdeJsonValue(&value)).unwrap(),
+        "{name}: jiter and serde_json differ"
+    );
+    c.bench_function(&format!("ser_{name}_value_jiter"), |bench| {
+        bench.iter(|| black_box(black_box(&value).to_json()));
+    });
+    if !skip_under_codspeed() {
+        c.bench_function(&format!("ser_{name}_value_serde"), |bench| {
+            bench.iter(|| black_box(serde_json::to_vec(black_box(&SerdeJsonValue(&value))).unwrap()));
+        });
+    }
 }
 
 fn documents(c: &mut Criterion) {

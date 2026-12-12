@@ -1,0 +1,425 @@
+//! [`JsonWriter`] is checked against serde_json, whose output it is meant to match byte for byte.
+use jiter::{JsonValue, JsonWriter};
+
+fn write(f: impl FnOnce(&mut JsonWriter)) -> String {
+    let mut json = Vec::new();
+    let mut writer = JsonWriter::new(&mut json);
+    f(&mut writer);
+    writer.finish();
+    String::from_utf8(json).unwrap()
+}
+
+/// SplitMix64, the random cases have to be the same on every run.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+}
+
+#[test]
+#[allow(clippy::redundant_closure_for_method_calls)] // the method path is not general enough
+fn literals() {
+    assert_eq!(write(|w| w.write_null()), "null");
+    assert_eq!(write(|w| w.write_bool(true)), "true");
+    assert_eq!(write(|w| w.write_bool(false)), "false");
+}
+
+#[test]
+fn containers() {
+    assert_eq!(
+        write(|w| {
+            w.start_array();
+            w.end_array();
+        }),
+        "[]"
+    );
+    assert_eq!(
+        write(|w| {
+            w.start_object();
+            w.end_object();
+        }),
+        "{}"
+    );
+    let json = write(|w| {
+        w.start_object();
+        w.write_key("a");
+        w.start_array();
+        w.write_u64(1);
+        w.start_array();
+        w.end_array();
+        w.start_object();
+        w.end_object();
+        w.write_null();
+        w.end_array();
+        w.write_key("b");
+        w.start_object();
+        w.write_key("c");
+        w.write_str("d");
+        w.end_object();
+        w.write_key_u64(7);
+        w.write_bool(true);
+        w.write_key_i64(-7);
+        w.write_raw("1e999");
+        w.end_object();
+    });
+    assert_eq!(json, r#"{"a":[1,[],{},null],"b":{"c":"d"},"7":true,"-7":1e999}"#);
+}
+
+#[test]
+fn containers_of_known_size() {
+    let json = write(|w| {
+        w.start_array();
+        w.start_array();
+        w.end_array_of(true);
+        w.start_object();
+        w.end_object_of(true);
+        w.start_object();
+        w.write_key("a");
+        w.write_i64(-1);
+        w.end_object_of(false);
+        w.end_array_of(false);
+    });
+    assert_eq!(json, r#"[[],{},{"a":-1}]"#);
+}
+
+#[test]
+fn appends_to_the_vec() {
+    let mut json = b"data: ".to_vec();
+    let mut writer = JsonWriter::new(&mut json);
+    writer.write_str("x");
+    writer.finish();
+    assert_eq!(json, b"data: \"x\"");
+
+    // a comma that was there before is not the writer's to remove
+    let mut json = b"1,".to_vec();
+    JsonWriter::new(&mut json).finish();
+    assert_eq!(json, b"1,");
+
+    let mut json = b"1,".to_vec();
+    let mut writer = JsonWriter::new(&mut json);
+    writer.write_u64(2);
+    writer.finish();
+    assert_eq!(json, b"1,2");
+}
+
+#[test]
+fn reuses_capacity() {
+    let mut json = Vec::with_capacity(4096);
+    let pointer = json.as_ptr();
+    for _ in 0..3 {
+        json.clear();
+        let mut writer = JsonWriter::new(&mut json);
+        writer.write_str(&"x".repeat(2000));
+        writer.finish();
+        assert_eq!(json.len(), 2002);
+        assert_eq!(json.as_ptr(), pointer);
+    }
+}
+
+fn check_str(value: &str) {
+    let expected = serde_json::to_string(value).unwrap();
+    assert_eq!(write(|w| w.write_str(value)), expected, "{value:?}");
+    assert_eq!(write(|w| w.write_key(value)), format!("{expected}:"), "key {value:?}");
+    // after other output, so that the string starts at a different offset
+    let json = write(|w| {
+        w.start_array();
+        w.write_str(value);
+        w.write_str(value);
+        w.end_array();
+    });
+    assert_eq!(json, format!("[{expected},{expected}]"), "{value:?}");
+}
+
+#[test]
+fn every_single_character() {
+    for c in (0..0x300).filter_map(char::from_u32) {
+        check_str(&c.to_string());
+    }
+    check_str("");
+    check_str("\u{2028}\u{2029}\u{ffff}\u{10ffff}");
+}
+
+/// A character to escape, or of more than one byte, at every position of strings of every length
+/// which takes a different path through the writer.
+#[test]
+fn escapes_at_every_position() {
+    let plain: String = ('a'..='z').chain('A'..='Z').chain('0'..='9').cycle().take(80).collect();
+    for len in 0..80 {
+        check_str(&plain[..len]);
+        for special in ["\"", "\\", "\n", "\0", "\u{1f}", "\u{7f}", "é", "€", "🚀"] {
+            for at in 0..=len {
+                let mut value = plain[..len].to_owned();
+                value.insert_str(at, special);
+                check_str(&value);
+            }
+        }
+    }
+}
+
+#[test]
+fn random_strings() {
+    let alphabet = [
+        'a', 'b', ' ', '"', '\\', '\n', '\t', '\u{1}', '/', 'é', '日', '🚀', '\u{7f}', '\u{80}',
+    ];
+    let mut rng = Rng(1);
+    for _ in 0..20_000 {
+        let len = rng.next() % 70;
+        // mostly plain characters in some strings, mostly escapes in others
+        let plain_share = rng.next() % 20;
+        let value: String = (0..len)
+            .map(|_| {
+                if rng.next() % 20 < plain_share {
+                    'x'
+                } else {
+                    alphabet[(rng.next() % alphabet.len() as u64) as usize]
+                }
+            })
+            .collect();
+        check_str(&value);
+    }
+}
+
+#[test]
+fn long_strings() {
+    let mut rng = Rng(2);
+    for len in [1000, 4096, 100_000] {
+        let mut value = "the quick brown fox ".repeat(len / 20);
+        check_str(&value);
+        for _ in 0..50 {
+            let at = (rng.next() % value.len() as u64) as usize;
+            value.insert(at, '\n');
+        }
+        check_str(&value);
+    }
+    // nothing but escapes, each six times its size
+    check_str(&"\u{1}".repeat(10_000));
+}
+
+fn check_u64(value: u64) {
+    let expected = value.to_string();
+    assert_eq!(write(|w| w.write_u64(value)), expected);
+    assert_eq!(write(|w| w.write_u128(value.into())), expected);
+    assert_eq!(write(|w| w.write_key_u64(value)), format!("\"{expected}\":"));
+}
+
+fn check_i64(value: i64) {
+    let expected = value.to_string();
+    assert_eq!(write(|w| w.write_i64(value)), expected);
+    assert_eq!(write(|w| w.write_i128(value.into())), expected);
+    assert_eq!(write(|w| w.write_key_i64(value)), format!("\"{expected}\":"));
+}
+
+#[test]
+fn integers() {
+    for value in 0..200_000 {
+        check_u64(value);
+    }
+    for exponent in 0..20 {
+        let power = 10u64.pow(exponent);
+        for value in [
+            power - 1,
+            power,
+            power + 1,
+            power.wrapping_mul(9),
+            power.wrapping_mul(18),
+        ] {
+            check_u64(value);
+            check_i64(value as i64);
+            check_i64((value as i64).wrapping_neg());
+        }
+    }
+    for value in [u64::MAX, u64::MAX - 1, 1 << 63, (1 << 63) - 1] {
+        check_u64(value);
+    }
+    for value in [i64::MIN, i64::MIN + 1, i64::MAX, -1, 0] {
+        check_i64(value);
+    }
+}
+
+#[test]
+fn random_integers() {
+    let mut rng = Rng(3);
+    for _ in 0..200_000 {
+        // of every length
+        let value = rng.next() >> (rng.next() % 64);
+        check_u64(value);
+        check_i64(value as i64);
+        check_i64((value as i64).wrapping_neg());
+    }
+}
+
+#[test]
+fn wide_integers() {
+    for value in [u128::MAX, u128::from(u64::MAX) + 1, 0] {
+        assert_eq!(write(|w| w.write_u128(value)), value.to_string());
+    }
+    for value in [i128::MIN, i128::MAX, i128::from(i64::MIN) - 1, i128::from(i64::MAX) + 1] {
+        assert_eq!(write(|w| w.write_i128(value)), value.to_string());
+    }
+}
+
+fn check_f64(value: f64) {
+    let expected = serde_json::to_string(&value).unwrap();
+    assert_eq!(write(|w| w.write_f64(value)), expected, "{value:e}");
+    if value.is_finite() {
+        let parsed: f64 = expected.parse().unwrap();
+        assert_eq!(parsed.to_bits(), value.to_bits(), "{value:e}");
+    }
+}
+
+fn check_f32(value: f32) {
+    let expected = serde_json::to_string(&value).unwrap();
+    assert_eq!(write(|w| w.write_f32(value)), expected, "{value:e}");
+    if value.is_finite() {
+        let parsed: f32 = expected.parse().unwrap();
+        assert_eq!(parsed.to_bits(), value.to_bits(), "{value:e}");
+    }
+}
+
+#[test]
+fn floats() {
+    let two_53 = 9_007_199_254_740_992.0;
+    let values = [
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        0.1,
+        0.5,
+        1.5,
+        -2.5,
+        12.34,
+        100.0,
+        1e15,
+        1e16,
+        1e17,
+        1e21,
+        1e22,
+        1e-5,
+        1e-7,
+        123_456_789.0,
+        999_999_999_999_999.0,
+        9_999_999_999_999_998.0,
+        two_53 - 1.0,
+        two_53,
+        two_53 + 2.0,
+        -two_53 + 1.0,
+        -two_53,
+        9.223_372_036_854_776e18,
+        -9.223_372_036_854_776e18,
+        1.844_674_407_370_955_2e19,
+        f64::MAX,
+        f64::MIN,
+        f64::MIN_POSITIVE,
+        f64::EPSILON,
+        5e-324,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    for value in values {
+        check_f64(value);
+        check_f32(value as f32);
+    }
+    let two_24 = 16_777_216.0;
+    for value in [
+        two_24 - 1.0,
+        two_24,
+        two_24 + 2.0,
+        -two_24,
+        3e10,
+        1e10,
+        f32::MAX,
+        f32::MIN_POSITIVE,
+        1e-45,
+    ] {
+        check_f32(value);
+    }
+    assert_eq!(write(|w| w.write_f64(f64::NAN)), "null");
+    assert_eq!(write(|w| w.write_f64(-0.0)), "-0.0");
+    assert_eq!(write(|w| w.write_f64(3.0)), "3.0");
+}
+
+#[test]
+fn integral_floats() {
+    for value in -2000..2000 {
+        check_f64(f64::from(value));
+        check_f32(value as f32);
+        check_f64(f64::from(value) + 0.5);
+    }
+    for exponent in 0..64 {
+        for offset in [-1i64, 0, 1] {
+            let value = (1i64 << exponent).wrapping_add(offset);
+            check_f64(value as f64);
+            check_f64(-(value as f64));
+            check_f32(value as f32);
+            check_f32(-(value as f32));
+        }
+    }
+}
+
+#[test]
+fn random_floats() {
+    let mut rng = Rng(4);
+    for _ in 0..200_000 {
+        let bits = rng.next();
+        check_f64(f64::from_bits(bits));
+        check_f32(f32::from_bits(bits as u32));
+        // integers, and numbers of a few decimal places
+        let integer = (bits >> (bits % 64)) as i64;
+        check_f64(integer as f64);
+        check_f32(integer as f32);
+        check_f64((integer % 1_000_000) as f64 / 100.0);
+    }
+}
+
+fn check_value(json: &str) {
+    let value = JsonValue::parse(json.as_bytes(), true).unwrap();
+    let written = value.to_json();
+    let expected: serde_json::Value = serde_json::from_str(json).unwrap();
+    assert_eq!(String::from_utf8(written.clone()).unwrap(), expected.to_string());
+    assert_eq!(JsonValue::parse(&written, true).unwrap(), value);
+}
+
+#[test]
+fn json_value() {
+    check_value("null");
+    check_value("[]");
+    check_value("{}");
+    check_value("[[], {}, [[]], [{}], {\"a\": {}}]");
+    check_value(r#"{"a": 1, "b": [true, false, null], "c": {"d": "e\n\"f\""}, "g": -12, "h": "日本"}"#);
+    check_value("[123456789012345678901234567890, -123456789012345678901234567890]");
+    assert_eq!(
+        JsonValue::parse(b"[1.5, 2.0, 1e3]", false).unwrap().to_json(),
+        b"[1.5,2.0,1000.0]"
+    );
+    assert_eq!(
+        JsonValue::parse(b"[NaN, Infinity, -Infinity]", true).unwrap().to_json(),
+        b"[null,null,null]"
+    );
+}
+
+#[test]
+fn json_value_documents() {
+    for name in [
+        "pass1",
+        "pass2",
+        "medium_response",
+        "sentence",
+        "unicode",
+        "string_array",
+        "x100",
+        "true_object",
+    ] {
+        let json = std::fs::read(format!("./benches/{name}.json")).unwrap();
+        let value = JsonValue::parse(&json, false).unwrap();
+        let written = value.to_json();
+        assert_eq!(JsonValue::parse(&written, false).unwrap(), value, "{name}");
+    }
+}

@@ -53,7 +53,7 @@ pin moves every `json_cases_*` number at once, independently of anything jiter d
 `serialize.rs` is a third benchmark target, for writing JSON rather than parsing it:
 
 ```shell
-cargo bench -p jiter --bench serialize
+cargo bench -p jiter -F serde --bench serialize
 ```
 
 Every benchmark is named `ser_<payload>_<implementation>`, and the payloads come in two groups.
@@ -75,4 +75,17 @@ The second is `ser_micro_*`, synthetic payloads that each stress one part of a s
 
 The micro payloads are written into a buffer that keeps its capacity between iterations, so that allocation doesn't hide the part under test. They are generated from a fixed seed and are the same on every run.
 
-The serde_json halves are the comparison baseline and are left out of CodSpeed, as for the parsing benchmarks. The `*_value_serde` benchmarks drive serde_json from a `JsonValue` instead of a `serde_json::Value`: this crate's dev-dependency turns on `arbitrary_precision`, under which a `serde_json::Value` holds its numbers as text and never has to format them.
+Each payload is serialized by jiter (`*_jiter`) and by serde_json (`*_serde`), and the benchmark checks first that the two give the same bytes. For the typed payloads that is `jiter::serde::to_vec` against `serde_json::to_vec`, the same `Serialize` implementations driving both. For the `*_value_*` benchmarks it is `JsonValue::to_json` against serde_json serializing the same `JsonValue`: a `serde_json::Value` would not be a fair baseline, because this crate's dev-dependency turns on `arbitrary_precision`, under which it holds its numbers as text and never has to format them.
+
+The serde_json halves are left out of CodSpeed, as for the parsing benchmarks. In CI the serialization benchmarks have a job of their own, `bench-serialize`, which runs at the same time as the job for the parsing benchmarks.
+
+On an Apple M3 Max, in December 2026:
+
+| payload               |   jiter | serde_json | serde_json / jiter |
+| --------------------- | ------: | ---------: | -----------------: |
+| `twitter_struct`      |   83 µs |     245 µs |               3.0x |
+| `twitter_value`       |   95 µs |     275 µs |               2.9x |
+| `citm_catalog_struct` |  137 µs |     315 µs |               2.3x |
+| `citm_catalog_value`  |  228 µs |     391 µs |               1.7x |
+| `canada_struct`       | 1.28 ms |    1.44 ms |               1.1x |
+| `canada_value`        | 1.36 ms |    1.83 ms |               1.3x |

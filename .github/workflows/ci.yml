@@ -111,16 +111,16 @@ jobs:
           tool: cargo-careful
 
       - if: matrix.rust-version == 'nightly'
-        run: cargo careful t -F python
+        run: cargo careful t -F python,serde
 
-      - run: cargo llvm-cov -F python --codecov --output-path codecov.json
+      - run: cargo llvm-cov -F python,serde --codecov --output-path codecov.json
         env:
           RUST_BACKTRACE: 1
 
       - run: uv run crates/jiter/benches/generate_big.py
 
         # since not all benchmarks are run with codspeed, we test them all there
-      - run: cargo bench -p jiter -- --test
+      - run: cargo bench -p jiter -F serde -- --test
         env:
           RUST_BACKTRACE: 1
 
@@ -234,11 +234,45 @@ jobs:
       # notice that the system python has changed under it
       - run: echo "PYO3_ENVIRONMENT_SIGNATURE=$(python3 -V)" >> "$GITHUB_ENV"
 
-      - run: cargo codspeed build -F python -p jiter
+      # the serialization benchmarks have a job of their own, bench-serialize
+      - run: cargo codspeed build -F python -p jiter --bench main --bench json_cases --bench python
 
       - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         with:
-          run: cargo codspeed run
+          run: cargo codspeed run --bench main --bench json_cases --bench python
+          mode: simulation
+          token: ${{ secrets.CODSPEED_TOKEN }}
+
+  # the serialization benchmarks, apart from the parsing ones so that the two run side by side
+  bench-serialize:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      # the benchmark unpacks its documents with python, and pyo3 is a dev-dependency whose build
+      # script needs an interpreter
+      - name: set up python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.14'
+
+      - uses: moonrepo/setup-rust@abb2d32350334249b178c401e5ec5836e0cd88d3 # v1.3.0
+        with:
+          channel: stable
+          cache-target: release
+          bins: cargo-codspeed
+
+      # as for the bench job
+      - run: echo "PYO3_ENVIRONMENT_SIGNATURE=$(python3 -V)" >> "$GITHUB_ENV"
+
+      - run: cargo codspeed build -F serde -p jiter --bench serialize
+
+      - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
+        with:
+          run: cargo codspeed run --bench serialize
           mode: simulation
           token: ${{ secrets.CODSPEED_TOKEN }}
 
@@ -279,7 +313,7 @@ jobs:
 
       - run: echo "PYO3_ENVIRONMENT_SIGNATURE=$(python3 -V)" >> "$GITHUB_ENV"
 
-      - run: cargo codspeed build -m memory -F python -p jiter
+      - run: cargo codspeed build -m memory -F python,serde -p jiter
 
       - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         with:
@@ -309,7 +343,7 @@ jobs:
       # project; every other job builds against the committed Cargo.lock
       - run: rm Cargo.lock
 
-      - run: cargo test -F python
+      - run: cargo test -F python,serde
         env:
           RUST_BACKTRACE: 1
           JSON_CASES_SKIP: '1'
@@ -940,7 +974,7 @@ jobs:
   # https://github.com/marketplace/actions/alls-green#why used for branch protection checks
   check:
     if: always()
-    needs: [test, test-latest-deps, test-python, bench, bench-memory, fuzz, fuzz-skip, miri, lint]
+    needs: [test, test-latest-deps, test-python, bench, bench-serialize, bench-memory, fuzz, fuzz-skip, miri, lint]
     runs-on: ubuntu-latest
     steps:
       - name: Decide whether the needed jobs succeeded or failed
