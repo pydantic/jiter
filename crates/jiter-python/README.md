@@ -7,7 +7,7 @@
 
 This is a standalone version of the JSON parser used in `pydantic-core`. The recommendation is to only use this package directly if you do not use `pydantic`.
 
-The API is extremely minimal:
+The API is minimal:
 
 ```python
 def from_json(
@@ -47,6 +47,43 @@ loads = from_json
 """Alias of `from_json`, named after `json.loads`."""
 
 
+def to_json(
+    value: Any, /, *, indent: int | None = None, allow_inf_nan: bool = True
+) -> bytes:
+    """
+    Serialize a Python object to JSON bytes.
+
+    `None`, `bool`, `int`, `float`, `str`, `list`, `tuple` and `dict` are supported, along with their subclasses.
+    `Decimal` and `LosslessFloat` are written as JSON numbers with every digit kept.
+    A non-finite `Decimal` or `LosslessFloat` is treated as a non-finite float.
+    Dict keys may be `str`, `int`, `float`, `bool` or `None`, and are written as strings.
+
+    Arguments:
+        value: The object to serialize
+        indent: Pretty-print with this many spaces per level. `None`, the default, gives compact output
+            with no whitespace.
+        allow_inf_nan: Whether to write non-finite floats as `NaN`, `Infinity` and `-Infinity`, which
+            `from_json` reads by default. If False they raise `ValueError`. Defaults to True.
+
+    Returns:
+        The JSON document, encoded as UTF-8. Non-ASCII characters are not escaped.
+
+    Raises:
+        TypeError: if a value or dict key has an unsupported type
+        ValueError: if a float or `Decimal` is non-finite and `allow_inf_nan` is False, or if a `Decimal` is
+            a NaN other than `Decimal('NaN')`, such as `Decimal('sNaN')` or `Decimal('-NaN')`
+        UnicodeEncodeError: if a `str` value or dict key contains a lone surrogate
+        RecursionError: if containers are nested more than 200 deep, which includes circular references
+        RuntimeError: if a dict changes size or keys while it is being serialized
+        OverflowError: if `indent` is negative
+        MemoryError: if `indent` is too large to allocate
+    """
+
+
+dumps = to_json
+"""Alias of `to_json`, named after `json.dumps`."""
+
+
 def cache_clear() -> None:
     """
     Reset the string cache.
@@ -60,7 +97,6 @@ def cache_usage() -> int:
     Returns:
         Size of the string cache in bytes.
     """
-
 ```
 
 ## Examples
@@ -77,6 +113,30 @@ print(parsed_data)  # Output: {'name': 'John', 'age': 30}
 
 `jiter.loads` is an alias of `from_json()`, for code written against the standard library's `json` module.
 Like `from_json()` it takes `bytes`, not `str`.
+
+### Serializing to JSON
+
+`to_json()` serializes a Python object to JSON bytes, and `jiter.dumps` is an alias of it.
+Unlike `json.dumps` it returns `bytes`, writes compact output with no spaces after `,` and `:`, and does not escape
+non-ASCII characters.
+
+```python
+import jiter
+
+data = {'name': 'John', 'age': 30, 'tags': ['a', 'b']}
+print(jiter.to_json(data))  # Output: b'{"name":"John","age":30,"tags":["a","b"]}'
+print(jiter.dumps(data, indent=2).decode())
+```
+
+Floats parsed with `float_mode='decimal'` or `float_mode='lossless-float'` are written back with every digit:
+
+```python
+import jiter
+
+json_data = b'[1.000000000000000000000000000001]'
+parsed_data = jiter.from_json(json_data, float_mode='lossless-float')
+print(jiter.to_json(parsed_data))  # Output: b'[1.000000000000000000000000000001]'
+```
 
 ### Handling Partial JSON
 
