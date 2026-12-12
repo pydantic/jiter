@@ -47,7 +47,9 @@ loads = from_json
 """Alias of `from_json`, named after `json.loads`."""
 
 
-def to_json(value: Any, /, *, indent: int | None = None, allow_inf_nan: bool = True) -> bytes:
+def to_json(
+    value: Any, /, *, indent: int | None = None, allow_inf_nan: bool = True
+) -> bytes:
     """
     Serialize a Python object to JSON bytes.
 
@@ -72,7 +74,8 @@ def to_json(value: Any, /, *, indent: int | None = None, allow_inf_nan: bool = T
             a NaN other than `Decimal('NaN')`, such as `Decimal('sNaN')` or `Decimal('-NaN')`
         UnicodeEncodeError: if a `str` value or dict key contains a lone surrogate
         RecursionError: if containers are nested more than 200 deep, which includes circular references
-        RuntimeError: if a dict changes size while it is being serialized
+        RuntimeError: if a dict changes size or keys while it is being serialized
+        OverflowError: if `indent` is negative
         MemoryError: if `indent` is too large to allocate
     """
 
@@ -94,7 +97,6 @@ def cache_usage() -> int:
     Returns:
         Size of the string cache in bytes.
     """
-
 ```
 
 ## Examples

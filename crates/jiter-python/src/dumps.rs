@@ -158,9 +158,9 @@ impl Serialize for PyValue<'_, '_> {
         } else if let Ok(float) = value.cast::<PyFloat>() {
             state.serialize_float(float.value(), serializer)
         } else if let Ok(list) = value.cast::<PyList>() {
-            self.serialize_seq(list.len(), list.iter(), serializer)
+            self.serialize_seq(list.iter(), serializer)
         } else if let Ok(tuple) = value.cast::<PyTuple>() {
-            self.serialize_seq(tuple.len(), tuple.iter(), serializer)
+            self.serialize_seq(tuple.iter(), serializer)
         } else if let Ok(dict) = value.cast::<PyDict>() {
             self.serialize_dict(dict, serializer)
         } else if value.is_instance_of::<LosslessFloat>() {
@@ -183,13 +183,12 @@ impl Serialize for PyValue<'_, '_> {
 impl<'py> PyValue<'_, 'py> {
     fn serialize_seq<S: Serializer>(
         &self,
-        len: usize,
         items: impl Iterator<Item = Bound<'py, PyAny>>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         let state = self.state;
         state.enter()?;
-        let mut seq = serializer.serialize_seq(Some(len))?;
+        let mut seq = serializer.serialize_seq(None)?;
         for item in items {
             seq.serialize_element(&PyValue { value: &item, state })?;
         }
@@ -210,7 +209,8 @@ impl<'py> PyValue<'_, 'py> {
                     return Err(state.fail(PyRuntimeError::new_err(msg)));
                 }
                 let Some((key, value)) = entries.next() else {
-                    break;
+                    let msg = "dictionary keys changed during iteration";
+                    return Err(state.fail(PyRuntimeError::new_err(msg)));
                 };
                 if let Ok(s) = key.cast::<PyString>() {
                     map.serialize_key(s.to_str().map_err(|e| state.fail(e))?)?;

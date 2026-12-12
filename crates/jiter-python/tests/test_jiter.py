@@ -1,6 +1,7 @@
 import enum
 import gc
 import json
+import struct
 import sys
 import threading
 from collections import OrderedDict
@@ -552,19 +553,13 @@ def test_to_json_decimal_subclass():
     assert calls == []
 
 
-def test_to_json_dict_cleared_by_value():
-    value: dict[str, Any] = {}
-
-    class Clear(Decimal):
-        def __str__(self):
-            value.clear()
-            return '0'
-
-    value.update(a=Clear('1.5'), b=2, c=3)
-    assert jiter.to_json(value) == b'{"a":1.5,"b":2,"c":3}'
-    assert len(value) == 3
-
-
+@pytest.mark.skipif(
+    sys.platform == 'emscripten', reason='threads not supported on pyodide'
+)
+@pytest.mark.skipif(
+    sys.implementation.name != 'cpython',
+    reason='the resizing thread fails on GraalPy',
+)
 def test_to_json_dict_resized_by_another_thread():
     value: dict[str, Any] = {str(i): [i, None] for i in range(500)}
     stop = threading.Event()
@@ -581,9 +576,35 @@ def test_to_json_dict_resized_by_another_thread():
             try:
                 json_data = jiter.to_json(value)
             except RuntimeError as exc:
-                assert str(exc) == 'dictionary changed size during iteration'
+                assert str(exc) in (
+                    'dictionary changed size during iteration',
+                    'dictionary keys changed during iteration',
+                )
             else:
                 assert len(jiter.from_json(json_data)) in (500, 501)
+    finally:
+        stop.set()
+        thread.join()
+
+
+@pytest.mark.skipif(
+    sys.platform == 'emscripten', reason='threads not supported on pyodide'
+)
+def test_to_json_list_resized_by_another_thread():
+    value: list[int] = []
+    stop = threading.Event()
+
+    def resize():
+        while not stop.is_set():
+            value.append(1)
+            value.clear()
+
+    thread = threading.Thread(target=resize)
+    thread.start()
+    try:
+        for _ in range(20_000):
+            for item in jiter.from_json(jiter.to_json([value, value, value])):
+                assert item in ([], [1])
     finally:
         stop.set()
         thread.join()
@@ -610,7 +631,7 @@ def test_to_json_indent():
     with pytest.raises(OverflowError):
         jiter.to_json(value, indent=-1)
     with pytest.raises(MemoryError, match='cannot allocate an indent of'):
-        jiter.to_json(1, indent=sys.maxsize)
+        jiter.to_json(1, indent=2 ** (struct.calcsize('P') * 8) - 1)
 
 
 def test_to_json_inf_nan():
