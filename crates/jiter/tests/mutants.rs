@@ -217,3 +217,113 @@ fn serde_enum_error_messages() {
         assert_eq!(error.to_string(), expected, "{json}");
     }
 }
+
+#[test]
+fn nested_array_start_errors() {
+    for json in [
+        "[[,]]",
+        "[1, [,]]",
+        r#"{"a": [,]}"#,
+        r#"{"a": [[,], 1]}"#,
+        "[[",
+        "[1, [",
+        r#"{"a": ["#,
+    ] {
+        let strict = JsonValue::parse(json.as_bytes(), false).unwrap_err();
+        let skip = Jiter::new(json.as_bytes()).next_skip().unwrap_err();
+        assert_eq!(
+            skip.error_type,
+            JiterErrorType::JsonError(strict.error_type.clone()),
+            "{json}"
+        );
+        assert_eq!(skip.index, strict.index, "{json}");
+
+        for mode in [PartialMode::On, PartialMode::TrailingStrings] {
+            let partial = JsonValue::parse_with_config(json.as_bytes(), false, mode);
+            if json.contains(',') && json.contains("[,") {
+                let partial = partial.unwrap_err();
+                assert_eq!(partial.error_type, strict.error_type, "{json}");
+                assert_eq!(partial.index, strict.index, "{json}");
+            } else {
+                partial.unwrap_or_else(|e| panic!("{json}: {e}"));
+            }
+        }
+    }
+
+    let error = JsonValue::parse(b"[[,]]", false).unwrap_err();
+    assert_eq!(error.error_type, JsonErrorType::ExpectedSomeValue);
+    assert_eq!(error.index, 2);
+    let error = JsonValue::parse(b"[[", false).unwrap_err();
+    assert_eq!(error.error_type, JsonErrorType::EofWhileParsingList);
+    assert_eq!(error.index, 2);
+}
+
+#[cfg(feature = "serde")]
+mod serde_depth {
+    use std::error::Error as _;
+
+    use jiter::JsonErrorType;
+    use jiter::serde::{Error, JiterDeserializer, from_str};
+    use serde::Deserialize;
+    use serde::de::IgnoredAny;
+
+    type Nested = Vec<Vec<Vec<u8>>>;
+
+    #[test]
+    fn recursion_limit_is_inclusive() {
+        let json = "[[[1]]]";
+        for limit in [3, 4] {
+            let mut de = JiterDeserializer::new(json.as_bytes()).with_recursion_limit(limit);
+            assert_eq!(Nested::deserialize(&mut de).unwrap(), [[[1]]], "{limit}");
+        }
+        for limit in [0, 1, 2] {
+            let mut de = JiterDeserializer::new(json.as_bytes()).with_recursion_limit(limit);
+            let Error::Syntax(error) = Nested::deserialize(&mut de).unwrap_err() else {
+                panic!("expected a syntax error")
+            };
+            assert_eq!(error.error_type, JsonErrorType::RecursionLimitExceeded, "{limit}");
+        }
+    }
+
+    #[derive(Deserialize)]
+    struct Wide {
+        a: Vec<u8>,
+        b: std::collections::BTreeMap<String, u8>,
+        c: (u8, Vec<u8>),
+        d: Option<Vec<u8>>,
+    }
+
+    #[test]
+    fn recursion_limit_counts_depth_not_containers() {
+        let json = "[[[1], [2], [3]], [[4]], [], [[5], [6]]]";
+        let mut de = JiterDeserializer::new(json.as_bytes()).with_recursion_limit(3);
+        let value = Nested::deserialize(&mut de).unwrap();
+        assert_eq!(value.len(), 4);
+        de.finish().unwrap();
+
+        let json = r#"{"a": [1], "b": {"x": 1}, "skipped": [[1]], "c": [1, [2]], "d": [3]}"#;
+        let mut de = JiterDeserializer::new(json.as_bytes()).with_recursion_limit(3);
+        let wide = Wide::deserialize(&mut de).unwrap();
+        assert_eq!(
+            (wide.a, wide.b.len(), wide.c, wide.d),
+            (vec![1], 1, (1, vec![2]), Some(vec![3]))
+        );
+
+        let json = "[[], [], [], [[[1]]]]";
+        let mut de = JiterDeserializer::new(json.as_bytes()).with_recursion_limit(3);
+        assert!(Vec::<Nested>::deserialize(&mut de).is_err());
+        let mut de = JiterDeserializer::new(json.as_bytes()).with_recursion_limit(3);
+        assert!(IgnoredAny::deserialize(&mut de).is_err());
+    }
+
+    #[test]
+    fn error_source() {
+        let syntax = from_str::<bool>("tru").unwrap_err();
+        assert!(matches!(syntax, Error::Syntax(_)));
+        assert_eq!(syntax.source().unwrap().to_string(), syntax.to_string());
+
+        let data = from_str::<u8>("300").unwrap_err();
+        assert!(matches!(data, Error::Data { .. }));
+        assert!(data.source().is_none());
+    }
+}
