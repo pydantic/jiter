@@ -1,7 +1,8 @@
 //! Serialization benchmarks, see the "Serialization" section of `README.md` in this directory.
 //!
-//! Every benchmark is named `ser_<payload>_<implementation>`, or `ser_<payload>_string_<implementation>`
-//! where the JSON is returned as a `String`. The payloads come in two groups:
+//! Every benchmark is named `ser_<payload>_<implementation>`, `ser_<payload>_string_<implementation>`
+//! where the JSON is returned as a `String`, or `ser_<payload>_pretty_<implementation>` for JSON
+//! indented by two spaces. The payloads come in two groups:
 //!
 //! * the nativejson-benchmark documents, serialized from typed structs (`ser_twitter_struct_*`)
 //!   and from a parsed [`JsonValue`] (`ser_twitter_value_*`), each into a fresh `Vec`
@@ -57,6 +58,52 @@ fn bench_to_string<T: Serialize>(c: &mut Criterion, payload: &str, value: &T) {
     if !skip_under_codspeed() {
         c.bench_function(&format!("ser_{payload}_string_serde"), |bench| {
             bench.iter(|| black_box(serde_json::to_string(black_box(value)).unwrap()));
+        });
+    }
+}
+
+/// As [`bench_to_vec`], for JSON indented by two spaces.
+fn bench_to_vec_pretty<T: Serialize>(c: &mut Criterion, payload: &str, value: &T) {
+    assert_eq!(
+        jiter::serde::to_vec_pretty(value).unwrap(),
+        serde_json::to_vec_pretty(value).unwrap(),
+        "{payload}: jiter and serde_json differ"
+    );
+    c.bench_function(&format!("ser_{payload}_pretty_jiter"), |bench| {
+        bench.iter(|| black_box(jiter::serde::to_vec_pretty(black_box(value)).unwrap()));
+    });
+    if !skip_under_codspeed() {
+        c.bench_function(&format!("ser_{payload}_pretty_serde"), |bench| {
+            bench.iter(|| black_box(serde_json::to_vec_pretty(black_box(value)).unwrap()));
+        });
+    }
+}
+
+/// As [`bench_reuse`], for JSON indented by two spaces.
+fn bench_reuse_pretty<T: Serialize>(c: &mut Criterion, payload: &str, value: &T) {
+    assert_eq!(
+        jiter::serde::to_vec_pretty(value).unwrap(),
+        serde_json::to_vec_pretty(value).unwrap(),
+        "{payload}: jiter and serde_json differ"
+    );
+    let mut buf = Vec::new();
+    c.bench_function(&format!("ser_{payload}_pretty_jiter"), |bench| {
+        bench.iter(|| {
+            buf.clear();
+            jiter::serde::write_to_vec_pretty(&mut buf, black_box(value)).unwrap();
+            black_box(&buf[..]);
+            black_box(buf.len())
+        });
+    });
+    if !skip_under_codspeed() {
+        let mut buf = Vec::new();
+        c.bench_function(&format!("ser_{payload}_pretty_serde"), |bench| {
+            bench.iter(|| {
+                buf.clear();
+                serde_json::to_writer_pretty(&mut buf, black_box(value)).unwrap();
+                black_box(&buf[..]);
+                black_box(buf.len())
+            });
         });
     }
 }
@@ -149,6 +196,7 @@ fn document<T: Serialize + DeserializeOwned + PartialEq>(c: &mut Criterion, name
     if name == "twitter" || !skip_under_codspeed() {
         bench_to_string(c, &format!("{name}_struct"), &typed);
     }
+    bench_to_vec_pretty(c, &format!("{name}_struct"), &typed);
 
     let value = JsonValue::parse(&json_data, false).unwrap();
     assert_eq!(
@@ -162,6 +210,20 @@ fn document<T: Serialize + DeserializeOwned + PartialEq>(c: &mut Criterion, name
     if !skip_under_codspeed() {
         c.bench_function(&format!("ser_{name}_value_serde"), |bench| {
             bench.iter(|| black_box(serde_json::to_vec(black_box(&SerdeJsonValue(&value))).unwrap()));
+        });
+    }
+
+    assert_eq!(
+        value.to_json_pretty(2),
+        serde_json::to_vec_pretty(&SerdeJsonValue(&value)).unwrap(),
+        "{name}: jiter and serde_json differ"
+    );
+    c.bench_function(&format!("ser_{name}_value_pretty_jiter"), |bench| {
+        bench.iter(|| black_box(black_box(&value).to_json_pretty(2)));
+    });
+    if !skip_under_codspeed() {
+        c.bench_function(&format!("ser_{name}_value_pretty_serde"), |bench| {
+            bench.iter(|| black_box(serde_json::to_vec_pretty(black_box(&SerdeJsonValue(&value))).unwrap()));
         });
     }
 }
@@ -269,6 +331,7 @@ fn micro_ints(c: &mut Criterion) {
     let mut rng = Rng(1);
     let small: Vec<u8> = (0..20_000).map(|_| rng.range(0, 100) as u8).collect();
     bench_reuse(c, "micro_ints_small", &small);
+    bench_reuse_pretty(c, "micro_ints_small", &small);
 
     let u32s: Vec<u32> = (0..10_000).map(|_| rng.next() as u32).collect();
     bench_reuse_local(c, "micro_ints_u32", &u32s);
@@ -292,6 +355,7 @@ fn micro_floats(c: &mut Criterion) {
 
     let short: Vec<f64> = (0..10_000).map(|_| rng.range(0, 100_000) as f64 / 100.0).collect();
     bench_reuse(c, "micro_floats_short", &short);
+    bench_reuse_pretty(c, "micro_floats_short", &short);
 
     let full: Vec<f64> = (0..5_000).map(|_| rng.unit() * 360.0 - 180.0).collect();
     bench_reuse(c, "micro_floats_full", &full);
@@ -315,6 +379,7 @@ fn micro_strings(c: &mut Criterion) {
         })
         .collect();
     bench_reuse(c, "micro_strings_short", &short);
+    bench_reuse_pretty(c, "micro_strings_short", &short);
 
     let medium: Vec<String> = (0..3_000)
         .map(|_| {
@@ -414,6 +479,9 @@ fn micro_structure(c: &mut Criterion) {
     let mut rng = Rng(4);
     let bools: Vec<bool> = (0..20_000).map(|_| rng.next() & 1 == 0).collect();
     bench_reuse_local(c, "micro_bools", &bools);
+    if !skip_under_codspeed() {
+        bench_reuse_pretty(c, "micro_bools", &bools);
+    }
 
     bench_reuse_local(c, "micro_nulls", &vec![(); 20_000]);
 
@@ -425,6 +493,7 @@ fn micro_structure(c: &mut Criterion) {
         })
         .collect();
     bench_reuse(c, "micro_nested_arrays", &nested);
+    bench_reuse_pretty(c, "micro_nested_arrays", &nested);
 
     let points: Vec<Point> = (0..5_000)
         .map(|_| Point {
@@ -448,6 +517,7 @@ fn micro_structure(c: &mut Criterion) {
         })
         .collect();
     bench_reuse(c, "micro_struct_records", &records);
+    bench_reuse_pretty(c, "micro_struct_records", &records);
 
     let flags: Vec<Flags> = (0..1_000)
         .map(|_| {
@@ -487,6 +557,7 @@ fn micro_structure(c: &mut Criterion) {
         })
         .collect();
     bench_reuse(c, "micro_map_string_keys", &string_keys);
+    bench_reuse_pretty(c, "micro_map_string_keys", &string_keys);
 
     let int_keys: BTreeMap<u32, u32> = (0..5_000)
         .map(|_| (rng.next() as u32, rng.next() as u32 % 1000))
@@ -505,6 +576,7 @@ fn micro_structure(c: &mut Criterion) {
         })
         .collect();
     bench_reuse(c, "micro_enums", &shapes);
+    bench_reuse_pretty(c, "micro_enums", &shapes);
 }
 
 criterion_group!(

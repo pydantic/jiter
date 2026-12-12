@@ -1,5 +1,5 @@
 //! [`JsonWriter`] is checked against serde_json, whose output it is meant to match byte for byte.
-use jiter::{JsonValue, JsonWriter};
+use jiter::{JsonValue, JsonWriter, PrettyFormat};
 
 fn write(f: impl FnOnce(&mut JsonWriter)) -> String {
     let mut json = Vec::new();
@@ -406,6 +406,12 @@ fn check_value(json: &str) {
     let expected: serde_json::Value = serde_json::from_str(json).unwrap();
     assert_eq!(String::from_utf8(written.clone()).unwrap(), expected.to_string());
     assert_eq!(JsonValue::parse(&written, true).unwrap(), value);
+    let pretty = value.to_json_pretty(2);
+    assert_eq!(
+        String::from_utf8(pretty.clone()).unwrap(),
+        serde_json::to_string_pretty(&expected).unwrap()
+    );
+    assert_eq!(JsonValue::parse(&pretty, true).unwrap(), value);
 }
 
 #[test]
@@ -444,5 +450,94 @@ fn json_value_documents() {
         let value = JsonValue::parse(&json, false).unwrap();
         let written = value.to_json();
         assert_eq!(JsonValue::parse(&written, false).unwrap(), value, "{name}");
+        for indent in [0, 2, 7] {
+            let pretty = value.to_json_pretty(indent);
+            assert_eq!(JsonValue::parse(&pretty, false).unwrap(), value, "{name}");
+        }
+    }
+}
+
+fn write_pretty(indent: usize, f: impl FnOnce(&mut JsonWriter<PrettyFormat>)) -> String {
+    let mut json = b"prefix".to_vec();
+    let mut writer = JsonWriter::pretty(&mut json, indent);
+    f(&mut writer);
+    writer.finish();
+    String::from_utf8(json)
+        .unwrap()
+        .strip_prefix("prefix")
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+#[allow(clippy::redundant_closure_for_method_calls)] // the method path is not general enough
+fn pretty_scalars() {
+    assert_eq!(write_pretty(2, |_| ()), "");
+    assert_eq!(write_pretty(2, |w| w.write_null()), "null");
+    assert_eq!(write_pretty(2, |w| w.write_bool(false)), "false");
+    assert_eq!(write_pretty(2, |w| w.write_u64(0)), "0");
+    assert_eq!(write_pretty(2, |w| w.write_i64(-12)), "-12");
+    assert_eq!(write_pretty(2, |w| w.write_f64(1.0)), "1.0");
+    assert_eq!(write_pretty(2, |w| w.write_f32(f32::NAN)), "null");
+    assert_eq!(write_pretty(2, |w| w.write_str("a,\n")), r#""a,\n""#);
+    assert_eq!(write_pretty(2, |w| w.write_raw("[1,2]")), "[1,2]");
+    assert_eq!(write_pretty(2, |w| w.write_u128(u128::MAX)), u128::MAX.to_string());
+}
+
+#[test]
+fn pretty_containers() {
+    for indent in [0, 1, 2, 4, 40] {
+        let pad = " ".repeat(indent);
+        assert_eq!(
+            write_pretty(indent, |w| {
+                w.start_array();
+                w.end_array();
+            }),
+            "[]"
+        );
+        assert_eq!(
+            write_pretty(indent, |w| {
+                w.start_object();
+                w.end_object_of(true);
+            }),
+            "{}"
+        );
+        let json = write_pretty(indent, |w| {
+            w.start_object();
+            w.write_key("a");
+            w.start_array();
+            w.write_u64(1);
+            w.start_array();
+            w.end_array();
+            w.start_object();
+            w.end_object();
+            w.write_str(",");
+            w.end_array_of(false);
+            w.write_key_u64(7);
+            w.write_null();
+            w.write_key_i64(-7);
+            w.start_object();
+            w.write_key("b");
+            w.write_raw("{\"raw\":1}");
+            w.end_object();
+            w.end_object();
+        });
+        let expected = [
+            "{",
+            "_\"a\": [",
+            "__1,",
+            "__[],",
+            "__{},",
+            "__\",\"",
+            "_],",
+            "_\"7\": null,",
+            "_\"-7\": {",
+            "__\"b\": {\"raw\":1}",
+            "_}",
+            "}",
+        ]
+        .join("\n")
+        .replace('_', &pad);
+        assert_eq!(json, expected, "indent {indent}");
     }
 }

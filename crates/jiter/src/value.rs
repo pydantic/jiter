@@ -10,7 +10,7 @@ use crate::errors::{DEFAULT_RECURSION_LIMIT, JsonError, json_error};
 use crate::number_decoder::{NumberAny, NumberInt, NumberRange};
 use crate::parse::{Parser, Peek};
 use crate::string_decoder::{StringDecoder, StringDecoderRange, StringOutput, Tape};
-use crate::writer::JsonWriter;
+use crate::writer::{JsonFormat, JsonWriter};
 
 /// Enum representing a JSON value.
 #[derive(Clone, Debug, PartialEq)]
@@ -132,9 +132,31 @@ impl<'j> JsonValue<'j> {
         json
     }
 
+    /// Serialize the value as indented JSON, as [`to_json`](Self::to_json) with each array
+    /// element and object member on a line of its own.
+    ///
+    /// # Arguments
+    ///
+    /// - `indent`: the number of spaces each level of nesting is indented by
+    ///
+    /// ```
+    /// use jiter::JsonValue;
+    ///
+    /// let value = JsonValue::parse(br#"{"a":[1,2],"b":{}}"#, false).unwrap();
+    /// let json = String::from_utf8(value.to_json_pretty(2)).unwrap();
+    /// assert_eq!(json, "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": {}\n}");
+    /// ```
+    pub fn to_json_pretty(&self, indent: usize) -> Vec<u8> {
+        let mut json = Vec::with_capacity(1024);
+        let mut writer = JsonWriter::pretty(&mut json, indent);
+        self.write_json(&mut writer);
+        writer.finish();
+        json
+    }
+
     /// Write the value as the next JSON value of `writer`, see [`to_json`](Self::to_json).
     #[inline]
-    pub fn write_json(&self, writer: &mut JsonWriter) {
+    pub fn write_json<F: JsonFormat>(&self, writer: &mut JsonWriter<F>) {
         match self {
             Self::Null => writer.write_null(),
             Self::Bool(b) => writer.write_bool(*b),
@@ -160,7 +182,7 @@ impl<'j> JsonValue<'j> {
 }
 
 #[inline(never)]
-fn write_array(array: &[JsonValue], parent: &mut JsonWriter) {
+fn write_array<F: JsonFormat>(array: &[JsonValue], parent: &mut JsonWriter<F>) {
     let mut writer = parent.nested();
     writer.start_array();
     for value in array {
@@ -172,7 +194,7 @@ fn write_array(array: &[JsonValue], parent: &mut JsonWriter) {
 }
 
 #[inline(never)]
-fn write_object(object: &[(Cow<str>, JsonValue)], parent: &mut JsonWriter) {
+fn write_object<F: JsonFormat>(object: &[(Cow<str>, JsonValue)], parent: &mut JsonWriter<F>) {
     let mut writer = parent.nested();
     writer.start_object();
     for (key, value) in object {

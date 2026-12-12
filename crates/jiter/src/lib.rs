@@ -111,6 +111,23 @@
 //! which implements `Serialize`, with the same output as `serde_json`. That does not hold for two
 //! of `serde_json`'s own types, `RawValue` and, under its `arbitrary_precision` feature, `Number`.
 //!
+//! [`JsonValue::to_json_pretty`], [`JsonWriter::pretty`] and `jiter::serde::to_vec_pretty` write
+//! indented JSON instead:
+//!
+//! ```rust
+//! use jiter::JsonValue;
+//!
+//! let value = JsonValue::parse(br#"{"name":"John Doe","phones":["+44 1234567"]}"#, false).unwrap();
+//! let json = String::from_utf8(value.to_json_pretty(2)).unwrap();
+//! let expected = r#"{
+//!   "name": "John Doe",
+//!   "phones": [
+//!     "+44 1234567"
+//!   ]
+//! }"#;
+//! assert_eq!(json, expected);
+//! ```
+//!
 //! ## Benchmarks
 //!
 //! _There are lies, damned lies and benchmarks._
@@ -194,7 +211,7 @@ pub use jiter::{Jiter, JiterResult};
 pub use number_decoder::{NumberAny, NumberFloat, NumberInt};
 pub use parse::Peek;
 pub use value::{JsonArray, JsonObject, JsonValue, JsonValueScratch};
-pub use writer::JsonWriter;
+pub use writer::{CompactFormat, JsonFormat, JsonWriter, PrettyFormat};
 
 #[cfg(feature = "python")]
 pub use py_lossless_float::{FloatMode, LosslessFloat};

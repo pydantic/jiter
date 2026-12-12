@@ -1,5 +1,6 @@
 #![no_main]
-//! jiter's serializer is meant to write what serde_json writes, byte for byte. The input is used
+//! jiter's serializer is meant to write what serde_json writes, byte for byte, compact and indented.
+//! The input is used
 //! twice: as JSON, to check a parsed value against serde_json and that it parses back to itself,
 //! and as raw bytes that numbers and strings are made from, which reaches values that are rare
 //! or impossible in JSON text.
@@ -50,6 +51,17 @@ fn check_document(data: &[u8]) {
     if !has(&value, &|value| matches!(value, JsonValue::BigInt(_))) {
         let expected = serde_json::to_vec(&SerdeJsonValue(&value)).unwrap();
         assert_eq!(text(&json), text(&expected));
+    }
+    let pretty = value.to_json_pretty(2);
+    if !has(&value, &|value| matches!(value, JsonValue::BigInt(_))) {
+        let expected = serde_json::to_vec_pretty(&SerdeJsonValue(&value)).unwrap();
+        assert_eq!(text(&pretty), text(&expected));
+    }
+    // indentation is only whitespace, whatever its width
+    let width = data.len() % 40;
+    for pretty in [pretty, value.to_json_pretty(width)] {
+        let round_trip = JsonValue::parse(&pretty, false).expect("indented output is not valid JSON");
+        assert_eq!(round_trip.to_json(), json, "indent {width}");
     }
     let round_trip = JsonValue::parse(&json, false).expect("output is not valid JSON");
     // a number too large for a float, `2e522`, is parsed as infinity and written as `null`
@@ -103,6 +115,9 @@ fn check_typed(data: &[u8]) {
     let expected = serde_json::to_vec(&value).unwrap();
     let json = jiter::serde::to_vec(&value).unwrap();
     assert_eq!(text(&json), text(&expected));
+    let expected_pretty = serde_json::to_vec_pretty(&value).unwrap();
+    let pretty = jiter::serde::to_vec_pretty(&value).unwrap();
+    assert_eq!(text(&pretty), text(&expected_pretty));
     // appending to a buffer that has something in it, and too little room, gives the same
     let mut buf = b"x".to_vec();
     jiter::serde::write_to_vec(&mut buf, &value).unwrap();
