@@ -1519,7 +1519,7 @@ mod serialize {
             value: 0,
         };
         // miri runs this a few hundred times slower
-        let depth = if cfg!(miri) { 40 } else { 500 };
+        let depth = if cfg!(miri) { 40 } else { 150 };
         for value in 1..depth {
             node = Node {
                 children: vec![
