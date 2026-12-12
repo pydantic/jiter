@@ -62,7 +62,7 @@ The first is the three [nativejson-benchmark](https://github.com/miloyip/nativej
 
 The second is `ser_micro_*`, synthetic payloads that each stress one part of a serializer, so that a change in a document benchmark can be traced to its cause:
 
-| benchmarks                   | what they isolate                                                                                                           |
+| payloads                     | what they isolate                                                                                                           |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `micro_ints_*`               | integer formatting: one or two digits, `u32`, 19 and 20 digits, lengths that can't be predicted, and signs                  |
 | `micro_floats_*`             | float formatting: integral values, two decimals, full precision, the whole exponent range, and `f32`                        |
