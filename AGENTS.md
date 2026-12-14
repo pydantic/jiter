@@ -15,6 +15,20 @@ A Cargo workspace with two members, plus a fuzz crate that is deliberately outsi
 Features of `crates/jiter`: `num-bigint` (default, integers beyond `i64`), `serde` (the
 `jiter::serde` deserializer) and `python`. Code has to build with any combination, including none.
 
+## Worktrees
+
+Create git worktrees in `./worktrees/` at the repository root, which is gitignored:
+
+```bash
+git fetch origin
+git worktree add worktrees/<name> -b <branch> origin/main
+```
+
+Don't put them anywhere else, such as `.claude/worktrees/`.
+
+The json-cases corpus is looked for next to the checkout, which from a worktree is the wrong
+place, so set `JSON_CASES` to the real one there (see [Tests](#tests)).
+
 ## Architecture
 
 Everything is built on `Parser` (`parse.rs`), which walks the input a token at a time: `peek`,
