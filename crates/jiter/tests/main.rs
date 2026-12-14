@@ -1828,6 +1828,29 @@ fn jiter_partial_string_escape() {
 }
 
 #[test]
+fn jiter_partial_bytes_escape() {
+    // next_bytes should agree with next_str when the input is truncated inside an escape
+    for data in [
+        br#"["foo\"#.as_slice(),
+        br#"["foo\u"#.as_slice(),
+        br#"["foo\u1"#.as_slice(),
+        br#"["foo\u12"#.as_slice(),
+        br#"["foo\u123"#.as_slice(),
+    ] {
+        let mut str_jiter = Jiter::new(data).with_allow_partial_strings();
+        assert_eq!(str_jiter.next_array().unwrap(), Some(Peek::String));
+        let s = str_jiter.next_str().unwrap();
+
+        let mut bytes_jiter = Jiter::new(data).with_allow_partial_strings();
+        assert_eq!(bytes_jiter.next_array().unwrap(), Some(Peek::String));
+        let b = bytes_jiter.next_bytes().unwrap();
+
+        assert_eq!(b, s.as_bytes(), "data: {:?}", String::from_utf8_lossy(data));
+        assert_eq!(b, b"foo", "data: {:?}", String::from_utf8_lossy(data));
+    }
+}
+
+#[test]
 fn jiter_partial_string_invalid_utf8_position() {
     // input ending inside an escape, then right after a backslash
     for json in [b"\"\\n\xff\\u12".as_slice(), b"\"\\n\xff\\"] {
@@ -1887,13 +1910,7 @@ fn jiter_partial_string_index_never_past_end() {
                 };
                 let index = jiter.current_index();
                 assert!(index <= json.len(), "prefix {i}: index {index} > len {}", json.len());
-                // next_bytes rejects an incomplete escape even in partial mode (next_str truncates it
-                // instead). On that error the index must not have moved
-                let Ok(value_len) = value_len else {
-                    assert_eq!(index, start, "prefix {i}");
-                    assert!(jiter.slice_to_current(start).is_empty(), "prefix {i}");
-                    break;
-                };
+                let value_len = value_len.unwrap();
                 let raw = jiter.slice_to_current(start);
                 assert!(raw.len() > value_len, "prefix {i}: raw {raw:?} shorter than value");
                 peek = jiter.array_step().ok().flatten();
