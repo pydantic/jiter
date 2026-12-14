@@ -200,7 +200,7 @@ Limits of what a run shows:
   `cargo mutants` there.
 - cargo-mutants does not mutate an `unsafe fn`. A function that is `unsafe` only because it
   passes on a promise made by its caller is never tested this way, so put the promise in a type
-  with an `unsafe` constructor and keep the function safe, as `FlaggedStr` does in
+  with an `unsafe` constructor and keep the function safe, as `MaybeAsciiStr` does in
   `py_string_cache.rs`.
 - The `num-bigint` feature is on, so the branches that replace it are not mutated. A run without
   it needs a copy of `.cargo/mutants.toml` with `features = ["serde"]`, passed as

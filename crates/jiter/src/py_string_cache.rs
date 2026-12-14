@@ -74,7 +74,7 @@ pub trait StringMaybeCache {
 }
 
 #[inline]
-fn guarded_py_string<'py>(py: Python<'py>, guard: &mut StringCacheGuard, s: FlaggedStr<'_>) -> Bound<'py, PyString> {
+fn guarded_py_string<'py>(py: Python<'py>, guard: &mut StringCacheGuard, s: MaybeAsciiStr<'_>) -> Bound<'py, PyString> {
     if (2..64).contains(&s.s.len()) {
         let cache = guard.0.get_or_insert_with(|| take_pooled_cache().unwrap_or_default());
         cache.get_or_insert(py, s)
@@ -91,7 +91,7 @@ impl StringMaybeCache for StringCacheAll {
         guard: &mut StringCacheGuard,
         string_output: StringOutput<'_, '_>,
     ) -> Bound<'py, PyString> {
-        guarded_py_string(py, guard, FlaggedStr::from(&string_output))
+        guarded_py_string(py, guard, MaybeAsciiStr::from(&string_output))
     }
 }
 
@@ -103,7 +103,7 @@ impl StringMaybeCache for StringCacheKeys {
         guard: &mut StringCacheGuard,
         string_output: StringOutput<'_, '_>,
     ) -> Bound<'py, PyString> {
-        guarded_py_string(py, guard, FlaggedStr::from(&string_output))
+        guarded_py_string(py, guard, MaybeAsciiStr::from(&string_output))
     }
 
     fn get_value<'py>(
@@ -111,7 +111,7 @@ impl StringMaybeCache for StringCacheKeys {
         _guard: &mut StringCacheGuard,
         string_output: StringOutput<'_, '_>,
     ) -> Bound<'py, PyString> {
-        pystring_fast_new_maybe_ascii(py, FlaggedStr::from(&string_output))
+        pystring_fast_new_maybe_ascii(py, MaybeAsciiStr::from(&string_output))
     }
 }
 
@@ -123,7 +123,7 @@ impl StringMaybeCache for StringNoCache {
         _guard: &mut StringCacheGuard,
         string_output: StringOutput<'_, '_>,
     ) -> Bound<'py, PyString> {
-        pystring_fast_new_maybe_ascii(py, FlaggedStr::from(&string_output))
+        pystring_fast_new_maybe_ascii(py, MaybeAsciiStr::from(&string_output))
     }
 }
 
@@ -212,7 +212,7 @@ pub fn cache_clear() {
 /// Create a cached Python `str` from a string slice
 #[inline]
 pub fn cached_py_string<'py>(py: Python<'py>, s: &str) -> Bound<'py, PyString> {
-    cached_py_string_maybe_ascii(py, FlaggedStr::new(s))
+    MaybeAsciiStr::new(s).cached_py_string(py)
 }
 
 /// Create a cached Python `str` from a string slice.
@@ -223,31 +223,19 @@ pub fn cached_py_string<'py>(py: Python<'py>, s: &str) -> Bound<'py, PyString> {
 #[inline]
 pub unsafe fn cached_py_string_ascii<'py>(py: Python<'py>, s: &str) -> Bound<'py, PyString> {
     // SAFETY: the caller guarantees that `s` is ASCII only.
-    cached_py_string_maybe_ascii(py, unsafe { FlaggedStr::ascii(s) })
-}
-
-fn cached_py_string_maybe_ascii<'py>(py: Python<'py>, s: FlaggedStr<'_>) -> Bound<'py, PyString> {
-    // from tests, 0 and 1 character strings are faster not cached
-    if (2..64).contains(&s.s.len()) {
-        let mut cache = take_pooled_cache().unwrap_or_default();
-        let py_string = cache.get_or_insert(py, s);
-        return_string_cache(cache);
-        py_string
-    } else {
-        pystring_fast_new_maybe_ascii(py, s)
-    }
+    unsafe { MaybeAsciiStr::ascii(s) }.cached_py_string(py)
 }
 
 /// A string with a flag saying whether it is known to be ASCII only, which selects the faster way
 /// of building a Python `str`.
 #[derive(Clone, Copy)]
-struct FlaggedStr<'a> {
+struct MaybeAsciiStr<'a> {
     s: &'a str,
     // SAFETY: only true when `s` is known to be ASCII only
     ascii_only: bool,
 }
 
-impl<'a> FlaggedStr<'a> {
+impl<'a> MaybeAsciiStr<'a> {
     /// A string that may hold anything.
     fn new(s: &'a str) -> Self {
         Self { s, ascii_only: false }
@@ -259,9 +247,22 @@ impl<'a> FlaggedStr<'a> {
     unsafe fn ascii(s: &'a str) -> Self {
         Self { s, ascii_only: true }
     }
+
+    /// Create a Python `str`, from a cache taken from the pool for this one string.
+    fn cached_py_string(self, py: Python<'_>) -> Bound<'_, PyString> {
+        // from tests, 0 and 1 character strings are faster not cached
+        if (2..64).contains(&self.s.len()) {
+            let mut cache = take_pooled_cache().unwrap_or_default();
+            let py_string = cache.get_or_insert(py, self);
+            return_string_cache(cache);
+            py_string
+        } else {
+            pystring_fast_new_maybe_ascii(py, self)
+        }
+    }
 }
 
-impl<'a> From<&StringOutput<'a, '_>> for FlaggedStr<'a> {
+impl<'a> From<&StringOutput<'a, '_>> for MaybeAsciiStr<'a> {
     fn from(output: &StringOutput<'a, '_>) -> Self {
         Self {
             s: output.as_str(),
@@ -310,14 +311,14 @@ impl Default for PyStringCache {
 impl PyStringCache {
     /// Lookup the cache for an entry with the given string. If it exists, return it.
     /// If it is not set or has a different string, insert it and return it.
-    fn get_or_insert<'py>(&mut self, py: Python<'py>, flagged: FlaggedStr<'_>) -> Bound<'py, PyString> {
-        let s = flagged.s;
+    fn get_or_insert<'py>(&mut self, py: Python<'py>, string: MaybeAsciiStr<'_>) -> Bound<'py, PyString> {
+        let s = string.s;
         let hash = self.hash_builder.hash_one(s);
 
         let hash_index = hash as usize % CAPACITY;
 
         let set_entry = |entry: &mut Entry| {
-            let py_str = pystring_fast_new_maybe_ascii(py, flagged);
+            let py_str = pystring_fast_new_maybe_ascii(py, string);
             if let Some((_, old_py_str)) = entry.replace((hash, py_str.clone().unbind())) {
                 // micro-optimization: bind the old entry before dropping it so that PyO3 can
                 // fast-path the drop (Bound::drop is faster than Py::drop)
@@ -365,7 +366,7 @@ impl PyStringCache {
 }
 
 /// Create a new Python `str` from a string slice, with a fast path for ASCII strings
-fn pystring_fast_new_maybe_ascii<'py>(py: Python<'py>, s: FlaggedStr<'_>) -> Bound<'py, PyString> {
+fn pystring_fast_new_maybe_ascii<'py>(py: Python<'py>, s: MaybeAsciiStr<'_>) -> Bound<'py, PyString> {
     if s.ascii_only {
         // SAFETY: the flag is only set on a string that is ASCII only
         unsafe { pystring_ascii_new(py, s.s) }
@@ -426,18 +427,18 @@ mod tests {
                 for entry in cache.entries.iter_mut().skip(first).take(5) {
                     *entry = Some((hash, PyString::new(py, "admin").unbind()));
                 }
-                let flagged = if ascii_only {
+                let string = if ascii_only {
                     // SAFETY: `ascii_only` matches `wanted`.
-                    unsafe { FlaggedStr::ascii(wanted) }
+                    unsafe { MaybeAsciiStr::ascii(wanted) }
                 } else {
-                    FlaggedStr::new(wanted)
+                    MaybeAsciiStr::new(wanted)
                 };
-                let got = cache.get_or_insert(py, flagged);
+                let got = cache.get_or_insert(py, string);
                 assert_eq!(got.to_str().unwrap(), wanted);
-                let again = cache.get_or_insert(py, flagged);
+                let again = cache.get_or_insert(py, string);
                 assert!(got.is(&again), "the string asked for should now be the cached one");
                 // SAFETY: "admin" is ASCII only.
-                let admin = cache.get_or_insert(py, unsafe { FlaggedStr::ascii("admin") });
+                let admin = cache.get_or_insert(py, unsafe { MaybeAsciiStr::ascii("admin") });
                 assert_eq!(admin.to_str().unwrap(), "admin");
             }
         });
@@ -474,10 +475,10 @@ mod tests {
             for (i, cache) in again.iter_mut().enumerate() {
                 let text = format!("slot number {i}");
                 // SAFETY: `text` is ASCII only.
-                let flagged = unsafe { FlaggedStr::ascii(&text) };
-                let first = cache.get_or_insert(py, flagged);
+                let string = unsafe { MaybeAsciiStr::ascii(&text) };
+                let first = cache.get_or_insert(py, string);
                 assert_eq!(first.to_str().unwrap(), text);
-                let second = cache.get_or_insert(py, flagged);
+                let second = cache.get_or_insert(py, string);
                 assert!(first.is(&second), "a second lookup should hit the entry just made");
                 assert_eq!(cache.usage(), 1);
             }
