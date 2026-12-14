@@ -1,7 +1,7 @@
 use pyo3::prelude::*;
 use pyo3::types::PyString;
 
-use jiter::{JsonValue, PythonParse, StringCacheMode, pystring_ascii_new};
+use jiter::{JsonValue, PythonParse, StringCacheMode, cached_py_string, cached_py_string_ascii, pystring_ascii_new};
 
 /// The string cache is process-global, so tests that parse with it on, or that read `cache_usage`,
 /// take this first: the harness runs the tests in this binary on several threads at once.
@@ -85,6 +85,27 @@ fn test_pystring_ascii_new() {
         // SAFETY: `json` contains only ASCII characters.
         let s = unsafe { pystring_ascii_new(py, json) };
         assert_eq!(s.to_string(), "100abc");
+    });
+}
+
+/// Strings of under two bytes and of 64 or more are not cached, so both sides of each limit are
+/// covered.
+#[test]
+fn test_cached_py_string() {
+    let _cache = cache_lock();
+    Python::attach(|py| {
+        for _ in 0..2 {
+            for len in [0, 1, 2, 3, 63, 64, 65] {
+                let ascii = "a".repeat(len);
+                assert_py_str(cached_py_string(py, &ascii).as_any(), &ascii);
+                // SAFETY: `ascii` contains only ASCII characters.
+                assert_py_str(unsafe { cached_py_string_ascii(py, &ascii) }.as_any(), &ascii);
+
+                let non_ascii = format!("{ascii}\u{e9}");
+                assert_py_str(cached_py_string(py, &non_ascii).as_any(), &non_ascii);
+            }
+        }
+        jiter::cache_clear();
     });
 }
 

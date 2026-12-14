@@ -18,7 +18,7 @@ pub enum StringCacheMode {
 impl<'py> FromPyObject<'_, 'py> for StringCacheMode {
     type Error = PyErr;
 
-    fn extract(ob: Borrowed<'_, 'py, PyAny>) -> PyResult<StringCacheMode> {
+    fn extract(ob: Borrowed<'_, 'py, PyAny>) -> Result<StringCacheMode, PyErr> {
         if let Ok(bool_mode) = ob.cast::<PyBool>() {
             Ok(bool_mode.is_true().into())
         } else if let Ok(str_mode) = ob.extract::<&str>() {
