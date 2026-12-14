@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Run cargo-mutants over the jiter crate, see the "Mutation testing" section of AGENTS.md.
 #
-# Usage: scripts/mutants.sh [--diff] [cargo-mutants arguments]
+# Usage: scripts/mutants.sh [--diff | --python] [cargo-mutants arguments]
 #
-#   --diff   mutate only the lines this branch changes against MUTANTS_BASE
+#   --diff     mutate only the lines this branch changes against MUTANTS_BASE
+#   --python   mutate the code behind the Python package and judge it with pytest, which needs uv
 #
 # Environment:
 #   JSON_CASES        the json-cases checkout, ../json-cases by default
@@ -14,6 +15,26 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+
+jobs=${MUTANTS_JOBS:-4}
+
+# Each mutant is built into a wheel by `pytest_harness.rs` and tested with pytest, and the Rust
+# tests in `crates/jiter/tests/python.rs` run as well. The settings in `.cargo/mutants.toml` are
+# for the other Rust tests and exclude this code, so they are not read.
+#
+# `--cfg mutants` compiles the `mutant_values` module of `python.rs`, which gives cargo-mutants a
+# Python object to return in place of a function's body. The `--error` values do the same for the
+# two error types.
+if [ "${1:-}" = --python ]; then
+  shift
+  export RUSTFLAGS="${RUSTFLAGS:-} --cfg mutants"
+  exec cargo mutants --no-config --minimum-test-timeout 400 -j "$jobs" \
+    -p jiter -p jiter-python --test-package jiter,jiter-python \
+    -f crates/jiter/src/python.rs -f 'crates/jiter/src/py_*.rs' -f 'crates/jiter-python/src/**' \
+    --error '::pyo3::exceptions::PyValueError::new_err("mutated")' \
+    --error 'crate::JsonError::new(crate::JsonErrorType::InternalError("mutated".to_owned()), 0)' \
+    "$@" -- --test pytest_harness --test python -- --include-ignored
+fi
 
 # mutants are built and tested in a copy of the tree, so the corpus has to be an absolute path
 if [ -z "${JSON_CASES_SKIP:-}" ]; then
@@ -42,4 +63,4 @@ if [ "${1:-}" = --diff ]; then
   exclude+=(--in-diff target/mutants.diff)
 fi
 
-exec cargo mutants -p jiter -j "${MUTANTS_JOBS:-4}" "${exclude[@]}" "$@"
+exec cargo mutants -p jiter -j "$jobs" "${exclude[@]}" "$@"

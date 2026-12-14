@@ -153,6 +153,7 @@ MUTANTS_BASE=upstream/main make mutants-diff        # or against another ref
 make mutants ARGS="-f crates/jiter/src/value.rs"    # one file
 make mutants ARGS="-F 'in take_value_skip'"         # mutants whose description matches a regex
 make mutants                                        # the whole crate, most of an hour
+make mutants-python                                 # the code behind the Python package, by pytest
 ```
 
 Settings are in `.cargo/mutants.toml`. The recipes call `scripts/mutants.sh`, which adds the
@@ -171,19 +172,51 @@ Working through the results:
    caught. But a timeout whose log in `mutants.out/log/` shows no failing test is a slow test, not
    a caught mutant.
 
+`make mutants` runs only the Rust tests, so it leaves out the code that pytest tests: `python.rs`,
+`py_*.rs` and `crates/jiter-python`. `make mutants-python` covers that code. For each mutant it
+runs `crates/jiter/tests/python.rs` and the ignored test
+`crates/jiter-python/tests/pytest_harness.rs`, which builds the extension with maturin and runs
+pytest, in an environment of its own under `target/`. It needs `uv`, and takes about ten
+minutes.
+
+cargo-mutants replaces a function's body with a value of its return type, and has to be able to
+write one. Two things in the Python code are there for that:
+
+- Return types in `python.rs`, `py_*.rs` and `crates/jiter-python` are written
+  `Result<T, JsonError>` and `Result<T, PyErr>`, not `JsonResult<T>` and `PyResult<T>`.
+  cargo-mutants only recognises a type named `Result`, and an alias gets replacements that do not
+  compile.
+- The `mutant_values` module at the end of `python.rs`, compiled only with `--cfg mutants`, gives
+  it a Python object to return from a function whose type is a `Bound`.
+
 Limits of what a run shows:
 
-- Only the Rust tests run, so code tested from pytest (`python.rs`, `py_*.rs`, all of
-  `crates/jiter-python`) looks untested. Those files are excluded.
 - The vector code for the other architecture and most of the scalar fallback are not compiled, so
   they are not covered. Run again on the other architecture, or on an Apple Silicon Mac with
   `MUTANTS_ARCH=x86_64 scripts/mutants.sh -f crates/jiter/src/simd/x86_64.rs --cargo-arg=--target=x86_64-apple-darwin`.
-- The `num-bigint` feature is on, so the branches that replace it are not mutated.
+- The scalar fallback is only compiled where there is no vector code. To mutate it, switch the
+  vector code off in a scratch copy of the tree, by changing each `target_arch = "aarch64"` and
+  `target_arch = "x86_64"` under `crates/jiter/src` to a name that never matches, and run
+  `cargo mutants` there.
+- cargo-mutants does not mutate an `unsafe fn`, which leaves out most of `py_string_cache.rs`,
+  including `get_or_insert`.
+- The `num-bigint` feature is on, so the branches that replace it are not mutated. A run without
+  it needs a copy of `.cargo/mutants.toml` with `features = ["serde"]`, passed as
+  `--config <file> --no-default-features`. The survivors it adds are not gaps: those in the
+  `#[cfg(feature = "num-bigint")]` blocks of `decode_bigint` and `NumberInt::parse` are in code
+  that build leaves out, and those in `decode_int_chunk_big` and what it calls are in code it
+  compiles but never calls. The `NumberOutOfRange` branches that take the place of big integers
+  are compiled and run, and a survivor there would be real.
+
+Both of those, and the Python run, were last done in December 2026 and found nothing the tests
+miss apart from two gaps in the Python tests, since closed.
 
 Survivors known to be equivalent, as of December 2026. They need no test:
 
-- `decode_bigint`: changes to how the first chunk is sized, and to the `IntChunk::Done` arm. The
-  first chunk is sized so that every later one is a full 16 digits, so that arm is never reached.
+- `decode_bigint`: changes to how the first chunk is sized, and to the `IntChunk::Done` arm. With
+  vector code the first chunk is sized so that every later one is a full 16 digits, so that arm is
+  not reached. The scalar fallback does reach it, and the tests catch those mutants there, so the
+  arm is not dead code.
 - `NumberRange::decode`, `digit_run_end`, `consume_exponential`, `consume_decimal`: rescanning a
   byte already known to be a digit.
 - `find_digit_run_end` in `simd/aarch64.rs` and `simd/x86_64.rs`: taking the scalar loop where the

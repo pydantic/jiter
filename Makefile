@@ -102,5 +102,9 @@ mutants:  ## mutate the whole of the jiter crate, pass extra arguments as ARGS="
 mutants-diff:  ## mutate only the lines this branch changes against origin/main
 	scripts/mutants.sh --diff $(ARGS)
 
+.PHONY: mutants-python
+mutants-python:  ## mutate the code behind the Python package, judged by pytest
+	scripts/mutants.sh --python $(ARGS)
+
 .PHONY: all
 all: format lint test test-python
