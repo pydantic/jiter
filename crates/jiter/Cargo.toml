@@ -21,7 +21,7 @@ smallvec = { version = "1.11.0", features = ["const_new"] }
 pyo3 = { workspace = true, optional = true }
 lexical-parse-float = { version = "1.0.5", features = ["format"] }
 serde = { version = "1.0.147", optional = true }
-zmij = "1.0.19"
+zmij = "1.0.23"
 
 [features]
 default = ["num-bigint"]

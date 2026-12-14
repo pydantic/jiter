@@ -408,6 +408,35 @@ jobs:
           RUST_TARGET=$(rustc --print host-tuple)
           cargo fuzz run --target=$RUST_TARGET --fuzz-dir crates/fuzz compare_skip --release -- -max_total_time=300s
 
+  fuzz-serialize:
+    name: fuzz serialize
+    # we only run this on ubuntu since architecture should make no difference
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      # no release versioning, see https://github.com/dtolnay/rust-toolchain/issues/180
+      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
+        with:
+          toolchain: nightly
+
+      - id: cache-rust
+        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        with:
+          lookup-only: false # zizmor: ignore[cache-poisoning] -- Job does not produce release artifacts and does not have sensitive permissions
+
+      - if: steps.cache-rust.outputs.cache-hit != 'true'
+        run: cargo install cargo-fuzz
+
+      - run: |
+          # cargo fuzz defaults to musl targets, which is seemingly incompatible with sanitizers according to CI failures
+          RUST_TARGET=$(rustc --print host-tuple)
+          cargo fuzz run --target=$RUST_TARGET --fuzz-dir crates/fuzz serialize --release -- -max_total_time=300s
+
   miri:
     name: miri on ${{ matrix.runs-on }}
     strategy:
@@ -974,7 +1003,7 @@ jobs:
   # https://github.com/marketplace/actions/alls-green#why used for branch protection checks
   check:
     if: always()
-    needs: [test, test-latest-deps, test-python, bench, bench-serialize, bench-memory, fuzz, fuzz-skip, miri, lint]
+    needs: [test, test-latest-deps, test-python, bench, bench-serialize, bench-memory, fuzz, fuzz-skip, fuzz-serialize, miri, lint]
     runs-on: ubuntu-latest
     steps:
       - name: Decide whether the needed jobs succeeded or failed
