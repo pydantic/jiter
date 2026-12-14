@@ -13,7 +13,7 @@ A Cargo workspace with two members, plus a fuzz crate that is deliberately outsi
   the workspace.
 
 Features of `crates/jiter`: `num-bigint` (default, integers beyond `i64`), `serde` (the
-`jiter::serde` deserializer) and `python`. Code has to build with any combination, including none.
+`jiter::serde` deserializer and serializer) and `python`. Code has to build with any combination, including none.
 
 ## Worktrees
 
@@ -56,6 +56,10 @@ each, apart from the two paths they share: `Jiter::next_value` builds its value 
 and x86-64, with scalar fallbacks for every other target. `simd/mod.rs` picks one with `cfg`.
 Only one architecture is compiled on a given machine, so a change there needs testing on both, and
 the fallback is only exercised on targets such as wasm.
+
+Writing JSON is separate from all of that. `JsonWriter` (`writer.rs`) appends values to a
+`Vec<u8>`, `JsonValue::to_json` and the serde `Serializer` in `serde/ser.rs` are built on it, and
+its output is meant to be what `serde_json` writes, byte for byte.
 
 Skipping is intentionally looser than parsing: it does not check that strings are valid UTF-8 or
 that floats fit in an `f64`.
@@ -107,11 +111,12 @@ On an Apple Silicon Mac the x86-64 code can be tested under Rosetta with
 ## Fuzzing
 
 ```bash
-make fuzz        # compare_to_serde: JsonValue::parse against serde_json
-make fuzz-skip   # compare_skip: Jiter::next_skip against JsonValue::parse
+make fuzz             # compare_to_serde: JsonValue::parse against serde_json
+make fuzz-skip        # compare_skip: Jiter::next_skip against JsonValue::parse
+make fuzz-serialize   # serialize: JsonWriter and jiter::serde::to_vec against serde_json
 ```
 
-Both need `cargo install cargo-fuzz` and a nightly toolchain, and run until stopped; add
+All need `cargo install cargo-fuzz` and a nightly toolchain, and run until stopped; add
 `-- -max_total_time=300` to the underlying command to bound a run, as CI does. Each target keeps a
 list of differences it accepts, such as error kinds that `serde_json` reports differently. When a
 change makes the two sides disagree on purpose, narrow that list to the exact case; do not skip
@@ -121,7 +126,8 @@ the comparison.
 
 ```bash
 JITER_BENCH_SEED=0 python3 crates/jiter/benches/generate_big.py   # writes big.json, needed once
-cargo bench -p jiter -F python                   # everything
+cargo bench -p jiter -F python,serde             # everything
+cargo bench -p jiter -F serde --bench serialize  # the serializer, against serde_json
 cargo bench -p jiter -F python -- python_parse_canada
 cargo bench -p jiter --bench json_cases          # the corpus, needs JSON_CASES as above
 make python-bench                                # the Python package against json and orjson
