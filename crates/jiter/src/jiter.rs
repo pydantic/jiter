@@ -369,6 +369,7 @@ impl<'j> Jiter<'j> {
     }
 
     /// Get the next key in an object, or `None` if there are no more keys.
+    #[inline]
     pub fn next_key(&mut self) -> JiterResult<Option<&str>> {
         let strs = self.parser.object_step::<StringDecoder>(&mut self.tape)?;
         Ok(strs.map(|s| s.as_str()))
