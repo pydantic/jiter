@@ -200,8 +200,10 @@ miss apart from two gaps in the Python tests, since closed.
 
 Survivors known to be equivalent, as of December 2026. They need no test:
 
-- `decode_bigint`: changes to how the first chunk is sized, and to the `IntChunk::Done` arm. The
-  first chunk is sized so that every later one is a full 16 digits, so that arm is never reached.
+- `decode_bigint`: changes to how the first chunk is sized, and to the `IntChunk::Done` arm. With
+  vector code the first chunk is sized so that every later one is a full 16 digits, so that arm is
+  not reached. The scalar fallback does reach it, and the tests catch those mutants there, so the
+  arm is not dead code.
 - `NumberRange::decode`, `digit_run_end`, `consume_exponential`, `consume_decimal`: rescanning a
   byte already known to be a digit.
 - `find_digit_run_end` in `simd/aarch64.rs` and `simd/x86_64.rs`: taking the scalar loop where the
