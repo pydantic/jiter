@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for coding agents working in this repository. `CLAUDE.md` imports this file.
+Guidance for coding agents working in this repository.
 
 ## Layout
 
