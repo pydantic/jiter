@@ -226,7 +226,7 @@ Survivors known to be equivalent, as of December 2026. They need no test:
 - `non_finite_str` (`<` to `<=`, on a value that is never zero), `parse_escape` and
   `ContainerKinds::set` (`|` to `^`, on bits that do not overlap).
 - `decode_to_tape` and `take_container`: how much capacity is reserved or handed over.
-- `StringOutput::ascii_only` and `FlaggedStr::ascii_only` replaced with `false`: the flag only selects a faster way of building
+- `StringOutput::ascii_only` replaced with `false`: the flag only selects a faster way of building
   a Python string, so a `false` that should be `true` changes nothing a test can see.
 - The array-start guard in `take_value_recursive`: swallowing an end-of-input error that the
   enclosing array then reports identically.

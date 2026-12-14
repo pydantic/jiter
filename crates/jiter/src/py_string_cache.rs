@@ -75,7 +75,7 @@ pub trait StringMaybeCache {
 
 #[inline]
 fn guarded_py_string<'py>(py: Python<'py>, guard: &mut StringCacheGuard, s: FlaggedStr<'_>) -> Bound<'py, PyString> {
-    if (2..64).contains(&s.as_str().len()) {
+    if (2..64).contains(&s.s.len()) {
         let cache = guard.0.get_or_insert_with(|| take_pooled_cache().unwrap_or_default());
         cache.get_or_insert(py, s)
     } else {
@@ -228,7 +228,7 @@ pub unsafe fn cached_py_string_ascii<'py>(py: Python<'py>, s: &str) -> Bound<'py
 
 fn cached_py_string_maybe_ascii<'py>(py: Python<'py>, s: FlaggedStr<'_>) -> Bound<'py, PyString> {
     // from tests, 0 and 1 character strings are faster not cached
-    if (2..64).contains(&s.as_str().len()) {
+    if (2..64).contains(&s.s.len()) {
         let mut cache = take_pooled_cache().unwrap_or_default();
         let py_string = cache.get_or_insert(py, s);
         return_string_cache(cache);
@@ -239,52 +239,37 @@ fn cached_py_string_maybe_ascii<'py>(py: Python<'py>, s: FlaggedStr<'_>) -> Boun
 }
 
 /// A string with a flag saying whether it is known to be ASCII only, which selects the faster way
-/// of building a Python `str`. The flag can only be set through an `unsafe` constructor or from a
-/// [`StringOutput`], so the functions that take one are safe.
-mod flagged_str {
-    use crate::string_decoder::StringOutput;
+/// of building a Python `str`.
+#[derive(Clone, Copy)]
+struct FlaggedStr<'a> {
+    s: &'a str,
+    // SAFETY: only true when `s` is known to be ASCII only
+    ascii_only: bool,
+}
 
-    #[derive(Clone, Copy)]
-    pub struct FlaggedStr<'a> {
-        s: &'a str,
-        // SAFETY: only true when `s` is known to be ASCII only
-        ascii_only: bool,
+impl<'a> FlaggedStr<'a> {
+    /// A string that may hold anything.
+    fn new(s: &'a str) -> Self {
+        Self { s, ascii_only: false }
     }
 
-    impl<'a> FlaggedStr<'a> {
-        /// A string that may hold anything.
-        pub fn new(s: &'a str) -> Self {
-            Self { s, ascii_only: false }
-        }
-
-        /// # Safety
-        ///
-        /// `s` must be ASCII only.
-        pub unsafe fn ascii(s: &'a str) -> Self {
-            Self { s, ascii_only: true }
-        }
-
-        pub fn as_str(self) -> &'a str {
-            self.s
-        }
-
-        pub fn ascii_only(self) -> bool {
-            self.ascii_only
-        }
-    }
-
-    impl<'a> From<&StringOutput<'a, '_>> for FlaggedStr<'a> {
-        fn from(output: &StringOutput<'a, '_>) -> Self {
-            Self {
-                s: output.as_str(),
-                // `StringOutput` guarantees that its flag matches its contents
-                ascii_only: output.ascii_only(),
-            }
-        }
+    /// # Safety
+    ///
+    /// `s` must be ASCII only.
+    unsafe fn ascii(s: &'a str) -> Self {
+        Self { s, ascii_only: true }
     }
 }
 
-use flagged_str::FlaggedStr;
+impl<'a> From<&StringOutput<'a, '_>> for FlaggedStr<'a> {
+    fn from(output: &StringOutput<'a, '_>) -> Self {
+        Self {
+            s: output.as_str(),
+            // `StringOutput` guarantees that its flag matches its contents
+            ascii_only: output.ascii_only(),
+        }
+    }
+}
 
 // Capacity should be a power of 2 so the compiler can convert `%` to a right shift below
 // Using a smaller number here (e.g. 1024) seems to be faster in many cases than a larger number (like 65536)
@@ -326,7 +311,7 @@ impl PyStringCache {
     /// Lookup the cache for an entry with the given string. If it exists, return it.
     /// If it is not set or has a different string, insert it and return it.
     fn get_or_insert<'py>(&mut self, py: Python<'py>, flagged: FlaggedStr<'_>) -> Bound<'py, PyString> {
-        let s = flagged.as_str();
+        let s = flagged.s;
         let hash = self.hash_builder.hash_one(s);
 
         let hash_index = hash as usize % CAPACITY;
@@ -381,11 +366,11 @@ impl PyStringCache {
 
 /// Create a new Python `str` from a string slice, with a fast path for ASCII strings
 fn pystring_fast_new_maybe_ascii<'py>(py: Python<'py>, s: FlaggedStr<'_>) -> Bound<'py, PyString> {
-    if s.ascii_only() {
+    if s.ascii_only {
         // SAFETY: the flag is only set on a string that is ASCII only
-        unsafe { pystring_ascii_new(py, s.as_str()) }
+        unsafe { pystring_ascii_new(py, s.s) }
     } else {
-        PyString::new(py, s.as_str())
+        PyString::new(py, s.s)
     }
 }
 
