@@ -76,3 +76,5 @@ The second is `ser_micro_*`, synthetic payloads that each stress one part of a s
 The micro payloads are written into a buffer that keeps its capacity between iterations, so that allocation doesn't hide the part under test. They are generated from a fixed seed and are the same on every run.
 
 The serde_json halves are the comparison baseline and are left out of CodSpeed, as for the parsing benchmarks. The `*_value_serde` benchmarks drive serde_json from a `JsonValue` instead of a `serde_json::Value`: this crate's dev-dependency turns on `arbitrary_precision`, under which a `serde_json::Value` holds its numbers as text and never has to format them.
+
+<!-- throw-away change to test the Full Codspeed label -->
