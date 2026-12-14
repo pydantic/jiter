@@ -286,7 +286,10 @@ impl Default for PyStringCache {
                 .into_boxed_slice()
                 .try_into()
                 .unwrap(),
+            #[cfg(not(codspeed))]
             hash_builder: RandomState::default(),
+            #[cfg(codspeed)]
+            hash_builder: RandomState::with_seeds(1, 2, 3, 4),
         }
     }
 }

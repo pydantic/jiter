@@ -192,9 +192,10 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   bench:
-    runs-on: codspeed-macro
+    runs-on: ubuntu-24.04
 
     env:
+      PYTHONHASHSEED: '0'
       # the corpus the json_cases benchmarks run over, checked out and built below; without it they
       # register nothing and CodSpeed sees only the benchmarks in main.rs
       JSON_CASES: ${{ github.workspace }}/json-cases
@@ -229,14 +230,12 @@ jobs:
       - name: build the json-cases corpus
         run: make -C json-cases build
 
-      - run: cargo codspeed build -F python -p jiter
+      - run: cargo codspeed build -m simulation -F python -p jiter
 
       - uses: CodSpeedHQ/action@4296e51e7041e24dadb86d1d6e8b9320d223dbe8 # v5.0.3
         with:
-          # ASLR shifts the memory layout per process, moving small benches ~5-10% between runs,
-          # see https://github.com/pydantic/jiter/pull/284
-          run: setarch $(uname -m) -R cargo codspeed run
-          mode: walltime
+          run: cargo codspeed run
+          mode: simulation
           token: ${{ secrets.CODSPEED_TOKEN }}
 
   bench-memory:
