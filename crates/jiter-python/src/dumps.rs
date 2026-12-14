@@ -114,27 +114,32 @@ impl State {
     fn write<F: JsonFormat>(&mut self, value: &Bound<'_, PyAny>, writer: &mut JsonWriter<F>) -> PyResult<()> {
         let py = value.py();
         let ob_type = value.get_type_ptr();
-        // SAFETY: each `cast_unchecked` follows a check that the object's type is exactly the one cast to
-        unsafe {
-            if ob_type == PyString::type_object_raw(py) {
-                writer.write_str(value.cast_unchecked::<PyString>().to_str()?);
-            } else if ob_type == PyInt::type_object_raw(py) {
-                self.write_int(value.cast_unchecked(), writer)?;
-            } else if ob_type == PyFloat::type_object_raw(py) {
-                self.write_float(value.cast_unchecked::<PyFloat>().value(), writer)?;
-            } else if ob_type == PyBool::type_object_raw(py) {
-                writer.write_bool(value.cast_unchecked::<PyBool>().is_true());
-            } else if value.is_none() {
-                writer.write_null();
-            } else if ob_type == PyDict::type_object_raw(py) {
-                self.write_dict(value.cast_unchecked(), writer)?;
-            } else if ob_type == PyList::type_object_raw(py) {
-                self.write_seq(value.cast_unchecked::<PyList>().iter(), writer)?;
-            } else if ob_type == PyTuple::type_object_raw(py) {
-                self.write_seq(value.cast_unchecked::<PyTuple>().iter(), writer)?;
-            } else {
-                self.write_other(value, writer)?;
-            }
+        if ob_type == PyString::type_object_raw(py) {
+            // SAFETY: here and below, the object's type is exactly the one cast to
+            let s = unsafe { value.cast_unchecked::<PyString>() };
+            writer.write_str(s.to_str()?);
+        } else if ob_type == PyInt::type_object_raw(py) {
+            let int = unsafe { value.cast_unchecked::<PyInt>() };
+            self.write_int(int, writer)?;
+        } else if ob_type == PyFloat::type_object_raw(py) {
+            let float = unsafe { value.cast_unchecked::<PyFloat>() };
+            self.write_float(float.value(), writer)?;
+        } else if ob_type == PyBool::type_object_raw(py) {
+            let b = unsafe { value.cast_unchecked::<PyBool>() };
+            writer.write_bool(b.is_true());
+        } else if value.is_none() {
+            writer.write_null();
+        } else if ob_type == PyDict::type_object_raw(py) {
+            let dict = unsafe { value.cast_unchecked::<PyDict>() };
+            self.write_dict(dict, writer)?;
+        } else if ob_type == PyList::type_object_raw(py) {
+            let list = unsafe { value.cast_unchecked::<PyList>() };
+            self.write_seq(list.iter(), writer)?;
+        } else if ob_type == PyTuple::type_object_raw(py) {
+            let tuple = unsafe { value.cast_unchecked::<PyTuple>() };
+            self.write_seq(tuple.iter(), writer)?;
+        } else {
+            self.write_other(value, writer)?;
         }
         Ok(())
     }
