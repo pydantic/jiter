@@ -753,7 +753,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(if cfg!(miri) { 8 } else { 2048 }))]
+        #![proptest_config(ProptestConfig::with_cases(if cfg!(miri) { 4 } else { 2048 }))]
 
         /// The digit consumers must match the scalar loops they replaced on arbitrary input:
         /// the same end index on success, the same error kind and position otherwise.

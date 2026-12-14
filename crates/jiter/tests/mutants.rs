@@ -147,7 +147,8 @@ fn skip_resumes_an_object_after_a_nested_container() {
 fn long_integers_before_more_input() {
     let digits = "1234567890987654321012345678909876543210123456789098765432101234567890";
     for sign in ["", "-"] {
-        for len in 1..=digits.len() {
+        // every third length under Miri
+        for len in (1..=digits.len()).step_by(if cfg!(miri) { 3 } else { 1 }) {
             let number = format!("{sign}{}", &digits[..len]);
             let expected = BigInt::from_str(&number).unwrap();
 

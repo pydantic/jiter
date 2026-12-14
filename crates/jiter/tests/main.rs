@@ -964,13 +964,15 @@ fn test_recursion_limit() {
 
 #[test]
 fn test_recursion_limit_incr() {
-    let json = (0..2000).map(|_| "[1]".to_string()).collect::<Vec<_>>().join(", ");
+    // more arrays than the recursion limit, far more outside Miri
+    let count = if cfg!(miri) { 300 } else { 2000 };
+    let json = (0..count).map(|_| "[1]".to_string()).collect::<Vec<_>>().join(", ");
     let json = format!("[{json}]");
     let bytes = json.as_bytes();
     let value = JsonValue::parse(bytes, false).unwrap();
     match value {
         JsonValue::Array(v) => {
-            assert_eq!(v.len(), 2000);
+            assert_eq!(v.len(), count);
         }
         _ => panic!("expected array"),
     }
@@ -1056,8 +1058,10 @@ fn test_4300_int() {
 #[cfg(feature = "num-bigint")]
 #[test]
 fn signed_integer_digit_limit() {
+    // each number at the limit takes Miri several seconds
+    let lengths: &[usize] = if cfg!(miri) { &[4300, 4301] } else { &[4299, 4300, 4301] };
     for sign in ["", "-"] {
-        for digits in [4299, 4300, 4301] {
+        for &digits in lengths {
             let json = format!("{sign}{}", "9".repeat(digits));
             let bytes = json.as_bytes();
             let any = NumberAny::from_bytes(bytes, false);
@@ -1913,8 +1917,8 @@ fn test_unicode_roundtrip() {
 #[test]
 fn test_string_simd_chunks_all_offsets() {
     // exercise the SIMD string decoder: place non-ascii characters, escapes and the string end
-    // at every offset relative to the 16-byte SIMD chunks
-    for pad in 0..40 {
+    // at every offset relative to the 16-byte SIMD chunks, a third of them under Miri
+    for pad in (0..40).step_by(if cfg!(miri) { 3 } else { 1 }) {
         let prefix = "a".repeat(pad);
         for insert in ["é", "±", "中", "💩", "中中中中", r"\n", r#"\""#, r"中", ""] {
             for suffix_len in [0, 1, 20] {
@@ -2060,7 +2064,7 @@ fn test_partial_pass1() {
     let json_bytes = json.as_bytes();
 
     // test all position in the string, a sample of them under Miri
-    for i in (1..json_bytes.len()).step_by(if cfg!(miri) { 17 } else { 1 }) {
+    for i in (1..json_bytes.len()).step_by(if cfg!(miri) { 41 } else { 1 }) {
         let partial_json = &json_bytes[..i];
         let value = JsonValue::parse_with_config(partial_json, false, PartialMode::TrailingStrings).unwrap();
         assert!(matches!(value, JsonValue::Array(_)));
@@ -2073,7 +2077,7 @@ fn test_partial_medium_response() {
     let json_bytes = json.as_bytes();
 
     // test all position in the string, a sample of them under Miri
-    for i in (1..json_bytes.len()).step_by(if cfg!(miri) { 37 } else { 1 }) {
+    for i in (1..json_bytes.len()).step_by(if cfg!(miri) { 89 } else { 1 }) {
         let partial_json = &json_bytes[..i];
         let value = JsonValue::parse_with_config(partial_json, false, PartialMode::TrailingStrings).unwrap();
         assert!(matches!(value, JsonValue::Object(_)));
@@ -2111,7 +2115,6 @@ fn skip_resumes_each_container_kind() {
         (0..199).map(|depth| depth % 2 == 1).collect(),
         (0..199).map(|depth| depth / 64 % 2 == 0).collect(),
     ];
-    // Miri takes seconds for each case at this depth
     let boundaries: &[usize] = if cfg!(miri) {
         &[64, 128, 192]
     } else {
@@ -2128,7 +2131,10 @@ fn skip_resumes_each_container_kind() {
 
     for kinds in cases {
         let json = nested_containers(&kinds);
-        JsonValue::parse(json.as_bytes(), false).unwrap();
+        // building the value is most of the time under Miri, and is not what this test is about
+        if !cfg!(miri) {
+            JsonValue::parse(json.as_bytes(), false).unwrap();
+        }
         let mut jiter = Jiter::new(json.as_bytes());
         jiter.next_skip().unwrap_or_else(|e| panic!("{kinds:?}: {e}"));
         jiter.finish().unwrap();
