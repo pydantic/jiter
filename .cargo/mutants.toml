@@ -15,10 +15,7 @@ exclude_globs = [
 ]
 
 exclude_re = [
-    # compiled out wherever a vector implementation exists
-    "fallback_int.rs.*classify_digit_chunk",
     # only called with the `python` feature
     "IntoPyObject",
     "Parser<'j>::slice",
-    "StringOutput<'t, 'j>::ascii_only",
 ]

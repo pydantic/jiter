@@ -9,7 +9,8 @@ A Cargo workspace with two members, plus a fuzz crate that is deliberately outsi
 - `crates/jiter`: the Rust JSON parser, published to crates.io.
 - `crates/jiter-python`: the PyO3 extension module, published to PyPI as `jiter`. It is a thin
   wrapper; the Python parsing code is in `crates/jiter` behind the `python` feature.
-- `crates/fuzz`: `cargo-fuzz` targets. It needs nightly and has its own lockfile.
+- `crates/fuzz`: `cargo-fuzz` targets. It needs nightly and is built on its own, not as part of
+  the workspace.
 
 Features of `crates/jiter`: `num-bigint` (default, integers beyond `i64`), `serde` (the
 `jiter::serde` deserializer) and `python`. Code has to build with any combination, including none.
@@ -24,8 +25,10 @@ Numbers and strings are decoded through two traits, `AbstractNumberDecoder` (`nu
 and `AbstractStringDecoder` (`string_decoder.rs`). Each has an implementation that produces the
 value and a `*Range` one that only finds where it ends, which is what skipping uses.
 
-On top of `Parser` there are four front ends. They do not share a traversal, so a change in
-behaviour usually has to be made in each:
+On top of `Parser` there are four front ends. A change in behaviour usually has to be made in
+each, apart from the two paths they share: `Jiter::next_value` builds its value with the
+`JsonValue` traversal, and `Jiter::next_skip` and the serde deserializer both skip with
+`take_value_skip`.
 
 - `JsonValue` (`value.rs`) builds a tree. `take_value` handles scalars and hands containers to
   `take_value_recursive`, which is iterative with explicit stacks. `take_value_skip` discards a
@@ -51,7 +54,7 @@ make lint                   # clippy, a wasm32-wasip1 clippy with no vector code
 make test                   # cargo test, default features only
 cargo test -F python        # what CI runs
 cargo test -p jiter --all-features --test serde
-cargo test -p jiter --test main float_overflow    # one test by name
+cargo test -p jiter --test main test_4300_int     # one test by name
 cargo check --no-default-features -p jiter        # without num-bigint
 make python-dev             # build the extension into the uv environment
 make python-test            # python-dev, then pytest
@@ -132,6 +135,7 @@ against each change. A mutant that no test fails on is behaviour nothing checks.
 ```bash
 cargo install --locked cargo-mutants cargo-nextest
 make mutants-diff                                   # only what this branch changes against origin/main
+make mutants-diff MUTANTS_BASE=upstream/main        # or against another ref
 make mutants ARGS="-f crates/jiter/src/value.rs"    # one file
 make mutants ARGS="-F 'in take_value_skip'"         # mutants whose description matches a regex
 make mutants                                        # the whole crate, most of an hour
@@ -154,11 +158,11 @@ Working through the results:
 
 Limits of what a run shows:
 
-- Only `cargo test` runs, so code tested from pytest (`python.rs`, `py_*.rs`, all of
+- Only the Rust tests run, so code tested from pytest (`python.rs`, `py_*.rs`, all of
   `crates/jiter-python`) looks untested. Those files are excluded.
 - The vector code for the other architecture and most of the scalar fallback are not compiled, so
   they are not covered. Run again on the other architecture, or on an Apple Silicon Mac with
-  `make mutants MUTANTS_EXCLUDE=crates/jiter/src/simd/aarch64.rs ARGS="-f crates/jiter/src/simd/x86_64.rs --cargo-arg=--target=x86_64-apple-darwin"`.
+  `make mutants MUTANTS_EXCLUDE="-e crates/jiter/src/simd/aarch64.rs" ARGS="-f crates/jiter/src/simd/x86_64.rs --cargo-arg=--target=x86_64-apple-darwin"`.
 - The `num-bigint` feature is on, so the branches that replace it are not mutated.
 
 Survivors known to be equivalent, as of December 2026. They need no test:
@@ -172,6 +176,8 @@ Survivors known to be equivalent, as of December 2026. They need no test:
 - `non_finite_str` (`<` to `<=`, on a value that is never zero), `parse_escape` and
   `ContainerKinds::set` (`|` to `^`, on bits that do not overlap).
 - `decode_to_tape` and `take_container`: how much capacity is reserved or handed over.
+- `StringOutput::ascii_only` replaced with `false`: the flag only selects a faster way of building
+  a Python string, so a `false` that should be `true` changes nothing a test can see.
 - The array-start guard in `take_value_recursive`: swallowing an end-of-input error that the
   enclosing array then reports identically.
 
@@ -181,4 +187,5 @@ Survivors known to be equivalent, as of December 2026. They need no test:
   the reasoning behind a fix go in the commit message.
 - Document parameters in a `# Arguments` list in the doc comment.
 - A change in behaviour is checked against `serde_json` in the test where an equivalent exists.
-- Markdown is formatted with `mdformat` (`make format-md`).
+- Markdown is formatted with `mdformat` (`make format-md`), which covers this file, the README and
+  everything under `crates`.
