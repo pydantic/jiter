@@ -18,7 +18,7 @@ const FLOAT_ERROR: &str = "Invalid float mode, should be `'float'`, `'decimal'` 
 
 impl<'py> FromPyObject<'_, 'py> for FloatMode {
     type Error = PyErr;
-    fn extract(ob: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+    fn extract(ob: Borrowed<'_, 'py, PyAny>) -> Result<Self, PyErr> {
         if let Ok(str_mode) = ob.extract::<&str>() {
             match str_mode {
                 "float" => Ok(Self::Float),
@@ -34,7 +34,7 @@ impl<'py> FromPyObject<'_, 'py> for FloatMode {
 
 /// Represents a float from JSON, by holding the underlying bytes representing a float from JSON.
 #[derive(Debug, Clone)]
-#[pyclass(module = "jiter", skip_from_py_object)]
+#[pyclass(module = "jiter")]
 pub struct LosslessFloat(Vec<u8>);
 
 impl LosslessFloat {
@@ -46,20 +46,20 @@ impl LosslessFloat {
 #[pymethods]
 impl LosslessFloat {
     #[new]
-    fn new(raw: Vec<u8>) -> PyResult<Self> {
+    fn new(raw: Vec<u8>) -> Result<Self, PyErr> {
         let s = Self(raw);
         // check the string is valid by calling `as_float`
         s.__float__()?;
         Ok(s)
     }
 
-    fn as_decimal<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    fn as_decimal<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyAny>, PyErr> {
         let decimal = get_decimal_type(py)?;
         let float_str = self.__str__()?;
         decimal.call1((float_str,))
     }
 
-    fn __float__(&self) -> PyResult<f64> {
+    fn __float__(&self) -> Result<f64, PyErr> {
         let bytes = &self.0;
         let mut jiter = Jiter::new(bytes).with_allow_inf_nan();
         let f = jiter
@@ -75,11 +75,11 @@ impl LosslessFloat {
         &self.0
     }
 
-    fn __str__(&self) -> PyResult<&str> {
+    fn __str__(&self) -> Result<&str, PyErr> {
         std::str::from_utf8(&self.0).map_err(|_| PyValueError::new_err("Invalid UTF-8"))
     }
 
-    fn __repr__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyString>> {
+    fn __repr__<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyString>, PyErr> {
         let s = self.__str__()?;
         py_format!(py, "LosslessFloat({s})")
     }
@@ -87,6 +87,6 @@ impl LosslessFloat {
 
 static DECIMAL_TYPE: PyOnceLock<Py<PyType>> = PyOnceLock::new();
 
-pub fn get_decimal_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+pub fn get_decimal_type(py: Python<'_>) -> Result<&Bound<'_, PyType>, PyErr> {
     DECIMAL_TYPE.import(py, "decimal", "Decimal")
 }

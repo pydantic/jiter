@@ -1,11 +1,11 @@
 [build-system]
-requires = ["maturin>=1.9.4,<2"]
+requires = ["maturin>=1.16.0,<2"]
 build-backend = "maturin"
 
 [project]
 name = "jiter"
 description = "Fast iterable JSON parser."
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 authors = [
     {name = "Samuel Colvin", email = "s@muelcolvin.com"}
 ]
@@ -17,8 +17,6 @@ classifiers = [
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -42,4 +40,5 @@ dynamic = ["version"]
 module-name = "jiter"
 bindings = "pyo3"
 features = []
-editable-profile = 'dev'
+editable-profile = "dev"
+pgo-command = "python bench.py jiter jiter-cache"

@@ -9,9 +9,10 @@ Fast iterable JSON parser.
 Documentation is available at [docs.rs/jiter](https://docs.rs/jiter).
 
 jiter has three interfaces:
-* `JsonValue` an enum representing JSON data
-* `Jiter` an iterator over JSON data
-* `PythonParse` which parses a JSON string into a Python object
+
+- `JsonValue` an enum representing JSON data
+- `Jiter` an iterator over JSON data
+- `PythonParse` which parses a JSON string into a Python object
 
 ## JsonValue Example
 
@@ -95,57 +96,43 @@ to a string.
 
 For more details, see [the benchmarks](https://github.com/pydantic/jiter/tree/main/crates/jiter/benches).
 
-```text
-running 48 tests
-test big_jiter_iter                    ... bench:   3,662,616 ns/iter (+/- 88,878)
-test big_jiter_value                   ... bench:   6,998,605 ns/iter (+/- 292,383)
-test big_serde_value                   ... bench:  29,793,191 ns/iter (+/- 576,173)
-test bigints_array_jiter_iter          ... bench:      11,836 ns/iter (+/- 414)
-test bigints_array_jiter_value         ... bench:      28,979 ns/iter (+/- 938)
-test bigints_array_serde_value         ... bench:     129,797 ns/iter (+/- 5,096)
-test floats_array_jiter_iter           ... bench:      19,302 ns/iter (+/- 631)
-test floats_array_jiter_value          ... bench:      31,083 ns/iter (+/- 921)
-test floats_array_serde_value          ... bench:     208,932 ns/iter (+/- 6,167)
-test lazy_map_lookup_1_10              ... bench:         615 ns/iter (+/- 15)
-test lazy_map_lookup_2_20              ... bench:       1,776 ns/iter (+/- 36)
-test lazy_map_lookup_3_50              ... bench:       4,291 ns/iter (+/- 77)
-test massive_ints_array_jiter_iter     ... bench:      62,244 ns/iter (+/- 1,616)
-test massive_ints_array_jiter_value    ... bench:      82,889 ns/iter (+/- 1,916)
-test massive_ints_array_serde_value    ... bench:     498,650 ns/iter (+/- 47,759)
-test medium_response_jiter_iter        ... bench:           0 ns/iter (+/- 0)
-test medium_response_jiter_value       ... bench:       3,521 ns/iter (+/- 101)
-test medium_response_jiter_value_owned ... bench:       6,088 ns/iter (+/- 180)
-test medium_response_serde_value       ... bench:       9,383 ns/iter (+/- 342)
-test pass1_jiter_iter                  ... bench:           0 ns/iter (+/- 0)
-test pass1_jiter_value                 ... bench:       3,048 ns/iter (+/- 79)
-test pass1_serde_value                 ... bench:       6,588 ns/iter (+/- 232)
-test pass2_jiter_iter                  ... bench:         384 ns/iter (+/- 9)
-test pass2_jiter_value                 ... bench:       1,259 ns/iter (+/- 44)
-test pass2_serde_value                 ... bench:       1,237 ns/iter (+/- 38)
-test sentence_jiter_iter               ... bench:         283 ns/iter (+/- 10)
-test sentence_jiter_value              ... bench:         357 ns/iter (+/- 15)
-test sentence_serde_value              ... bench:         428 ns/iter (+/- 9)
-test short_numbers_jiter_iter          ... bench:           0 ns/iter (+/- 0)
-test short_numbers_jiter_value         ... bench:      18,085 ns/iter (+/- 613)
-test short_numbers_serde_value         ... bench:      87,253 ns/iter (+/- 1,506)
-test string_array_jiter_iter           ... bench:         615 ns/iter (+/- 18)
-test string_array_jiter_value          ... bench:       1,410 ns/iter (+/- 44)
-test string_array_jiter_value_owned    ... bench:       2,863 ns/iter (+/- 151)
-test string_array_serde_value          ... bench:       3,467 ns/iter (+/- 60)
-test true_array_jiter_iter             ... bench:         299 ns/iter (+/- 8)
-test true_array_jiter_value            ... bench:         995 ns/iter (+/- 29)
-test true_array_serde_value            ... bench:       1,207 ns/iter (+/- 36)
-test true_object_jiter_iter            ... bench:       2,482 ns/iter (+/- 84)
-test true_object_jiter_value           ... bench:       2,058 ns/iter (+/- 45)
-test true_object_serde_value           ... bench:       7,991 ns/iter (+/- 370)
-test unicode_jiter_iter                ... bench:         315 ns/iter (+/- 7)
-test unicode_jiter_value               ... bench:         389 ns/iter (+/- 6)
-test unicode_serde_value               ... bench:         445 ns/iter (+/- 6)
-test x100_jiter_iter                   ... bench:          12 ns/iter (+/- 0)
-test x100_jiter_value                  ... bench:          20 ns/iter (+/- 1)
-test x100_serde_iter                   ... bench:          72 ns/iter (+/- 3)
-test x100_serde_value                  ... bench:          83 ns/iter (+/- 3)
-```
+| benchmark               | `jiter` iter | `jiter` value | `serde` value | `serde`/`jiter` |
+| ----------------------- | -----------: | ------------: | ------------: | --------------: |
+| **strings**             |              |               |               |                 |
+| x100                    |          8ns |           9ns |          40ns |            4.4x |
+| sentence                |        232ns |         124ns |         293ns |            2.4x |
+| unicode                 |        268ns |         159ns |         308ns |            1.9x |
+| unicode_dense           |        152ns |         152ns |         177ns |            1.2x |
+| string_array            |        466ns |         751ns |         3.0µs |            4.0x |
+| pass2                   |        304ns |         785ns |         576ns |            0.7x |
+| json_cases_strings      |            - |       14.92ms |       58.85ms |            3.9x |
+| json_cases_escapes      |            - |        1.62ms |        2.44ms |            1.5x |
+| json_cases_non-ascii    |            - |       715.5µs |       995.3µs |            1.4x |
+| **numbers**             |              |               |               |                 |
+| short_numbers           |            - |        10.9µs |        37.6µs |            3.4x |
+| floats_array            |       15.2µs |        19.2µs |       117.2µs |            6.1x |
+| doubles_array           |       13.2µs |        17.6µs |       110.9µs |            6.3x |
+| short_floats            |        9.7µs |        12.6µs |        46.6µs |            3.7x |
+| long_significand_floats |       12.1µs |        13.9µs |        94.7µs |            6.8x |
+| bigints_array           |       12.2µs |        12.5µs |        69.3µs |            5.6x |
+| massive_ints_array      |       73.2µs |        77.9µs |       284.9µs |            3.7x |
+| big                     |       2.93ms |        3.96ms |       20.32ms |            5.1x |
+| json_cases_numbers      |            - |        7.81ms |       50.42ms |            6.5x |
+| json_cases_ints         |            - |        7.82ms |       50.27ms |            6.4x |
+| json_cases_floats       |            - |        3.04ms |       17.68ms |            5.8x |
+| **constants**           |              |               |               |                 |
+| true_array              |        194ns |         477ns |         1.1µs |            2.3x |
+| true_object             |        2.4µs |         1.4µs |         6.0µs |            4.2x |
+| json_cases_constants    |            - |        25.6µs |        66.3µs |            2.6x |
+| **documents**           |              |               |               |                 |
+| pass1                   |            - |         1.8µs |         5.3µs |            3.0x |
+| medium_response         |            - |         2.2µs |         6.8µs |            3.1x |
+| json_cases_all          |            - |       22.15ms |       90.38ms |            4.1x |
+| json_cases_arrays       |            - |       10.78ms |       45.96ms |            4.3x |
+| json_cases_objects      |            - |       12.98ms |       53.66ms |            4.1x |
+| json_cases_deep         |            - |        4.63ms |       12.83ms |            2.8x |
+| json_cases_whitespace   |            - |        6.24ms |       16.58ms |            2.7x |
+| json_cases_error        |            - |        2.38ms |       11.87ms |            5.0x |
 
 ## Part of the Pydantic Stack
 

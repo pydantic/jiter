@@ -1,3 +1,5 @@
+mod documents;
+
 use codspeed_criterion_compat::{Criterion, criterion_group, criterion_main};
 
 use std::fs::File;
@@ -5,7 +7,7 @@ use std::hint::black_box;
 use std::io::Read;
 use std::path::Path;
 
-use jiter::{Jiter, JsonValue, PartialMode, Peek};
+use jiter::{Jiter, JsonValue, JsonValueScratch, PartialMode, Peek};
 use serde_json::Value;
 
 /// serde_json is the local comparison baseline; CodSpeed tracks jiter's own history, so the serde
@@ -34,6 +36,21 @@ fn read_file(path: &str) -> String {
 
 fn jiter_value(path: &str, c: &mut Criterion) {
     let title = read_title(path) + "_jiter_value";
+    let json = read_file(path);
+    let json_data = json.as_bytes();
+
+    let mut scratch = JsonValueScratch::new();
+    c.bench_function(&title, |bench| {
+        bench.iter(|| {
+            let v = scratch.parse(black_box(json_data), false, PartialMode::Off).unwrap();
+            black_box(v)
+        });
+    });
+}
+
+/// Like `jiter_value`, without a scratch.
+fn jiter_value_parse(path: &str, c: &mut Criterion) {
+    let title = read_title(path) + "_jiter_value_parse";
     let json = read_file(path);
     let json_data = json.as_bytes();
 
@@ -286,7 +303,11 @@ macro_rules! test_cases {
                     jiter_iter_ints_array(&file_path, c);
                 } else if file_name == "massive_ints_array" {
                     jiter_iter_ints_array(&file_path, c);
-                } else if file_name == "floats_array" {
+                } else if file_name == "floats_array"
+                    || file_name == "short_floats"
+                    || file_name == "doubles_array"
+                    || file_name == "long_significand_floats"
+                {
                     jiter_iter_floats_array(&file_path, c);
                 } else if file_name == "x100" || file_name == "sentence" || file_name == "unicode" || file_name == "unicode_dense" {
                     jiter_string(&file_path, c);
@@ -300,6 +321,32 @@ macro_rules! test_cases {
         }
     };
 }
+
+/// Whole-document parser cases, without an iterator benchmark that would need a document schema.
+macro_rules! document_case {
+    ($file_name:ident) => {
+        paste::item! {
+            fn [< $file_name _jiter_value >](c: &mut Criterion) {
+                documents::prepare();
+                jiter_value(concat!("./benches/", stringify!($file_name), ".json"), c);
+            }
+
+            fn [< $file_name _jiter_value_parse >](c: &mut Criterion) {
+                documents::prepare();
+                jiter_value_parse(concat!("./benches/", stringify!($file_name), ".json"), c);
+            }
+
+            fn [< $file_name _serde_value >](c: &mut Criterion) {
+                documents::prepare();
+                serde_value(concat!("./benches/", stringify!($file_name), ".json"), c);
+            }
+        }
+    };
+}
+
+document_case!(twitter);
+document_case!(canada);
+document_case!(citm_catalog);
 
 /// `next_skip` is one code path that decodes neither numbers nor strings, so it is benchmarked
 /// over a few shapes rather than over every file `test_cases!` covers: `big` for a large mixed
@@ -335,6 +382,11 @@ test_cases!(true_object);
 test_cases!(bigints_array);
 test_cases!(massive_ints_array);
 test_cases!(floats_array);
+// the float shapes the number decoder treats differently: short fractions, round-tripped doubles
+// (17 significant digits), and significands too long for an exact u64 mantissa
+test_cases!(short_floats);
+test_cases!(doubles_array);
+test_cases!(long_significand_floats);
 // from https://github.com/json-iterator/go-benchmark/blob/179abe5e3f72acce34fb5a16f3473b901fbdd6b9/
 // src/github.com/json-iterator/go-benchmark/benchmark.go#L30C17-L30C29
 test_cases!(medium_response);
@@ -348,9 +400,12 @@ fn string_array_jiter_value_owned(c: &mut Criterion) {
     let json = read_file("./benches/string_array.json");
     let json_data = json.as_bytes();
 
+    let mut scratch = JsonValueScratch::new();
     c.bench_function("string_array_jiter_value_owned", |bench| {
         bench.iter(|| {
-            let v = JsonValue::parse_owned(black_box(json_data), false, PartialMode::Off).unwrap();
+            let v = scratch
+                .parse_owned(black_box(json_data), false, PartialMode::Off)
+                .unwrap();
             black_box(v)
         });
     });
@@ -360,9 +415,12 @@ fn medium_response_jiter_value_owned(c: &mut Criterion) {
     let json = read_file("./benches/medium_response.json");
     let json_data = json.as_bytes();
 
+    let mut scratch = JsonValueScratch::new();
     c.bench_function("medium_response_jiter_value_owned", |bench| {
         bench.iter(|| {
-            let v = JsonValue::parse_owned(black_box(json_data), false, PartialMode::Off).unwrap();
+            let v = scratch
+                .parse_owned(black_box(json_data), false, PartialMode::Off)
+                .unwrap();
             black_box(v)
         });
     });
@@ -384,6 +442,15 @@ criterion_group!(
     floats_array_jiter_iter,
     floats_array_jiter_value,
     floats_array_serde_value,
+    short_floats_jiter_iter,
+    short_floats_jiter_value,
+    short_floats_serde_value,
+    doubles_array_jiter_iter,
+    doubles_array_jiter_value,
+    doubles_array_serde_value,
+    long_significand_floats_jiter_iter,
+    long_significand_floats_jiter_value,
+    long_significand_floats_serde_value,
     massive_ints_array_jiter_iter,
     massive_ints_array_jiter_value,
     massive_ints_array_serde_value,
@@ -427,5 +494,14 @@ criterion_group!(
     short_numbers_jiter_iter,
     short_numbers_jiter_value,
     short_numbers_serde_value,
+    twitter_jiter_value,
+    twitter_jiter_value_parse,
+    twitter_serde_value,
+    canada_jiter_value,
+    canada_jiter_value_parse,
+    canada_serde_value,
+    citm_catalog_jiter_value,
+    citm_catalog_jiter_value_parse,
+    citm_catalog_serde_value,
 );
 criterion_main!(benches);

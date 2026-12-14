@@ -8,11 +8,13 @@ use pyo3::types::{PyBool, PyDict, PyList, PyString};
 
 use smallvec::SmallVec;
 
-use crate::errors::{DEFAULT_RECURSION_LIMIT, JsonError, JsonResult, json_err, json_error};
+use crate::errors::{DEFAULT_RECURSION_LIMIT, JsonError, json_err, json_error};
 use crate::number_decoder::{AbstractNumberDecoder, NumberAny, NumberRange};
 use crate::parse::{Parser, Peek};
 use crate::py_lossless_float::{FloatMode, get_decimal_type};
-use crate::py_string_cache::{StringCacheAll, StringCacheKeys, StringCacheMode, StringMaybeCache, StringNoCache};
+use crate::py_string_cache::{
+    StringCacheAll, StringCacheGuard, StringCacheKeys, StringCacheMode, StringMaybeCache, StringNoCache,
+};
 use crate::string_decoder::{StringDecoder, Tape};
 use crate::{JsonErrorType, LosslessFloat, PartialMode};
 
@@ -44,7 +46,7 @@ impl PythonParse {
     /// # Returns
     ///
     /// A [PyObject](https://docs.rs/pyo3/latest/pyo3/type.PyObject.html) representing the parsed JSON value.
-    pub fn python_parse<'py>(&self, py: Python<'py>, json_data: &[u8]) -> JsonResult<Bound<'py, PyAny>> {
+    pub fn python_parse<'py>(&self, py: Python<'py>, json_data: &[u8]) -> Result<Bound<'py, PyAny>, JsonError> {
         macro_rules! ppp {
             ($string_cache:ident, $key_check:ident, $parse_number:ident) => {
                 PythonParser::<$string_cache, $key_check, $parse_number>::parse(
@@ -87,6 +89,7 @@ struct PythonParser<'j, StringCache, KeyCheck, ParseNumber> {
     _parse_number: PhantomData<ParseNumber>,
     parser: Parser<'j>,
     tape: Tape,
+    string_cache: StringCacheGuard,
     recursion_limit: u8,
     allow_inf_nan: bool,
     partial_mode: PartialMode,
@@ -100,13 +103,14 @@ impl<StringCache: StringMaybeCache, KeyCheck: MaybeKeyCheck, ParseNumber: MaybeP
         json_data: &[u8],
         allow_inf_nan: bool,
         partial_mode: PartialMode,
-    ) -> JsonResult<Bound<'py, PyAny>> {
+    ) -> Result<Bound<'py, PyAny>, JsonError> {
         let mut slf = PythonParser {
             _string_cache: PhantomData::<StringCache>,
             _key_check: PhantomData::<KeyCheck>,
             _parse_number: PhantomData::<ParseNumber>,
             parser: Parser::new(json_data),
             tape: Tape::default(),
+            string_cache: StringCacheGuard::default(),
             recursion_limit: DEFAULT_RECURSION_LIMIT,
             allow_inf_nan,
             partial_mode,
@@ -120,7 +124,7 @@ impl<StringCache: StringMaybeCache, KeyCheck: MaybeKeyCheck, ParseNumber: MaybeP
         Ok(v)
     }
 
-    fn py_take_value<'py>(&mut self, py: Python<'py>, peek: Peek) -> JsonResult<Bound<'py, PyAny>> {
+    fn py_take_value<'py>(&mut self, py: Python<'py>, peek: Peek) -> Result<Bound<'py, PyAny>, JsonError> {
         match peek {
             Peek::Null => {
                 self.parser.consume_null()?;
@@ -138,7 +142,7 @@ impl<StringCache: StringMaybeCache, KeyCheck: MaybeKeyCheck, ParseNumber: MaybeP
                 let s = self
                     .parser
                     .consume_string::<StringDecoder>(&mut self.tape, self.partial_mode.allow_trailing_str())?;
-                Ok(StringCache::get_value(py, s).into_any())
+                Ok(StringCache::get_value(py, &mut self.string_cache, s).into_any())
             }
             Peek::Array => {
                 let peek_first = match self.parser.array_first() {
@@ -176,7 +180,7 @@ impl<StringCache: StringMaybeCache, KeyCheck: MaybeKeyCheck, ParseNumber: MaybeP
         py: Python<'py>,
         peek_first: Peek,
         vec: &mut SmallVec<[Bound<'py, PyAny>; 8]>,
-    ) -> JsonResult<()> {
+    ) -> Result<(), JsonError> {
         let v = self.check_take_value(py, peek_first)?;
         vec.push(v);
         while let Some(peek) = self.parser.array_step()? {
@@ -186,26 +190,28 @@ impl<StringCache: StringMaybeCache, KeyCheck: MaybeKeyCheck, ParseNumber: MaybeP
         Ok(())
     }
 
-    fn parse_object<'py>(&mut self, py: Python<'py>, dict: &Bound<'py, PyDict>) -> JsonResult<()> {
+    fn parse_object<'py>(&mut self, py: Python<'py>, dict: &Bound<'py, PyDict>) -> Result<(), JsonError> {
         let set_item = |key: Bound<'py, PyString>, value: Bound<'py, PyAny>| {
+            // SAFETY: all pointers come from live `Bound` objects, the GIL is held, and
+            // `PyDict_SetItem` does not steal references to the key or value.
             let r = unsafe { ffi::PyDict_SetItem(dict.as_ptr(), key.as_ptr(), value.as_ptr()) };
-            // AFAIK this shouldn't happen since the key will always be a string  which is hashable
-            // we panic here rather than returning a result and using `?` below as it's up to 14% faster
-            // presumably because there are fewer branches
+            // The key is always a hashable string, so this can only realistically fail on allocation.
+            // We panic rather than returning a result and using `?` below as it's up to 14% faster,
+            // presumably because there are fewer branches.
             assert_ne!(r, -1, "PyDict_SetItem failed");
         };
         let mut check_keys = KeyCheck::default();
         if let Some(first_key) = self.parser.object_first::<StringDecoder>(&mut self.tape)? {
             let first_key_s = first_key.as_str();
             check_keys.check(first_key_s, self.parser.index)?;
-            let first_key = StringCache::get_key(py, first_key);
+            let first_key = StringCache::get_key(py, &mut self.string_cache, first_key);
             let peek = self.parser.peek()?;
             let first_value = self.check_take_value(py, peek)?;
             set_item(first_key, first_value);
             while let Some(key) = self.parser.object_step::<StringDecoder>(&mut self.tape)? {
                 let key_s = key.as_str();
                 check_keys.check(key_s, self.parser.index)?;
-                let key = StringCache::get_key(py, key);
+                let key = StringCache::get_key(py, &mut self.string_cache, key);
                 let peek = self.parser.peek()?;
                 let value = self.check_take_value(py, peek)?;
                 set_item(key, value);
@@ -222,7 +228,7 @@ impl<StringCache: StringMaybeCache, KeyCheck: MaybeKeyCheck, ParseNumber: MaybeP
         }
     }
 
-    fn check_take_value<'py>(&mut self, py: Python<'py>, peek: Peek) -> JsonResult<Bound<'py, PyAny>> {
+    fn check_take_value<'py>(&mut self, py: Python<'py>, peek: Peek) -> Result<Bound<'py, PyAny>, JsonError> {
         self.recursion_limit = match self.recursion_limit.checked_sub(1) {
             Some(limit) => limit,
             None => return json_err!(RecursionLimitExceeded, self.parser.index),
@@ -239,7 +245,7 @@ const PARTIAL_ERROR: &str = "Invalid partial mode, should be `'off'`, `'on'`, `'
 
 impl<'py> FromPyObject<'_, 'py> for PartialMode {
     type Error = PyErr;
-    fn extract(ob: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+    fn extract(ob: Borrowed<'_, 'py, PyAny>) -> Result<Self, PyErr> {
         if let Ok(bool_mode) = ob.cast::<PyBool>() {
             Ok(bool_mode.is_true().into())
         } else if let Ok(str_mode) = ob.extract::<&str>() {
@@ -256,14 +262,14 @@ impl<'py> FromPyObject<'_, 'py> for PartialMode {
 }
 
 trait MaybeKeyCheck: Default {
-    fn check(&mut self, key: &str, index: usize) -> JsonResult<()>;
+    fn check(&mut self, key: &str, index: usize) -> Result<(), JsonError>;
 }
 
 #[derive(Default)]
 struct NoopKeyCheck;
 
 impl MaybeKeyCheck for NoopKeyCheck {
-    fn check(&mut self, _key: &str, _index: usize) -> JsonResult<()> {
+    fn check(&mut self, _key: &str, _index: usize) -> Result<(), JsonError> {
         Ok(())
     }
 }
@@ -272,7 +278,7 @@ impl MaybeKeyCheck for NoopKeyCheck {
 struct DuplicateKeyCheck(AHashSet<String>);
 
 impl MaybeKeyCheck for DuplicateKeyCheck {
-    fn check(&mut self, key: &str, index: usize) -> JsonResult<()> {
+    fn check(&mut self, key: &str, index: usize) -> Result<(), JsonError> {
         if self.0.insert(key.to_owned()) {
             Ok(())
         } else {
@@ -287,7 +293,7 @@ trait MaybeParseNumber {
         parser: &mut Parser,
         peek: Peek,
         allow_inf_nan: bool,
-    ) -> JsonResult<Bound<'py, PyAny>>;
+    ) -> Result<Bound<'py, PyAny>, JsonError>;
 }
 
 struct ParseNumberLossy;
@@ -298,7 +304,7 @@ impl MaybeParseNumber for ParseNumberLossy {
         parser: &mut Parser,
         peek: Peek,
         allow_inf_nan: bool,
-    ) -> JsonResult<Bound<'py, PyAny>> {
+    ) -> Result<Bound<'py, PyAny>, JsonError> {
         match parser.consume_number::<NumberAny>(peek.into_inner(), allow_inf_nan) {
             Ok(number) => Ok(number
                 .into_pyobject(py)
@@ -323,7 +329,7 @@ impl MaybeParseNumber for ParseNumberLossless {
         parser: &mut Parser,
         peek: Peek,
         allow_inf_nan: bool,
-    ) -> JsonResult<Bound<'py, PyAny>> {
+    ) -> Result<Bound<'py, PyAny>, JsonError> {
         match parser.consume_number::<NumberRange>(peek.into_inner(), allow_inf_nan) {
             Ok(number_range) => {
                 let bytes = parser.slice(number_range.range).unwrap();
@@ -359,7 +365,7 @@ impl MaybeParseNumber for ParseNumberDecimal {
         parser: &mut Parser,
         peek: Peek,
         allow_inf_nan: bool,
-    ) -> JsonResult<Bound<'py, PyAny>> {
+    ) -> Result<Bound<'py, PyAny>, JsonError> {
         match parser.consume_number::<NumberRange>(peek.into_inner(), allow_inf_nan) {
             Ok(number_range) => {
                 let bytes = parser.slice(number_range.range).unwrap();
@@ -392,4 +398,39 @@ impl MaybeParseNumber for ParseNumberDecimal {
 
 fn py_err_to_json_err(e: &PyErr, index: usize) -> JsonError {
     JsonError::new(JsonErrorType::InternalError(e.to_string()), index)
+}
+
+/// Values for `cargo mutants` to return in place of a function's body: it tries
+/// `Bound::from_iter([Default::default()])` for a function returning a `Bound`.
+#[cfg(mutants)]
+mod mutant_values {
+    use pyo3::prelude::*;
+    use pyo3::types::{PyString, PyType};
+
+    #[derive(Default)]
+    pub struct Seed;
+
+    impl FromIterator<Seed> for Bound<'_, PyAny> {
+        fn from_iter<I: IntoIterator<Item = Seed>>(_: I) -> Self {
+            // SAFETY: only called in place of a function that was itself called with the GIL held
+            let py = unsafe { Python::assume_attached() };
+            py.None().into_bound(py)
+        }
+    }
+
+    impl FromIterator<Seed> for Bound<'_, PyString> {
+        fn from_iter<I: IntoIterator<Item = Seed>>(_: I) -> Self {
+            // SAFETY: as above
+            let py = unsafe { Python::assume_attached() };
+            PyString::new(py, "xyzzy")
+        }
+    }
+
+    impl FromIterator<Seed> for Bound<'_, PyType> {
+        fn from_iter<I: IntoIterator<Item = Seed>>(_: I) -> Self {
+            // SAFETY: as above
+            let py = unsafe { Python::assume_attached() };
+            py.get_type::<PyString>()
+        }
+    }
 }

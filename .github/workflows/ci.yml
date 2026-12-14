@@ -12,6 +12,7 @@ permissions: {}
 
 env:
   JITER_BENCH_SEED: '0'
+  UV_LOCKED: '1'
   # the json-cases corpus the json_cases test and benchmark run over; pinned so that a commit there
   # can't turn this repository's CI red, and so the benchmark numbers stay comparable between runs
   JSON_CASES_REF: 12caaa624f399d603db09dd634ae866425f737f0 # 2026-08-22
@@ -191,9 +192,10 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   bench:
-    runs-on: codspeed-macro
+    runs-on: ubuntu-latest
 
     env:
+      PYTHONHASHSEED: '0'
       # the corpus the json_cases benchmarks run over, checked out and built below; without it they
       # register nothing and CodSpeed sees only the benchmarks in main.rs
       JSON_CASES: ${{ github.workspace }}/json-cases
@@ -228,12 +230,61 @@ jobs:
       - name: build the json-cases corpus
         run: make -C json-cases build
 
+      # the build cache is shared with jobs on other runner images, and pyo3 does not otherwise
+      # notice that the system python has changed under it
+      - run: echo "PYO3_ENVIRONMENT_SIGNATURE=$(python3 -V)" >> "$GITHUB_ENV"
+
       - run: cargo codspeed build -F python -p jiter
 
-      - uses: CodSpeedHQ/action@4296e51e7041e24dadb86d1d6e8b9320d223dbe8 # v5.0.3
+      - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         with:
           run: cargo codspeed run
-          mode: walltime
+          mode: simulation
+          token: ${{ secrets.CODSPEED_TOKEN }}
+
+  bench-memory:
+    runs-on: ubuntu-latest
+
+    env:
+      JSON_CASES: ${{ github.workspace }}/json-cases
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@cec208311dfd045dd5311c1add060b2062131d57 # v8.0.0
+        with:
+          python-version: '3.13'
+          enable-cache: true # zizmor: ignore[cache-poisoning] -- Job does not produce release artifacts and does not have sensitive permissions
+
+      - name: check out the json-cases corpus
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: samuelcolvin/json-cases
+          ref: ${{ env.JSON_CASES_REF }}
+          path: json-cases
+          persist-credentials: false
+
+      - uses: moonrepo/setup-rust@abb2d32350334249b178c401e5ec5836e0cd88d3 # v1.3.0
+        with:
+          channel: stable
+          cache-target: release
+          bins: cargo-codspeed
+
+      - run: uv run crates/jiter/benches/generate_big.py
+
+      - name: build the json-cases corpus
+        run: make -C json-cases build
+
+      - run: echo "PYO3_ENVIRONMENT_SIGNATURE=$(python3 -V)" >> "$GITHUB_ENV"
+
+      - run: cargo codspeed build -m memory -F python -p jiter
+
+      - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
+        with:
+          run: cargo codspeed run
+          mode: memory
           token: ${{ secrets.CODSPEED_TOKEN }}
 
   test-latest-deps:
@@ -322,6 +373,43 @@ jobs:
           # cargo fuzz defaults to musl targets, which is seemingly incompatible with sanitizers according to CI failures
           RUST_TARGET=$(rustc --print host-tuple)
           cargo fuzz run --target=$RUST_TARGET --fuzz-dir crates/fuzz compare_skip --release -- -max_total_time=300s
+
+  miri:
+    name: miri on ${{ matrix.runs-on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # x86_64 and aarch64, for the two SIMD implementations
+        runs-on: [ubuntu, macos]
+
+    runs-on: ${{ matrix.runs-on }}-latest
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      # pyo3 is a dev-dependency, so its build script runs and needs an interpreter
+      - name: set up python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.13'
+
+      # no release versioning, see https://github.com/dtolnay/rust-toolchain/issues/180
+      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
+        with:
+          toolchain: nightly
+          components: miri
+
+      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        with:
+          lookup-only: false # zizmor: ignore[cache-poisoning] -- Job does not produce release artifacts and does not have sensitive permissions
+
+      - uses: taiki-e/install-action@5b4d68e2e660441203ab128a23676f1e4faf1532 # v2.86.3
+        with:
+          tool: cargo-nextest
+
+      - run: make miri
 
   lint:
     runs-on: ubuntu-latest
@@ -424,11 +512,11 @@ jobs:
           - os: linux
             manylinux: auto
             target: x86_64
-            interpreter: graalpy3.11 graalpy3.12
+            interpreter: graalpy3.12 graalpy3.13
           - os: linux
             manylinux: auto
             target: aarch64
-            interpreter: graalpy3.11 graalpy3.12
+            interpreter: graalpy3.12 graalpy3.13
 
           # musllinux
           - os: linux
@@ -441,13 +529,12 @@ jobs:
 
           # macos;
           # all versions x86_64
-          # 3.9 can't be run on the arm hardware for PGO
           - os: macos
             target: x86_64
-            interpreter: 3.9 3.10 3.11 3.12 3.13 3.14 3.15 graalpy3.11 graalpy3.12
+            interpreter: 3.11 3.12 3.13 3.14 3.15 graalpy3.12
           - os: macos
             target: aarch64
-            interpreter: 3.9 graalpy3.11 graalpy3.12
+            interpreter: graalpy3.12 graalpy3.13
 
           # windows 11 arm supports 3.11 and up
           - os: windows
@@ -471,12 +558,28 @@ jobs:
         with:
           toolchain: stable
 
+      # remove once the ubuntu runner image ships Docker 29.4.3 or later,
+      # see https://github.com/actions/runner-images/issues/14790
+      - name: upgrade docker
+        if: matrix.os == 'linux' && matrix.target == 'i686'
+        run: |
+          docker version --format 'before: {{.Server.Version}}'
+          sudo install -m 0755 -d /etc/apt/keyrings
+          sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+          . /etc/os-release
+          echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $VERSION_CODENAME stable" \
+            | sudo tee /etc/apt/sources.list.d/docker.list
+          sudo apt-get update
+          sudo apt-get install --yes --only-upgrade docker-ce docker-ce-cli
+          docker version --format 'after: {{.Server.Version}}'
+          docker run --rm i386/debian:bookworm getent hosts github.com
+
       - name: build wheels
         uses: PyO3/maturin-action@04ac600d27cdf7a9a280dadf7147097c42b757ad # v1.50.1
         with:
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
-          args: --release --out dist --interpreter ${{ matrix.interpreter || '3.9 3.10 3.11 3.12 3.13 3.14 3.14t 3.15 3.15t' }}
+          args: --release --out dist --interpreter ${{ matrix.interpreter || '3.11 3.12 3.13 3.14 3.14t 3.15 3.15t' }}
           rust-toolchain: stable
           working-directory: crates/jiter-python
 
@@ -498,13 +601,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [{os: linux, runs-on: ubuntu-latest}, {os: linux_aarch64, runs-on: ubuntu-24.04-arm}, {os: windows, runs-on: windows-latest}, {os: macos, runs-on: macos-latest}]
-        interpreter: ['3.9', '3.10', '3.11', '3.12', '3.13', '3.14', '3.14t', '3.15', '3.15t']
-        exclude:
-          # macos arm only supported from 3.10 and up
-          - platform:
-              os: macos
-            interpreter: '3.9'
+        platform:
+          - {os: linux, runs-on: ubuntu-latest}
+          - {os: linux_aarch64, runs-on: ubuntu-24.04-arm}
+          - {os: windows, runs-on: windows-latest}
+          - {os: macos, runs-on: macos-latest}
+        interpreter: ['3.11', '3.12', '3.13', '3.14', '3.14t', '3.15', '3.15t']
 
     runs-on: ${{ matrix.platform.runs-on }}
     steps:
@@ -519,18 +621,20 @@ jobs:
           python-version: ${{ matrix.interpreter }}
           enable-cache: false
 
-      # no release versioning, see https://github.com/dtolnay/rust-toolchain/issues/180
-      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
-        id: rust-toolchain
-        with:
-          toolchain: stable
-          components: llvm-tools
+      # make sure UV has the desired interpreter installed so PGO can use it
+      - run: uv python install
 
-      - name: build pgo wheel
-        uses: ./.github/actions/build-pgo-wheel
+      - name: build pgo-optimized wheel
+        uses: PyO3/maturin-action@04ac600d27cdf7a9a280dadf7147097c42b757ad # v1.50.1
         with:
-          interpreter: ${{ matrix.interpreter }}
-          rust-toolchain: ${{ steps.rust-toolchain.outputs.name }}
+          manylinux: auto
+          args: >
+            --release
+            --pgo
+            --out dist
+            --interpreter ${{ matrix.interpreter }}
+          rust-toolchain: stable
+          working-directory: crates/jiter-python
 
       - run: ${{ (startsWith(matrix.platform.os, 'windows') && 'dir') || 'ls -lh' }} crates/jiter-python/dist/
 
@@ -627,8 +731,8 @@ jobs:
 
       - name: extract and list wheel file
         run: |
-          ls dist/*cp310-manylinux*x86_64.whl | head -n 1
-          python -m zipfile --list `ls dist/*cp310-manylinux*x86_64.whl | head -n 1`
+          ls dist/*cp311-manylinux*x86_64.whl | head -n 1
+          python -m zipfile --list `ls dist/*cp311-manylinux*x86_64.whl | head -n 1`
 
   test-builds-arch:
     name: test build on ${{ matrix.target }}-${{ matrix.distro }}
@@ -675,6 +779,7 @@ jobs:
             fi
           env: |
             UV_NO_PROGRESS: '1'
+            UV_LOCKED: '1'
           run: |
             set -x
             curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -763,7 +868,7 @@ jobs:
   # https://github.com/marketplace/actions/alls-green#why used for branch protection checks
   check:
     if: always()
-    needs: [test, test-latest-deps, test-python, bench, fuzz, fuzz-skip, lint]
+    needs: [test, test-latest-deps, test-python, bench, bench-memory, fuzz, fuzz-skip, miri, lint]
     runs-on: ubuntu-latest
     steps:
       - name: Decide whether the needed jobs succeeded or failed
