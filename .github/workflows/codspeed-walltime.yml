@@ -8,6 +8,12 @@ on:
 
 permissions: {}
 
+# a push cancels the run for the commit it replaces; the last part keeps an unrelated label, whose
+# run skips the job, from cancelling a run in progress
+concurrency:
+  group: codspeed-walltime-${{ github.event.pull_request.number }}-${{ github.event.action != 'labeled' || github.event.label.name == 'Full Codspeed' }}
+  cancel-in-progress: true
+
 env:
   JITER_BENCH_SEED: '0'
   UV_LOCKED: '1'
