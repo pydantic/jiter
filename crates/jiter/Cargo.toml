@@ -73,7 +73,7 @@ harness = false
 all-features = true
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(codspeed)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(codspeed)', 'cfg(mutants)'] }
 
 [lints.clippy]
 dbg_macro = "deny"

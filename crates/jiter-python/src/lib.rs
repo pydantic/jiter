@@ -44,7 +44,7 @@ mod jiter_python {
         partial_mode: PartialMode,
         catch_duplicate_keys: bool,
         float_mode: FloatMode,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    ) -> Result<Bound<'py, PyAny>, PyErr> {
         let parse_builder = PythonParse {
             allow_inf_nan,
             cache_mode,
@@ -68,7 +68,7 @@ mod jiter_python {
     }
 
     #[pymodule_init]
-    fn init_jiter_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    fn init_jiter_python(m: &Bound<'_, PyModule>) -> Result<(), PyErr> {
         m.add("__version__", get_jiter_version())?;
         m.add_class::<LosslessFloat>()?;
         m.add("loads", m.getattr("from_json")?)?;
