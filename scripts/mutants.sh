@@ -6,17 +6,25 @@
 #   --diff   mutate only the lines this branch changes against MUTANTS_BASE
 #
 # Environment:
-#   JSON_CASES     the json-cases checkout, ../json-cases by default
-#   MUTANTS_JOBS   mutants tested at once, 4 by default
-#   MUTANTS_BASE   the ref --diff compares with, origin/main by default
-#   MUTANTS_ARCH   the architecture being built, `uname -m` by default
+#   JSON_CASES        the json-cases checkout, ../json-cases by default
+#   JSON_CASES_SKIP   set to run without the corpus, which leaves the tests that use it out
+#   MUTANTS_JOBS      mutants tested at once, 4 by default
+#   MUTANTS_BASE      the ref --diff compares with, origin/main by default
+#   MUTANTS_ARCH      the architecture being built, `uname -m` by default
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 # mutants are built and tested in a copy of the tree, so the corpus has to be an absolute path
-JSON_CASES=$(cd "${JSON_CASES:-../json-cases}" && pwd)
-export JSON_CASES
+if [ -z "${JSON_CASES_SKIP:-}" ]; then
+  corpus=${JSON_CASES:-../json-cases}
+  if [ ! -f "$corpus/cases.json" ]; then
+    echo "no built json-cases checkout at $corpus: set JSON_CASES, or JSON_CASES_SKIP=1 to run without it" >&2
+    exit 1
+  fi
+  JSON_CASES=$(cd "$corpus" && pwd)
+  export JSON_CASES
+fi
 
 # Code that is not compiled for this architecture, none of whose mutants could be caught: the
 # vector code for the other one, and the scalar digit classifier wherever there is vector code.
