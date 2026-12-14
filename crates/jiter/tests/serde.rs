@@ -567,6 +567,8 @@ fn integers_above_i64_max() {
 #[test]
 #[cfg(feature = "num-bigint")]
 fn big_integers_into_floats() {
+    // num-bigint converts with `powi`, which Miri deliberately makes inexact
+    let ulps = if cfg!(miri) { 16 } else { 0 };
     for json in [
         "9223372036854775807",
         "9223372036854775808",
@@ -578,14 +580,17 @@ fn big_integers_into_floats() {
         "-340282366920938463463374607431768211456",
     ] {
         let expected: f64 = json.parse().unwrap();
-        assert_eq!(from_str::<f64>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
+        let float = from_str::<f64>(json).unwrap();
+        assert!(float.to_bits().abs_diff(expected.to_bits()) <= ulps, "{json}: {float}");
         assert_eq!(serde_json::from_str::<f64>(json).unwrap().to_bits(), expected.to_bits());
-        let expected: f32 = json.parse().unwrap();
-        assert_eq!(from_str::<f32>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
-        assert_eq!(
-            from_str::<Option<f64>>(json).unwrap().map(f64::to_bits),
-            Some(json.parse::<f64>().unwrap().to_bits())
+        let expected_f32: f32 = json.parse().unwrap();
+        let float = from_str::<f32>(json).unwrap();
+        assert!(
+            u64::from(float.to_bits().abs_diff(expected_f32.to_bits())) <= ulps,
+            "{json}: {float}"
         );
+        let float = from_str::<Option<f64>>(json).unwrap().unwrap();
+        assert!(float.to_bits().abs_diff(expected.to_bits()) <= ulps, "{json}: {float}");
     }
 }
 
@@ -795,6 +800,8 @@ fn json_eq(a: &Value, b: &Value) -> bool {
 }
 
 proptest! {
+    #![proptest_config(if cfg!(miri) { ProptestConfig::with_cases(2) } else { ProptestConfig::default() })]
+
     #[test]
     fn proptest_matches_serde_json(value in json_value()) {
         let json = serde_json::to_string(&value).unwrap();
