@@ -131,13 +131,25 @@ impl State {
             writer.write_null();
         } else if ob_type == PyDict::type_object_raw(py) {
             let dict = unsafe { value.cast_unchecked::<PyDict>() };
-            self.write_dict(dict, writer)?;
+            if dict.is_empty() && self.depth < MAX_DEPTH {
+                writer.write_raw("{}");
+            } else {
+                self.write_dict(dict, writer)?;
+            }
         } else if ob_type == PyList::type_object_raw(py) {
             let list = unsafe { value.cast_unchecked::<PyList>() };
-            self.write_seq(list.iter(), writer)?;
+            if list.is_empty() && self.depth < MAX_DEPTH {
+                writer.write_raw("[]");
+            } else {
+                self.write_seq(list.iter(), writer)?;
+            }
         } else if ob_type == PyTuple::type_object_raw(py) {
             let tuple = unsafe { value.cast_unchecked::<PyTuple>() };
-            self.write_seq(tuple.iter(), writer)?;
+            if tuple.is_empty() && self.depth < MAX_DEPTH {
+                writer.write_raw("[]");
+            } else {
+                self.write_seq(tuple.iter(), writer)?;
+            }
         } else {
             self.write_other(value, writer)?;
         }

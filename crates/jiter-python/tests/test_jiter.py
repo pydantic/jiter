@@ -781,6 +781,25 @@ def test_to_json_errors(value: Any, exc_type: type[Exception], message: str):
         jiter.to_json(value)
 
 
+@pytest.mark.parametrize('empty,expected', [([], b'[]'), ((), b'[]'), ({}, b'{}')])
+def test_to_json_empty_containers(empty: Any, expected: bytes):
+    assert jiter.to_json(empty) == expected
+    assert jiter.to_json(empty, indent=2) == expected
+    assert jiter.to_json([empty, {'a': empty}]) == b'[%s,{"a":%s}]' % (
+        expected,
+        expected,
+    )
+    assert jiter.to_json([empty], indent=1) == b'[\n %s\n]' % expected
+
+    # an empty container counts towards the depth limit as any other does
+    nested: Any = empty
+    for _ in range(199):
+        nested = [nested]
+    assert jiter.to_json(nested) == b'[' * 199 + expected + b']' * 199
+    with pytest.raises(RecursionError, match='nested more than 200 deep'):
+        jiter.to_json([nested])
+
+
 def test_to_json_recursion():
     nested: Any = 1
     for _ in range(200):
