@@ -189,9 +189,11 @@ Limits of what a run shows:
   `cargo mutants` there.
 - The `num-bigint` feature is on, so the branches that replace it are not mutated. A run without
   it needs a copy of `.cargo/mutants.toml` with `features = ["serde"]`, passed as
-  `--config <file> --no-default-features`. The survivors it adds in `decode_bigint`, in
-  `NumberInt::parse` past the first chunk, and in `decode_int_chunk_big` and what it calls, are
-  code that build does not compile.
+  `--config <file> --no-default-features`. The survivors it adds are not gaps: those in the
+  `#[cfg(feature = "num-bigint")]` blocks of `decode_bigint` and `NumberInt::parse` are in code
+  that build leaves out, and those in `decode_int_chunk_big` and what it calls are in code it
+  compiles but never calls. The `NumberOutOfRange` branches that take the place of big integers
+  are compiled and run, and a survivor there would be real.
 
 Both of those, and the Python run, were last done in December 2026 and found nothing the tests
 miss apart from two gaps in the Python tests, since closed.
