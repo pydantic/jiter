@@ -89,5 +89,26 @@ fuzz:
 fuzz-skip:
 	cargo +nightly fuzz run --fuzz-dir crates/fuzz compare_skip --release
 
+# the corpus has to be an absolute path, mutants are built and tested in a copy of the tree
+JSON_CASES ?= $(abspath ../json-cases)
+MUTANTS_JOBS ?= 4
+# the vector code for the other architecture is not compiled, so none of its mutants can be caught
+ifeq ($(shell uname -m),x86_64)
+MUTANTS_EXCLUDE ?= crates/jiter/src/simd/aarch64.rs
+else
+MUTANTS_EXCLUDE ?= crates/jiter/src/simd/x86_64.rs
+endif
+mutants = JSON_CASES=$(JSON_CASES) cargo mutants -p jiter -j $(MUTANTS_JOBS) -e $(MUTANTS_EXCLUDE)
+
+.PHONY: mutants
+mutants:  ## mutate the whole of the jiter crate, pass extra arguments as ARGS="-f crates/jiter/src/value.rs"
+	$(mutants) $(ARGS)
+
+.PHONY: mutants-diff
+mutants-diff:  ## mutate only the lines this branch changes against origin/main
+	mkdir -p target
+	git diff origin/main...HEAD -- crates/jiter/src > target/mutants.diff
+	$(mutants) --in-diff target/mutants.diff $(ARGS)
+
 .PHONY: all
 all: format lint test test-python

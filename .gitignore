@@ -8,6 +8,7 @@ target
 env*/
 
 profile.json
+mutants.out*/
 __pycache__
 /worktrees/
 /crates/fuzz/Cargo.lock
