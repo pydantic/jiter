@@ -89,32 +89,13 @@ fuzz:
 fuzz-skip:
 	cargo +nightly fuzz run --fuzz-dir crates/fuzz compare_skip --release
 
-# the corpus has to be an absolute path, mutants are built and tested in a copy of the tree
-JSON_CASES ?= $(abspath ../json-cases)
-MUTANTS_JOBS ?= 4
-MUTANTS_BASE ?= origin/main
-# code that is not compiled for this architecture, so none of its mutants can be caught: the vector
-# code for the other one, and the scalar digit classifier wherever there is vector code at all
-mutants_arch = $(shell uname -m)
-mutants_scalar = -E 'fallback_int.rs.*classify_digit_chunk'
-ifeq ($(mutants_arch),x86_64)
-MUTANTS_EXCLUDE ?= -e crates/jiter/src/simd/aarch64.rs $(mutants_scalar)
-else ifneq ($(filter arm64 aarch64,$(mutants_arch)),)
-MUTANTS_EXCLUDE ?= -e crates/jiter/src/simd/x86_64.rs $(mutants_scalar)
-else
-MUTANTS_EXCLUDE ?= -e crates/jiter/src/simd/aarch64.rs -e crates/jiter/src/simd/x86_64.rs
-endif
-mutants = JSON_CASES=$(JSON_CASES) cargo mutants -p jiter -j $(MUTANTS_JOBS) $(MUTANTS_EXCLUDE)
-
 .PHONY: mutants
 mutants:  ## mutate the whole of the jiter crate, pass extra arguments as ARGS="-f crates/jiter/src/value.rs"
-	$(mutants) $(ARGS)
+	scripts/mutants.sh $(ARGS)
 
 .PHONY: mutants-diff
-mutants-diff:  ## mutate only the lines this branch changes against MUTANTS_BASE, origin/main by default
-	mkdir -p target
-	git diff $(MUTANTS_BASE)...HEAD -- crates/jiter/src > target/mutants.diff
-	$(mutants) --in-diff target/mutants.diff $(ARGS)
+mutants-diff:  ## mutate only the lines this branch changes against origin/main
+	scripts/mutants.sh --diff $(ARGS)
 
 .PHONY: all
 all: format lint test test-python

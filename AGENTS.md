@@ -135,15 +135,16 @@ against each change. A mutant that no test fails on is behaviour nothing checks.
 ```bash
 cargo install --locked cargo-mutants cargo-nextest
 make mutants-diff                                   # only what this branch changes against origin/main
-make mutants-diff MUTANTS_BASE=upstream/main        # or against another ref
+MUTANTS_BASE=upstream/main make mutants-diff        # or against another ref
 make mutants ARGS="-f crates/jiter/src/value.rs"    # one file
 make mutants ARGS="-F 'in take_value_skip'"         # mutants whose description matches a regex
 make mutants                                        # the whole crate, most of an hour
 ```
 
-Settings are in `.cargo/mutants.toml`; the recipes add the package, the job count
-(`MUTANTS_JOBS`, default 4), the corpus path and the exclusion of the other architecture's vector
-code (`MUTANTS_EXCLUDE`). Results go to `mutants.out/`, with the survivors in `missed.txt`.
+Settings are in `.cargo/mutants.toml`. The recipes call `scripts/mutants.sh`, which adds the
+package, the corpus path and the exclusion of the code not compiled on this architecture; its
+header lists the environment variables it reads. Results go to `mutants.out/`, with the survivors
+in `missed.txt`.
 
 Working through the results:
 
@@ -162,7 +163,7 @@ Limits of what a run shows:
   `crates/jiter-python`) looks untested. Those files are excluded.
 - The vector code for the other architecture and most of the scalar fallback are not compiled, so
   they are not covered. Run again on the other architecture, or on an Apple Silicon Mac with
-  `make mutants MUTANTS_EXCLUDE="-e crates/jiter/src/simd/aarch64.rs" ARGS="-f crates/jiter/src/simd/x86_64.rs --cargo-arg=--target=x86_64-apple-darwin"`.
+  `MUTANTS_ARCH=x86_64 scripts/mutants.sh -f crates/jiter/src/simd/x86_64.rs --cargo-arg=--target=x86_64-apple-darwin`.
 - The `num-bigint` feature is on, so the branches that replace it are not mutated.
 
 Survivors known to be equivalent, as of December 2026. They need no test:

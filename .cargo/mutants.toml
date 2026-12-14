@@ -1,5 +1,5 @@
 # Settings for `cargo mutants`, see the "Mutation testing" section of AGENTS.md.
-# Run it through `make mutants` or `make mutants-diff`, which add what cannot be set here.
+# Run it through `scripts/mutants.sh`, which adds what cannot be set here.
 
 test_tool = "nextest"
 features = ["serde", "num-bigint"]
