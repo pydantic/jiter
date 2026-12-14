@@ -230,7 +230,11 @@ jobs:
       - name: build the json-cases corpus
         run: make -C json-cases build
 
-      - run: cargo codspeed build -m simulation -F python -p jiter
+      # the build cache is shared with jobs on other runner images, and pyo3 does not otherwise
+      # notice that the system python has changed under it
+      - run: echo "PYO3_ENVIRONMENT_SIGNATURE=$(python3 -V)" >> "$GITHUB_ENV"
+
+      - run: cargo codspeed build -F python -p jiter
 
       - uses: CodSpeedHQ/action@4296e51e7041e24dadb86d1d6e8b9320d223dbe8 # v5.0.3
         with:
