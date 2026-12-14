@@ -174,7 +174,7 @@ Working through the results:
 
 `make mutants` runs only the Rust tests, so it leaves out the code that pytest tests: `python.rs`,
 `py_*.rs` and `crates/jiter-python`. `make mutants-python` covers that code. For each mutant it
-runs `crates/jiter/tests/python.rs` and the ignored test
+runs the unit tests, `crates/jiter/tests/python.rs` and the ignored test
 `crates/jiter-python/tests/pytest_harness.rs`, which builds the extension with maturin and runs
 pytest, in an environment of its own under `target/`. It needs `uv`, and takes about ten
 minutes.
@@ -198,8 +198,10 @@ Limits of what a run shows:
   vector code off in a scratch copy of the tree, by changing each `target_arch = "aarch64"` and
   `target_arch = "x86_64"` under `crates/jiter/src` to a name that never matches, and run
   `cargo mutants` there.
-- cargo-mutants does not mutate an `unsafe fn`, which leaves out most of `py_string_cache.rs`,
-  including `get_or_insert`.
+- cargo-mutants does not mutate an `unsafe fn`. A function that is `unsafe` only because it
+  passes on a promise made by its caller is never tested this way, so put the promise in a type
+  with an `unsafe` constructor and keep the function safe, as `FlaggedStr` does in
+  `py_string_cache.rs`.
 - The `num-bigint` feature is on, so the branches that replace it are not mutated. A run without
   it needs a copy of `.cargo/mutants.toml` with `features = ["serde"]`, passed as
   `--config <file> --no-default-features`. The survivors it adds are not gaps: those in the
@@ -224,7 +226,7 @@ Survivors known to be equivalent, as of December 2026. They need no test:
 - `non_finite_str` (`<` to `<=`, on a value that is never zero), `parse_escape` and
   `ContainerKinds::set` (`|` to `^`, on bits that do not overlap).
 - `decode_to_tape` and `take_container`: how much capacity is reserved or handed over.
-- `StringOutput::ascii_only` replaced with `false`: the flag only selects a faster way of building
+- `StringOutput::ascii_only` and `FlaggedStr::ascii_only` replaced with `false`: the flag only selects a faster way of building
   a Python string, so a `false` that should be `true` changes nothing a test can see.
 - The array-start guard in `take_value_recursive`: swallowing an end-of-input error that the
   enclosing array then reports identically.

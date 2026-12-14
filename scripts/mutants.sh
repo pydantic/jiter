@@ -18,8 +18,8 @@ cd "$(dirname "$0")/.."
 
 jobs=${MUTANTS_JOBS:-4}
 
-# Each mutant is built into a wheel by `pytest_harness.rs` and tested with pytest, and the Rust
-# tests in `crates/jiter/tests/python.rs` run as well. The settings in `.cargo/mutants.toml` are
+# Each mutant is built into a wheel by `pytest_harness.rs` and tested with pytest, and the unit
+# tests and `crates/jiter/tests/python.rs` run as well. The settings in `.cargo/mutants.toml` are
 # for the other Rust tests and exclude this code, so they are not read.
 #
 # `--cfg mutants` compiles the `mutant_values` module of `python.rs`, which gives cargo-mutants a
@@ -33,7 +33,7 @@ if [ "${1:-}" = --python ]; then
     -f crates/jiter/src/python.rs -f 'crates/jiter/src/py_*.rs' -f 'crates/jiter-python/src/**' \
     --error '::pyo3::exceptions::PyValueError::new_err("mutated")' \
     --error 'crate::JsonError::new(crate::JsonErrorType::InternalError("mutated".to_owned()), 0)' \
-    "$@" -- --test pytest_harness --test python -- --include-ignored
+    "$@" -- --lib --test pytest_harness --test python -- --include-ignored
 fi
 
 # mutants are built and tested in a copy of the tree, so the corpus has to be an absolute path
