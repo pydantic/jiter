@@ -192,7 +192,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   bench:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
 
     env:
       PYTHONHASHSEED: '0'
