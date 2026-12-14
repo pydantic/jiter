@@ -147,8 +147,13 @@ fn skip_resumes_an_object_after_a_nested_container() {
 fn long_integers_before_more_input() {
     let digits = "1234567890987654321012345678909876543210123456789098765432101234567890";
     for sign in ["", "-"] {
-        // every third length under Miri
-        for len in (1..=digits.len()).step_by(if cfg!(miri) { 3 } else { 1 }) {
+        // under Miri, each tail length after a 16-byte chunk, and the shortest and longest
+        let lengths: Vec<usize> = if cfg!(miri) {
+            [1, 2, 9].into_iter().chain(17..=36).chain([52, 70]).collect()
+        } else {
+            (1..=digits.len()).collect()
+        };
+        for len in lengths {
             let number = format!("{sign}{}", &digits[..len]);
             let expected = BigInt::from_str(&number).unwrap();
 

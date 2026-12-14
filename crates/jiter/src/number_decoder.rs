@@ -752,6 +752,39 @@ mod tests {
         }
     }
 
+    /// The digit consumers against the scalar loops, for digit runs that end just before, at,
+    /// and after each 16-byte SIMD chunk, followed by each kind of byte that can end one.
+    #[test]
+    fn digit_consumers_match_scalar_around_the_scan_boundaries() {
+        let ends: [&[u8]; 14] = [
+            b"", b",", b" ", b"]", b".", b".5", b"e", b"e5", b"E+", b"e-7", b"+", b"-", b"x", b"\xff",
+        ];
+        for len in [0, 1, 2, 7, 8, 9, 15, 16, 17, 18, 23, 24, 25, 31, 32, 33, 40, 48, 49] {
+            for end in ends {
+                for sign in [&b""[..], b"+", b"-"] {
+                    let mut data = sign.to_vec();
+                    data.extend(std::iter::repeat_n(b'7', len));
+                    data.extend(end);
+                    data.extend(std::iter::repeat_n(b'3', len));
+                    for start in 0..=data.len().min(3) {
+                        assert_eq!(
+                            norm(consume_decimal(&data, start)),
+                            norm(consume_decimal_scalar(&data, start)),
+                            "decimal {:?} from {start}",
+                            data.escape_ascii().to_string()
+                        );
+                        assert_eq!(
+                            norm(consume_exponential(&data, start)),
+                            norm(consume_exponential_scalar(&data, start)),
+                            "exponential {:?} from {start}",
+                            data.escape_ascii().to_string()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(if cfg!(miri) { 4 } else { 2048 }))]
 
