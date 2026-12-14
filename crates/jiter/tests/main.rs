@@ -1828,6 +1828,39 @@ fn jiter_partial_string_escape() {
 }
 
 #[test]
+fn jiter_partial_bytes_escape() {
+    // https://github.com/pydantic/jiter/issues/272
+    // next_bytes keeps the string read before an escape the input ends inside, like next_str
+    let cases: [(&[u8], &[u8], &str); 9] = [
+        (br#""foo\"#, b"foo", "foo"),
+        (br#""foo\u"#, b"foo", "foo"),
+        (br#""foo\u1"#, b"foo", "foo"),
+        (br#""foo\u12"#, b"foo", "foo"),
+        (br#""foo\u123"#, b"foo", "foo"),
+        (br#""foo\ud83d"#, b"foo", "foo"),
+        (br#""foo\ud83d\"#, b"foo", "foo"),
+        (br#""foo\ud83d\ude0"#, b"foo", "foo"),
+        (br#""a\nb\u12"#, br"a\nb", "a\nb"),
+    ];
+    for (json, bytes, string) in cases {
+        let mut jiter = Jiter::new(json).with_allow_partial_strings();
+        assert_eq!(jiter.next_bytes().unwrap(), bytes, "{json:?}");
+        assert_eq!(jiter.current_index(), json.len(), "{json:?}");
+
+        let mut jiter = Jiter::new(json).with_allow_partial_strings();
+        assert_eq!(jiter.next_str().unwrap(), string, "{json:?}");
+        assert_eq!(jiter.current_index(), json.len(), "{json:?}");
+    }
+
+    // without partial strings the escape is still an error
+    let e = Jiter::new(br#""foo\u12"#).next_bytes().unwrap_err();
+    assert_eq!(
+        e.error_type,
+        JiterErrorType::JsonError(JsonErrorType::EofWhileParsingString)
+    );
+}
+
+#[test]
 fn jiter_partial_string_invalid_utf8_position() {
     // input ending inside an escape, then right after a backslash
     for json in [b"\"\\n\xff\\u12".as_slice(), b"\"\\n\xff\\"] {
@@ -1887,8 +1920,7 @@ fn jiter_partial_string_index_never_past_end() {
                 };
                 let index = jiter.current_index();
                 assert!(index <= json.len(), "prefix {i}: index {index} > len {}", json.len());
-                // next_bytes rejects an incomplete escape even in partial mode (next_str truncates it
-                // instead). On that error the index must not have moved
+                // if the value fails to parse, the index must not have moved
                 let Ok(value_len) = value_len else {
                     assert_eq!(index, start, "prefix {i}");
                     assert!(jiter.slice_to_current(start).is_empty(), "prefix {i}");

@@ -351,18 +351,26 @@ where
                 }
                 (StringChunk::Backslash, _, index) => index,
             };
+            // with partial strings allowed, an escape the input ends inside is dropped and the
+            // string read before it is returned, as `StringDecoder` does
+            let backslash = index;
             index += 1;
             if let Some(next_inner) = data.get(index) {
                 match next_inner {
                     // these escapes are easy to validate
                     b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => (),
-                    b'u' => {
-                        let (_, new_index) = parse_escape(data, index)?;
-                        index = new_index;
-                    }
+                    b'u' => match parse_escape(data, index) {
+                        Ok((_, new_index)) => index = new_index,
+                        Err(e) if allow_partial && e.error_type == JsonErrorType::EofWhileParsingString => {
+                            return Ok((start..backslash, e.index));
+                        }
+                        Err(e) => return Err(e),
+                    },
                     _ => return json_err!(InvalidEscape, index),
                 }
                 index += 1;
+            } else if allow_partial {
+                return Ok((start..backslash, index));
             } else {
                 return json_err!(EofWhileParsingString, index);
             }
