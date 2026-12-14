@@ -646,3 +646,26 @@ fn float_keys() {
     });
     assert_eq!(pretty, "{\n \"1.5\": 1.5\n}");
 }
+
+#[test]
+fn integers_by_digit_count() {
+    // each digit count, either side of each power of ten, as a value and as a key
+    let mut values = vec![0u64, u64::MAX];
+    for exponent in 0..=19 {
+        let power = 10u64.pow(exponent);
+        values.extend([power - 1, power, power + 1, power.saturating_mul(5), power / 2 * 3 + 1]);
+    }
+    values.extend((0..=10_100).chain(99_990..100_010).chain(99_999_990..100_000_010));
+    for value in values {
+        assert_eq!(write(|w| w.write_u64(value)), value.to_string());
+        assert_eq!(write(|w| w.write_key_u64(value)), format!("\"{value}\":"));
+        if let Ok(signed) = i64::try_from(value) {
+            assert_eq!(write(|w| w.write_i64(-signed)), (-signed).to_string());
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let float = value as f64;
+        if float < 1e15 {
+            assert_eq!(write(|w| w.write_f64(float)), serde_json::to_string(&float).unwrap());
+        }
+    }
+}

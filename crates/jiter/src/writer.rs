@@ -466,6 +466,20 @@ impl<'a, F: JsonFormat> JsonWriter<'a, F> {
         if negative {
             self.put(*b"-", 1);
         }
+        if value < 10_000 {
+            let n = value as u32;
+            // two numbers of two digits, in 16 bits each
+            let hundreds = (n * 5243) >> 19;
+            let twos = hundreds | ((n - hundreds * 100) << 16);
+            let tens = ((twos * 103) >> 10) & 0x000f_000f;
+            let digits = tens | ((twos - tens * 10) << 8);
+            let len = 1 + usize::from(n >= 10) + usize::from(n >= 100) + usize::from(n >= 1_000);
+            let shift = (4 - len) * 8;
+            let ascii = (digits >> shift) + (ASCII_ZEROS as u32 >> shift);
+            let bytes = u64::from(ascii) | (u64::from(u32::from_le_bytes(suffix)) << (len * 8));
+            self.put(bytes.to_le_bytes(), len + suffix_len);
+            return;
+        }
         let suffix = u128::from(u32::from_le_bytes(suffix));
         let last = if value < GROUP {
             let (digits, len) = up_to_eight_digits(value as u32);
