@@ -258,7 +258,8 @@ impl<'a> MaybeAsciiStr<'a> {
         }
     }
 
-    /// Create a Python `str`, from a cache taken from the pool for this one string.
+    /// Create a Python `str`. A string of a length worth caching goes through a cache taken from
+    /// the pool for this one string; any other is built directly.
     fn cached_py_string(self, py: Python<'_>) -> Bound<'_, PyString> {
         // from tests, 0 and 1 character strings are faster not cached
         if (2..64).contains(&self.s.len()) {
