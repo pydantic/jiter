@@ -283,6 +283,16 @@ impl<'a, F: JsonFormat> JsonWriter<'a, F> {
         self.after_key();
     }
 
+    /// Write a float as the key of the next value of an object, as the shortest decimal which
+    /// parses back to the same `f64`. `NaN` and the infinities are written as `"null"`.
+    pub fn write_key_f64(&mut self, key: f64) {
+        if key.is_finite() {
+            self.write_key_float(key);
+        } else {
+            self.write_key("null");
+        }
+    }
+
     /// A writer which carries on from where this one is, for the values of one array or object.
     ///
     /// A writer that is a local variable can have its position kept in a register, while one
@@ -324,7 +334,6 @@ impl<'a, F: JsonFormat> JsonWriter<'a, F> {
     }
 
     /// Write a float as the key of the next value of an object, `key` has to be finite.
-    #[cfg(feature = "serde")]
     pub(crate) fn write_key_float<T: zmij::Float>(&mut self, key: T) {
         self.put(*b"\"", 1);
         self.float(key, true, b'"');

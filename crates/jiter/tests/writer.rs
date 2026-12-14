@@ -623,3 +623,26 @@ fn pretty_containers() {
         assert_eq!(json, expected, "indent {indent}");
     }
 }
+
+#[test]
+fn float_keys() {
+    let json = write(|w| {
+        w.start_object();
+        for key in [1.5, -0.25, 2.0, 0.1 + 0.2, 1e300, -0.0, f64::NAN, f64::INFINITY] {
+            w.write_key_f64(key);
+            w.write_null();
+        }
+        w.end_object();
+    });
+    assert_eq!(
+        json,
+        r#"{"1.5":null,"-0.25":null,"2.0":null,"0.30000000000000004":null,"1e+300":null,"-0.0":null,"null":null,"null":null}"#
+    );
+    let pretty = write_pretty(1, |w| {
+        w.start_object();
+        w.write_key_f64(1.5);
+        w.write_f64(1.5);
+        w.end_object();
+    });
+    assert_eq!(pretty, "{\n \"1.5\": 1.5\n}");
+}

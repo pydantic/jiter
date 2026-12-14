@@ -1,16 +1,10 @@
-use std::cell::{Cell, RefCell};
-use std::io;
-use std::str::FromStr;
-
 use pyo3::exceptions::{PyMemoryError, PyRecursionError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::sync::critical_section::with_critical_section;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
-use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
-use serde_json::ser::{CompactFormatter, Formatter, PrettyFormatter};
 
-use jiter::LosslessFloat;
+use jiter::{JsonFormat, JsonWriter, LosslessFloat};
 
 /// Containers nested deeper than this raise `RecursionError`, the same depth `from_json` accepts.
 const MAX_DEPTH: usize = 200;
@@ -28,73 +22,49 @@ pub fn to_json<'py>(
     indent: Option<usize>,
     allow_inf_nan: bool,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let state = State {
+    let mut state = State {
         allow_inf_nan,
-        depth: Cell::new(0),
-        constant: Cell::new(None),
-        error: RefCell::new(None),
+        depth: 0,
     };
-    let root = PyValue { value, state: &state };
     let mut buf = Vec::with_capacity(1024);
-    let result = if let Some(indent) = indent {
-        let mut spaces = Vec::new();
-        spaces
+    if let Some(indent) = indent {
+        // an indent that cannot be allocated once cannot be written at any depth
+        Vec::<u8>::new()
             .try_reserve_exact(indent)
             .map_err(|_| PyMemoryError::new_err(format!("cannot allocate an indent of {indent} spaces")))?;
-        spaces.resize(indent, b' ');
-        let formatter = ConstantFormatter {
-            inner: PrettyFormatter::with_indent(&spaces),
-            state: &state,
-        };
-        root.serialize(&mut serde_json::Serializer::with_formatter(&mut buf, formatter))
+        let mut writer = JsonWriter::pretty(&mut buf, indent);
+        state.write(value, &mut writer)?;
+        writer.finish();
     } else {
-        let formatter = ConstantFormatter {
-            inner: CompactFormatter,
-            state: &state,
-        };
-        root.serialize(&mut serde_json::Serializer::with_formatter(&mut buf, formatter))
-    };
-    match result {
-        Ok(()) => Ok(PyBytes::new(py, &buf)),
-        Err(e) => Err(state
-            .error
-            .take()
-            .unwrap_or_else(|| PyValueError::new_err(e.to_string()))),
+        let mut writer = JsonWriter::new(&mut buf);
+        state.write(value, &mut writer)?;
+        writer.finish();
     }
+    Ok(PyBytes::new(py, &buf))
 }
 
 struct State {
     allow_inf_nan: bool,
-    depth: Cell<usize>,
-    /// Text [`ConstantFormatter`] writes in place of the next `null`.
-    constant: Cell<Option<&'static str>>,
-    /// The Python exception behind a serde error, which can only carry a message.
-    error: RefCell<Option<PyErr>>,
+    depth: usize,
 }
 
 impl State {
-    fn fail<E: serde::ser::Error>(&self, error: impl Into<PyErr>) -> E {
-        *self.error.borrow_mut() = Some(error.into());
-        E::custom("python error")
-    }
-
-    fn enter<E: serde::ser::Error>(&self) -> Result<(), E> {
-        let depth = self.depth.get() + 1;
-        if depth > MAX_DEPTH {
-            return Err(self.fail(PyRecursionError::new_err(format!(
+    fn enter(&mut self) -> PyResult<()> {
+        if self.depth == MAX_DEPTH {
+            return Err(PyRecursionError::new_err(format!(
                 "containers nested more than {MAX_DEPTH} deep, or a circular reference"
-            ))));
+            )));
         }
-        self.depth.set(depth);
+        self.depth += 1;
         Ok(())
     }
 
-    fn leave(&self) {
-        self.depth.set(self.depth.get() - 1);
+    fn leave(&mut self) {
+        self.depth -= 1;
     }
 
     /// The JSON constant for a non-finite float, or the `ValueError` raised when they are not allowed.
-    fn inf_nan<E: serde::ser::Error>(&self, value: f64) -> Result<&'static str, E> {
+    fn inf_nan(&self, value: f64) -> PyResult<&'static str> {
         if !self.allow_inf_nan {
             let repr = if value.is_nan() {
                 "nan".to_owned()
@@ -102,7 +72,7 @@ impl State {
                 value.to_string()
             };
             let msg = format!("Out of range float values are not JSON compliant: {repr}");
-            Err(self.fail(PyValueError::new_err(msg)))
+            Err(PyValueError::new_err(msg))
         } else if value.is_nan() {
             Ok("NaN")
         } else if value > 0.0 {
@@ -112,133 +82,165 @@ impl State {
         }
     }
 
-    fn serialize_float<S: Serializer>(&self, value: f64, serializer: S) -> Result<S::Ok, S::Error> {
-        if !value.is_finite() {
-            self.constant.set(Some(self.inf_nan(value)?));
+    fn write_float<F: JsonFormat>(&self, value: f64, writer: &mut JsonWriter<F>) -> PyResult<()> {
+        if value.is_finite() {
+            writer.write_f64(value);
+        } else {
+            writer.write_raw(self.inf_nan(value)?);
         }
-        serializer.serialize_f64(value)
+        Ok(())
     }
 
     /// Write the text of a number unchanged, so big ints and long decimals keep every digit.
-    fn serialize_number<S: Serializer>(&self, number: &str, serializer: S) -> Result<S::Ok, S::Error> {
-        match serde_json::Number::from_str(number) {
-            Ok(number) => number.serialize(serializer),
-            Err(_) => match number {
-                "NaN" => self.serialize_float(f64::NAN, serializer),
-                "Infinity" => self.serialize_float(f64::INFINITY, serializer),
-                "-Infinity" => self.serialize_float(f64::NEG_INFINITY, serializer),
-                _ => Err(self.fail(PyValueError::new_err(format!("{number:?} is not a JSON number")))),
-            },
+    fn write_number<F: JsonFormat>(&self, number: &str, writer: &mut JsonWriter<F>) -> PyResult<()> {
+        if is_json_number(number.as_bytes()) {
+            if number.contains('E') {
+                writer.write_raw(&number.replace('E', "e"));
+            } else {
+                writer.write_raw(number);
+            }
+            Ok(())
+        } else {
+            match number {
+                "NaN" => self.write_float(f64::NAN, writer),
+                "Infinity" => self.write_float(f64::INFINITY, writer),
+                "-Infinity" => self.write_float(f64::NEG_INFINITY, writer),
+                _ => Err(PyValueError::new_err(format!("{number:?} is not a JSON number"))),
+            }
         }
     }
-}
 
-struct PyValue<'a, 'py> {
-    value: &'a Bound<'py, PyAny>,
-    state: &'a State,
-}
-
-impl Serialize for PyValue<'_, '_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let Self { value, state } = *self;
+    fn write<F: JsonFormat>(&mut self, value: &Bound<'_, PyAny>, writer: &mut JsonWriter<F>) -> PyResult<()> {
         let py = value.py();
         if value.is_none() {
-            serializer.serialize_unit()
+            writer.write_null();
         } else if let Ok(b) = value.cast::<PyBool>() {
-            serializer.serialize_bool(b.is_true())
+            writer.write_bool(b.is_true());
         } else if let Ok(s) = value.cast::<PyString>() {
-            serializer.serialize_str(s.to_str().map_err(|e| state.fail(e))?)
+            writer.write_str(s.to_str()?);
         } else if let Ok(int) = value.cast::<PyInt>() {
             if let Ok(i) = int.extract::<i64>() {
-                serializer.serialize_i64(i)
+                writer.write_i64(i);
             } else {
-                let repr = int_repr(int).map_err(|e| state.fail(e))?;
-                state.serialize_number(&repr, serializer)
+                self.write_number(&int_repr(int)?, writer)?;
             }
         } else if let Ok(float) = value.cast::<PyFloat>() {
-            state.serialize_float(float.value(), serializer)
+            self.write_float(float.value(), writer)?;
         } else if let Ok(list) = value.cast::<PyList>() {
-            self.serialize_seq(list.iter(), serializer)
+            self.write_seq(list.iter(), writer)?;
         } else if let Ok(tuple) = value.cast::<PyTuple>() {
-            self.serialize_seq(tuple.iter(), serializer)
+            self.write_seq(tuple.iter(), writer)?;
         } else if let Ok(dict) = value.cast::<PyDict>() {
-            self.serialize_dict(dict, serializer)
+            self.write_dict(dict, writer)?;
         } else if value.is_instance_of::<LosslessFloat>() {
-            let s = value.str().map_err(|e| state.fail(e))?;
-            state.serialize_number(s.to_str().map_err(|e| state.fail(e))?, serializer)
-        } else if value
-            .is_instance(decimal_type(py).map_err(|e| state.fail(e))?)
-            .map_err(|e| state.fail(e))?
-        {
-            let s = decimal_str(value).map_err(|e| state.fail(e))?;
-            state.serialize_number(&s, serializer)
+            self.write_number(value.str()?.to_str()?, writer)?;
+        } else if value.is_instance(decimal_type(py)?)? {
+            self.write_number(&decimal_str(value)?, writer)?;
         } else {
-            let type_name = value.get_type().name().map_err(|e| state.fail(e))?;
+            let type_name = value.get_type().name()?;
             let msg = format!("Object of type {type_name} is not JSON serializable");
-            Err(state.fail(PyTypeError::new_err(msg)))
+            return Err(PyTypeError::new_err(msg));
         }
+        Ok(())
     }
-}
 
-impl<'py> PyValue<'_, 'py> {
-    fn serialize_seq<S: Serializer>(
-        &self,
+    fn write_seq<'py, F: JsonFormat>(
+        &mut self,
         items: impl Iterator<Item = Bound<'py, PyAny>>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        let state = self.state;
-        state.enter()?;
-        let mut seq = serializer.serialize_seq(None)?;
+        writer: &mut JsonWriter<F>,
+    ) -> PyResult<()> {
+        self.enter()?;
+        writer.start_array();
         for item in items {
-            seq.serialize_element(&PyValue { value: &item, state })?;
+            self.write(&item, writer)?;
         }
-        state.leave();
-        seq.end()
+        writer.end_array();
+        self.leave();
+        Ok(())
     }
 
-    fn serialize_dict<S: Serializer>(&self, dict: &Bound<'py, PyDict>, serializer: S) -> Result<S::Ok, S::Error> {
-        let state = self.state;
-        state.enter()?;
-        let map = with_critical_section(dict, || {
+    fn write_dict<F: JsonFormat>(&mut self, dict: &Bound<'_, PyDict>, writer: &mut JsonWriter<F>) -> PyResult<()> {
+        self.enter()?;
+        writer.start_object();
+        with_critical_section(dict, || {
             let len = dict.len();
-            let mut map = serializer.serialize_map(Some(len))?;
             let mut entries = dict.iter();
             for _ in 0..len {
                 if dict.len() != len {
                     let msg = "dictionary changed size during iteration";
-                    return Err(state.fail(PyRuntimeError::new_err(msg)));
+                    return Err(PyRuntimeError::new_err(msg));
                 }
                 let Some((key, value)) = entries.next() else {
                     let msg = "dictionary keys changed during iteration";
-                    return Err(state.fail(PyRuntimeError::new_err(msg)));
+                    return Err(PyRuntimeError::new_err(msg));
                 };
                 if let Ok(s) = key.cast::<PyString>() {
-                    map.serialize_key(s.to_str().map_err(|e| state.fail(e))?)?;
+                    writer.write_key(s.to_str()?);
                 } else if key.is_none() {
-                    map.serialize_key("null")?;
+                    writer.write_key("null");
                 } else if let Ok(b) = key.cast::<PyBool>() {
-                    map.serialize_key(if b.is_true() { "true" } else { "false" })?;
+                    writer.write_key(if b.is_true() { "true" } else { "false" });
                 } else if let Ok(int) = key.cast::<PyInt>() {
-                    map.serialize_key(&int_repr(int).map_err(|e| state.fail(e))?)?;
+                    if let Ok(i) = int.extract::<i64>() {
+                        writer.write_key_i64(i);
+                    } else {
+                        writer.write_key(&int_repr(int)?);
+                    }
                 } else if let Ok(float) = key.cast::<PyFloat>() {
                     let float = float.value();
                     if float.is_finite() {
-                        map.serialize_key(&float)?;
+                        writer.write_key_f64(float);
                     } else {
-                        map.serialize_key(state.inf_nan(float)?)?;
+                        writer.write_key(self.inf_nan(float)?);
                     }
                 } else {
-                    let type_name = key.get_type().name().map_err(|e| state.fail(e))?;
+                    let type_name = key.get_type().name()?;
                     let msg = format!("keys must be str, int, float, bool or None, not {type_name}");
-                    return Err(state.fail(PyTypeError::new_err(msg)));
+                    return Err(PyTypeError::new_err(msg));
                 }
-                map.serialize_value(&PyValue { value: &value, state })?;
+                self.write(&value, writer)?;
             }
-            Ok(map)
+            Ok(())
         })?;
-        state.leave();
-        map.end()
+        writer.end_object();
+        self.leave();
+        Ok(())
     }
+}
+
+/// Whether `text` is a number as JSON has them: `-`, digits with no leading zero, then optionally a
+/// fraction and an exponent.
+fn is_json_number(text: &[u8]) -> bool {
+    fn digits(text: &[u8]) -> Option<&[u8]> {
+        let count = text.iter().take_while(|b| b.is_ascii_digit()).count();
+        (count > 0).then(|| &text[count..])
+    }
+
+    let text = text.strip_prefix(b"-").unwrap_or(text);
+    let rest = match text {
+        [b'0', rest @ ..] => Some(rest),
+        _ => digits(text),
+    };
+    let Some(mut rest) = rest else {
+        return false;
+    };
+    if let [b'.', fraction @ ..] = rest {
+        match digits(fraction) {
+            Some(after) => rest = after,
+            None => return false,
+        }
+    }
+    if let [b'e' | b'E', exponent @ ..] = rest {
+        let exponent = match exponent {
+            [b'+' | b'-', exponent @ ..] => exponent,
+            _ => exponent,
+        };
+        match digits(exponent) {
+            Some(after) => rest = after,
+            None => return false,
+        }
+    }
+    rest.is_empty()
 }
 
 /// `int.__repr__(value)`, which a subclass overriding `__repr__` or `__str__` does not change.
@@ -260,44 +262,4 @@ fn decimal_str(value: &Bound<'_, PyAny>) -> PyResult<String> {
 fn decimal_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static DECIMAL_TYPE: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     DECIMAL_TYPE.import(py, "decimal", "Decimal")
-}
-
-/// Writes [`State::constant`] in place of `null` when it is set, and otherwise formats as `inner`.
-///
-/// `serde_json` writes a non-finite float by calling `write_null`, which is where `NaN` and `Infinity` go instead.
-struct ConstantFormatter<'a, F> {
-    inner: F,
-    state: &'a State,
-}
-
-macro_rules! delegate {
-    ($($name:ident($($arg:ident: $ty:ty),*);)*) => {
-        $(
-            fn $name<W: ?Sized + io::Write>(&mut self, writer: &mut W $(, $arg: $ty)*) -> io::Result<()> {
-                self.inner.$name(writer $(, $arg)*)
-            }
-        )*
-    };
-}
-
-impl<F: Formatter> Formatter for ConstantFormatter<'_, F> {
-    fn write_null<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
-        match self.state.constant.take() {
-            Some(constant) => writer.write_all(constant.as_bytes()),
-            None => self.inner.write_null(writer),
-        }
-    }
-
-    delegate! {
-        begin_array();
-        end_array();
-        begin_array_value(first: bool);
-        end_array_value();
-        begin_object();
-        end_object();
-        begin_object_key(first: bool);
-        end_object_key();
-        begin_object_value();
-        end_object_value();
-    }
 }
