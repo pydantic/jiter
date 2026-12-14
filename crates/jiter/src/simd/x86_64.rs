@@ -164,10 +164,10 @@ pub(crate) fn decode_string_chunk(
     mut ascii_only: bool,
     allow_partial: bool,
 ) -> JsonResult<(StringChunk, bool, usize)> {
-    while let Some(byte_chunk) = data.get(index..index + SIMD_STEP) {
-        let byte_chunk: &[u8; SIMD_STEP] = byte_chunk
-            .try_into()
-            .expect("a slice of `index..index + SIMD_STEP` is SIMD_STEP bytes long");
+    let Some(remaining) = data.get(index..) else {
+        return super::fallback_string::decode_string_chunk(data, index, ascii_only, allow_partial);
+    };
+    for byte_chunk in remaining.as_chunks::<SIMD_STEP>().0 {
         let byte_vec = load_slice(byte_chunk);
 
         let special = mask_to_u32(if ascii_only {
@@ -176,11 +176,15 @@ pub(crate) fn decode_string_chunk(
             string_stop_mask(byte_vec)
         });
         if special != 0 {
-            let pos = special.trailing_zeros() as usize;
+            let mut pos = special.trailing_zeros() as usize;
             if !byte_chunk[pos].is_ascii() {
                 ascii_only = false;
-                index += pos + 1;
-                continue;
+                let stop = mask_to_u32(string_stop_mask(byte_vec));
+                if stop == 0 {
+                    index += SIMD_STEP;
+                    continue;
+                }
+                pos = stop.trailing_zeros() as usize;
             }
             index += pos;
             return match byte_chunk[pos] {
