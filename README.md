@@ -106,7 +106,7 @@ writer.finish();
 assert_eq!(json, br#"{"name":"John Doe","age":43}"#);
 ```
 
-With the `serde` feature, `jiter::serde::to_vec` and `jiter::serde::to_string` serialize any type which implements `Serialize`, with the same output as `serde_json`.
+With the `serde` feature, `jiter::serde::to_vec` and `jiter::serde::to_string` serialize any type which implements `Serialize`, with the same output as `serde_json`. That does not hold for two of `serde_json`'s own types, `RawValue` and, under its `arbitrary_precision` feature, `Number`.
 
 ## Benchmarks
 

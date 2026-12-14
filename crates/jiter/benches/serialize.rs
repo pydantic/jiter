@@ -54,6 +54,7 @@ fn bench_reuse<T: Serialize>(c: &mut Criterion, payload: &str, value: &T) {
         bench.iter(|| {
             buf.clear();
             jiter::serde::write_to_vec(&mut buf, black_box(value)).unwrap();
+            black_box(&buf[..]);
             black_box(buf.len())
         });
     });
@@ -63,6 +64,7 @@ fn bench_reuse<T: Serialize>(c: &mut Criterion, payload: &str, value: &T) {
             bench.iter(|| {
                 buf.clear();
                 serde_json::to_writer(&mut buf, black_box(value)).unwrap();
+                black_box(&buf[..]);
                 black_box(buf.len())
             });
         });

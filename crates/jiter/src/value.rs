@@ -123,8 +123,7 @@ impl<'j> JsonValue<'j> {
 
     /// Serialize the value as compact JSON.
     ///
-    /// `NaN` and infinite floats, which a value only holds if it was parsed with `allow_inf_nan`,
-    /// are written as `null`.
+    /// `NaN` and infinite floats are written as `null`.
     pub fn to_json(&self) -> Vec<u8> {
         let mut json = Vec::with_capacity(1024);
         let mut writer = JsonWriter::new(&mut json);

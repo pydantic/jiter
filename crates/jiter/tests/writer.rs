@@ -403,6 +403,8 @@ fn json_value() {
         JsonValue::parse(b"[NaN, Infinity, -Infinity]", true).unwrap().to_json(),
         b"[null,null,null]"
     );
+    assert_eq!(JsonValue::Float(f64::NAN).to_json(), b"null");
+    assert_eq!(JsonValue::Float(f64::NEG_INFINITY).to_json(), b"null");
 }
 
 #[test]

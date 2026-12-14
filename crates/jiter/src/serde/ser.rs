@@ -17,6 +17,9 @@ impl ser::Error for Error {
 /// `NaN` and infinite floats as `null`, and failing for a map whose keys are not strings, numbers
 /// or booleans.
 ///
+/// The exceptions are two types of `serde_json`'s own, which rely on a private arrangement with
+/// its serializer: `RawValue`, and `Number` under its `arbitrary_precision` feature.
+///
 /// ```
 /// use serde::Serialize;
 ///
