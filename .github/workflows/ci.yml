@@ -279,7 +279,7 @@ jobs:
 
       - run: cargo codspeed build -m memory -F python -p jiter
 
-      - uses: CodSpeedHQ/action@4296e51e7041e24dadb86d1d6e8b9320d223dbe8 # v5.0.3
+      - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         with:
           run: cargo codspeed run
           mode: memory
