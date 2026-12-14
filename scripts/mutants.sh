@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Run cargo-mutants over the jiter crate, see the "Mutation testing" section of AGENTS.md.
 #
-# Usage: scripts/mutants.sh [--diff] [cargo-mutants arguments]
+# Usage: scripts/mutants.sh [--diff | --python] [cargo-mutants arguments]
 #
-#   --diff   mutate only the lines this branch changes against MUTANTS_BASE
+#   --diff     mutate only the lines this branch changes against MUTANTS_BASE
+#   --python   mutate the code behind the Python package and judge it with pytest, which needs uv
 #
 # Environment:
 #   JSON_CASES        the json-cases checkout, ../json-cases by default
@@ -14,6 +15,18 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+
+jobs=${MUTANTS_JOBS:-4}
+
+# Each mutant is built into a wheel by `pytest_harness.rs` and tested with pytest. The settings
+# in `.cargo/mutants.toml` are for the Rust tests and exclude this code, so they are not read.
+if [ "${1:-}" = --python ]; then
+  shift
+  exec cargo mutants --no-config --minimum-test-timeout 400 -j "$jobs" \
+    -p jiter -p jiter-python --test-package jiter-python \
+    -f crates/jiter/src/python.rs -f 'crates/jiter/src/py_*.rs' -f 'crates/jiter-python/src/**' \
+    "$@" -- --test pytest_harness -- --ignored
+fi
 
 # mutants are built and tested in a copy of the tree, so the corpus has to be an absolute path
 if [ -z "${JSON_CASES_SKIP:-}" ]; then
@@ -42,4 +55,4 @@ if [ "${1:-}" = --diff ]; then
   exclude+=(--in-diff target/mutants.diff)
 fi
 
-exec cargo mutants -p jiter -j "${MUTANTS_JOBS:-4}" "${exclude[@]}" "$@"
+exec cargo mutants -p jiter -j "$jobs" "${exclude[@]}" "$@"

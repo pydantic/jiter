@@ -1,4 +1,5 @@
 import gc
+import importlib.metadata
 import json
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -261,6 +262,19 @@ def test_python_cache_usage_none():
     )
     assert parsed == {'foo': 'bar', 'spam': 3}
     assert jiter.cache_usage() == 0
+
+
+def test_cache_mode_bool():
+    json = b'{"foo": "bar", "spam": 3}'
+    jiter.cache_clear()
+    assert jiter.from_json(json, cache_mode=False) == {'foo': 'bar', 'spam': 3}
+    assert jiter.cache_usage() == 0
+    assert jiter.from_json(json, cache_mode=True) == {'foo': 'bar', 'spam': 3}
+    assert jiter.cache_usage() == 3
+
+
+def test_version():
+    assert jiter.__version__ == importlib.metadata.version('jiter')
 
 
 def test_use_tape():
