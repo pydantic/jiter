@@ -79,7 +79,7 @@ fn guarded_py_string<'py>(py: Python<'py>, guard: &mut StringCacheGuard, s: Mayb
         let cache = guard.0.get_or_insert_with(|| take_pooled_cache().unwrap_or_default());
         cache.get_or_insert(py, s)
     } else {
-        pystring_fast_new_maybe_ascii(py, s)
+        s.py_string(py)
     }
 }
 
@@ -111,7 +111,7 @@ impl StringMaybeCache for StringCacheKeys {
         _guard: &mut StringCacheGuard,
         string_output: StringOutput<'_, '_>,
     ) -> Bound<'py, PyString> {
-        pystring_fast_new_maybe_ascii(py, MaybeAsciiStr::from(&string_output))
+        MaybeAsciiStr::from(&string_output).py_string(py)
     }
 }
 
@@ -123,7 +123,7 @@ impl StringMaybeCache for StringNoCache {
         _guard: &mut StringCacheGuard,
         string_output: StringOutput<'_, '_>,
     ) -> Bound<'py, PyString> {
-        pystring_fast_new_maybe_ascii(py, MaybeAsciiStr::from(&string_output))
+        MaybeAsciiStr::from(&string_output).py_string(py)
     }
 }
 
@@ -248,6 +248,16 @@ impl<'a> MaybeAsciiStr<'a> {
         Self { s, ascii_only: true }
     }
 
+    /// Create a new Python `str`, with a fast path for ASCII strings.
+    fn py_string(self, py: Python<'_>) -> Bound<'_, PyString> {
+        if self.ascii_only {
+            // SAFETY: the flag is only set on a string that is ASCII only
+            unsafe { pystring_ascii_new(py, self.s) }
+        } else {
+            PyString::new(py, self.s)
+        }
+    }
+
     /// Create a Python `str`, from a cache taken from the pool for this one string.
     fn cached_py_string(self, py: Python<'_>) -> Bound<'_, PyString> {
         // from tests, 0 and 1 character strings are faster not cached
@@ -257,7 +267,7 @@ impl<'a> MaybeAsciiStr<'a> {
             return_string_cache(cache);
             py_string
         } else {
-            pystring_fast_new_maybe_ascii(py, self)
+            self.py_string(py)
         }
     }
 }
@@ -318,7 +328,7 @@ impl PyStringCache {
         let hash_index = hash as usize % CAPACITY;
 
         let set_entry = |entry: &mut Entry| {
-            let py_str = pystring_fast_new_maybe_ascii(py, string);
+            let py_str = string.py_string(py);
             if let Some((_, old_py_str)) = entry.replace((hash, py_str.clone().unbind())) {
                 // micro-optimization: bind the old entry before dropping it so that PyO3 can
                 // fast-path the drop (Bound::drop is faster than Py::drop)
@@ -362,16 +372,6 @@ impl PyStringCache {
     /// clear the cache by resetting all entries to `None`
     fn clear(&mut self) {
         self.entries.fill_with(|| None);
-    }
-}
-
-/// Create a new Python `str` from a string slice, with a fast path for ASCII strings
-fn pystring_fast_new_maybe_ascii<'py>(py: Python<'py>, s: MaybeAsciiStr<'_>) -> Bound<'py, PyString> {
-    if s.ascii_only {
-        // SAFETY: the flag is only set on a string that is ASCII only
-        unsafe { pystring_ascii_new(py, s.s) }
-    } else {
-        PyString::new(py, s.s)
     }
 }
 
