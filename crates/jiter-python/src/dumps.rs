@@ -133,7 +133,10 @@ impl State {
         } else if let Ok(dict) = value.cast::<PyDict>() {
             self.write_dict(dict, writer)?;
         } else if value.is_instance_of::<LosslessFloat>() {
-            self.write_number(value.str()?.to_str()?, writer)?;
+            // a `LosslessFloat` may be built from bytes with JSON whitespace around the number
+            let text = value.str()?;
+            let number = text.to_str()?.trim_matches([' ', '\t', '\n', '\r']);
+            self.write_number(number, writer)?;
         } else if value.is_instance(decimal_type(py)?)? {
             self.write_number(&decimal_str(value)?, writer)?;
         } else {

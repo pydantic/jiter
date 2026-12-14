@@ -581,6 +581,8 @@ def test_dumps_alias():
             b'{"1":1,"1180591620717411303424":2,"null":3,"1.5":4,"false":5}',
         ),
         (Decimal('1.10'), b'1.10'),
+        (jiter.LosslessFloat(b' 1.25 '), b'1.25'),
+        (jiter.LosslessFloat(b'\n-1e5\t\r'), b'-1e5'),
         (Decimal('1E+2'), b'1e+2'),
         (Decimal('0E-10'), b'0e-10'),
         (Decimal('-0'), b'-0'),
