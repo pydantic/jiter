@@ -344,7 +344,12 @@ where
         let start = index;
 
         loop {
-            index = match decode_string_chunk(data, index, true, allow_partial)? {
+            let chunk = match data.get(index) {
+                Some(b'\\') => (StringChunk::Backslash, false, index),
+                Some(b'"') => (StringChunk::StringEnd, false, index),
+                _ => decode_string_chunk(data, index, false, allow_partial)?,
+            };
+            index = match chunk {
                 (StringChunk::StringEnd, _, index) => {
                     let r = start..index;
                     return Ok((r, (index + 1).min(data.len())));
