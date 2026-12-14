@@ -1,0 +1,21 @@
+# Settings for `cargo mutants`, see the "Mutation testing" section of AGENTS.md.
+# Run it through `scripts/mutants.sh`, which adds what cannot be set here.
+
+test_tool = "nextest"
+features = ["serde", "num-bigint"]
+
+# The property tests and the json-cases corpus take over ten seconds when several mutants are
+# tested at once, and the default limit of 20 seconds then reports a live mutant as a timeout.
+minimum_test_timeout = 150
+
+exclude_globs = [
+    # only compiled with the `python` feature, and mostly tested from pytest
+    "crates/jiter/src/python.rs",
+    "crates/jiter/src/py_*.rs",
+]
+
+exclude_re = [
+    # only called with the `python` feature
+    "IntoPyObject",
+    "Parser<'j>::slice",
+]

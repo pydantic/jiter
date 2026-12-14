@@ -30,11 +30,11 @@ format-python: .uv
 
 .PHONY: format-md
 format-md: .uv
-	uv run --group linting mdformat --exclude '**/.*/**' --exclude '**/target/**' README.md crates
+	uv run --group linting mdformat --exclude '**/.*/**' --exclude '**/target/**' README.md AGENTS.md crates
 
 .PHONY: lint-md
 lint-md: .uv
-	uv run --group linting mdformat --check --exclude '**/.*/**' --exclude '**/target/**' README.md crates
+	uv run --group linting mdformat --check --exclude '**/.*/**' --exclude '**/target/**' README.md AGENTS.md crates
 
 .PHONY: test
 test:
@@ -88,6 +88,14 @@ fuzz:
 .PHONY: fuzz-skip
 fuzz-skip:
 	cargo +nightly fuzz run --fuzz-dir crates/fuzz compare_skip --release
+
+.PHONY: mutants
+mutants:  ## mutate the whole of the jiter crate, pass extra arguments as ARGS="-f crates/jiter/src/value.rs"
+	scripts/mutants.sh $(ARGS)
+
+.PHONY: mutants-diff
+mutants-diff:  ## mutate only the lines this branch changes against origin/main
+	scripts/mutants.sh --diff $(ARGS)
 
 .PHONY: all
 all: format lint test test-python

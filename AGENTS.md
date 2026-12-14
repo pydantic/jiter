@@ -1,0 +1,206 @@
+# AGENTS.md
+
+Guidance for coding agents working in this repository.
+
+## Layout
+
+A Cargo workspace with two members, plus a fuzz crate that is deliberately outside it:
+
+- `crates/jiter`: the Rust JSON parser, published to crates.io.
+- `crates/jiter-python`: the PyO3 extension module, published to PyPI as `jiter`. It is a thin
+  wrapper; the Python parsing code is in `crates/jiter` behind the `python` feature.
+- `crates/fuzz`: `cargo-fuzz` targets. It needs nightly and is built on its own, not as part of
+  the workspace.
+
+Features of `crates/jiter`: `num-bigint` (default, integers beyond `i64`), `serde` (the
+`jiter::serde` deserializer) and `python`. Code has to build with any combination, including none.
+
+## Worktrees
+
+Create git worktrees in `./worktrees/` at the repository root, which is gitignored:
+
+```bash
+git fetch origin
+git worktree add worktrees/<name> -b <branch> origin/main
+```
+
+Don't put them anywhere else, such as `.claude/worktrees/`.
+
+The json-cases corpus is looked for next to the checkout, which from a worktree is the wrong
+place, so set `JSON_CASES` to the real one there (see [Tests](#tests)).
+
+## Architecture
+
+Everything is built on `Parser` (`parse.rs`), which walks the input a token at a time: `peek`,
+`array_first`/`array_step`, `object_first`/`object_step`, and `consume_*` for scalars. It never
+allocates and knows nothing about the values it yields.
+
+Numbers and strings are decoded through two traits, `AbstractNumberDecoder` (`number_decoder.rs`)
+and `AbstractStringDecoder` (`string_decoder.rs`). Each has an implementation that produces the
+value and a `*Range` one that only finds where it ends, which is what skipping uses.
+
+On top of `Parser` there are four front ends. A change in behaviour usually has to be made in
+each, apart from the two paths they share: `Jiter::next_value` builds its value with the
+`JsonValue` traversal, and `Jiter::next_skip` and the serde deserializer both skip with
+`take_value_skip`.
+
+- `JsonValue` (`value.rs`) builds a tree. `take_value` handles scalars and hands containers to
+  `take_value_recursive`, which is iterative with explicit stacks. `take_value_skip` discards a
+  value without building it.
+- `Jiter` (`jiter.rs`) is the pull iterator: `next_int`, `next_str`, `next_array` and so on.
+- `PythonParse` (`python.rs`) builds Python objects directly, with a string cache
+  (`py_string_cache.rs`).
+- `JiterDeserializer` (`serde.rs`) implements `serde::Deserializer`.
+
+`simd/` holds the vector code for string scanning and integer decoding, one file each for aarch64
+and x86-64, with scalar fallbacks for every other target. `simd/mod.rs` picks one with `cfg`.
+Only one architecture is compiled on a given machine, so a change there needs testing on both, and
+the fallback is only exercised on targets such as wasm.
+
+Skipping is intentionally looser than parsing: it does not check that strings are valid UTF-8 or
+that floats fit in an `f64`.
+
+## Commands
+
+```bash
+make format                 # cargo fmt
+make lint                   # clippy, a wasm32-wasip1 clippy with no vector code, and cargo doc
+make test                   # cargo test, default features only
+cargo test -F python        # what CI runs
+cargo test -p jiter --all-features --test serde
+cargo test -p jiter --test main test_4300_int     # one test by name
+cargo check --no-default-features -p jiter        # without num-bigint
+make python-dev             # build the extension into the uv environment
+make python-test            # python-dev, then pytest
+make lint-python format-md  # ruff and mdformat
+```
+
+Clippy runs with the pedantic group denied (see `[lints.clippy]` in `crates/jiter/Cargo.toml`).
+The pre-commit hooks run clippy with `-F python --workspace --all-targets`, the build without
+`num-bigint`, and `cargo test --test main`.
+
+On an Apple Silicon Mac the x86-64 code can be tested under Rosetta with
+`cargo test --target x86_64-apple-darwin`.
+
+## Tests
+
+- `crates/jiter/tests/main.rs` covers `JsonValue` and `Jiter`; `serde.rs` and `python.rs` need
+  their features. `mutants.rs` holds tests added to close gaps found by mutation testing.
+
+- `tests/json_cases.rs` runs the [`json-cases`](https://github.com/samuelcolvin/json-cases) corpus
+  of about 2,800 documents and compares against `serde_json`. It needs a built checkout:
+
+  ```bash
+  git clone https://github.com/samuelcolvin/json-cases ../json-cases
+  make -C ../json-cases build
+  ```
+
+  `JSON_CASES=/path/to/json-cases` points at a checkout elsewhere. Without the corpus the test
+  panics; `JSON_CASES_SKIP=1` skips it.
+
+- Several modules have property tests (`proptest`) in `#[cfg(test)]` blocks. They take over ten
+  seconds on a loaded machine.
+
+- The Python package is tested with pytest in `crates/jiter-python/tests`. `cargo test` does not
+  run it.
+
+## Fuzzing
+
+```bash
+make fuzz        # compare_to_serde: JsonValue::parse against serde_json
+make fuzz-skip   # compare_skip: Jiter::next_skip against JsonValue::parse
+```
+
+Both need `cargo install cargo-fuzz` and a nightly toolchain, and run until stopped; add
+`-- -max_total_time=300` to the underlying command to bound a run, as CI does. Each target keeps a
+list of differences it accepts, such as error kinds that `serde_json` reports differently. When a
+change makes the two sides disagree on purpose, narrow that list to the exact case; do not skip
+the comparison.
+
+## Benchmarks
+
+```bash
+JITER_BENCH_SEED=0 python3 crates/jiter/benches/generate_big.py   # writes big.json, needed once
+cargo bench -p jiter -F python                   # everything
+cargo bench -p jiter -F python -- python_parse_canada
+cargo bench -p jiter --bench json_cases          # the corpus, needs JSON_CASES as above
+make python-bench                                # the Python package against json and orjson
+```
+
+The benchmarks use Criterion through `codspeed-criterion-compat`, and must be run from the
+workspace or from `crates/jiter`, since they read their documents by relative path. See
+`crates/jiter/benches/README.md` for what each target measures.
+
+CI runs them on CodSpeed and comments on the pull request. Treat its result as the reference and
+local numbers as a guide:
+
+- Code layout moves results by several percent between two builds. To compare two versions, build
+  each in its own worktree and alternate runs, or put both variants in one binary.
+- A CodSpeed regression on a benchmark that does not touch the changed code is usually noise.
+  Check it locally before acting on it.
+- An error path added inside an `#[inline(always)]` function is copied into every caller. Put it
+  in a `#[cold] #[inline(never)]` function.
+
+## Mutation testing
+
+[`cargo-mutants`](https://mutants.rs) changes the source a little at a time and runs the tests
+against each change. A mutant that no test fails on is behaviour nothing checks.
+
+```bash
+cargo install --locked cargo-mutants cargo-nextest
+make mutants-diff                                   # only what this branch changes against origin/main
+MUTANTS_BASE=upstream/main make mutants-diff        # or against another ref
+make mutants ARGS="-f crates/jiter/src/value.rs"    # one file
+make mutants ARGS="-F 'in take_value_skip'"         # mutants whose description matches a regex
+make mutants                                        # the whole crate, most of an hour
+```
+
+Settings are in `.cargo/mutants.toml`. The recipes call `scripts/mutants.sh`, which adds the
+package, the corpus path and the exclusion of the code not compiled on this architecture; its
+header lists the environment variables it reads. Results go to `mutants.out/`, with the survivors
+in `missed.txt`.
+
+Working through the results:
+
+1. Read `missed.txt`. For each survivor decide whether it changes behaviour a caller could see.
+1. If it does, write a test that fails with the mutant, then rerun only those mutants with `-F`
+   to confirm they are caught. A test that was not checked this way may not test what it seems to.
+1. If it does not, leave it. Do not write a test that pins capacity, speed or an internal detail
+   to kill a mutant.
+1. Look at `timeout.txt` as well. An index that stops advancing loops for ever, and that counts as
+   caught. But a timeout whose log in `mutants.out/log/` shows no failing test is a slow test, not
+   a caught mutant.
+
+Limits of what a run shows:
+
+- Only the Rust tests run, so code tested from pytest (`python.rs`, `py_*.rs`, all of
+  `crates/jiter-python`) looks untested. Those files are excluded.
+- The vector code for the other architecture and most of the scalar fallback are not compiled, so
+  they are not covered. Run again on the other architecture, or on an Apple Silicon Mac with
+  `MUTANTS_ARCH=x86_64 scripts/mutants.sh -f crates/jiter/src/simd/x86_64.rs --cargo-arg=--target=x86_64-apple-darwin`.
+- The `num-bigint` feature is on, so the branches that replace it are not mutated.
+
+Survivors known to be equivalent, as of December 2026. They need no test:
+
+- `decode_bigint`: changes to how the first chunk is sized, and to the `IntChunk::Done` arm. The
+  first chunk is sized so that every later one is a full 16 digits, so that arm is never reached.
+- `NumberRange::decode`, `digit_run_end`, `consume_exponential`, `consume_decimal`: rescanning a
+  byte already known to be a digit.
+- `find_digit_run_end` in `simd/aarch64.rs` and `simd/x86_64.rs`: taking the scalar loop where the
+  vector one would do.
+- `non_finite_str` (`<` to `<=`, on a value that is never zero), `parse_escape` and
+  `ContainerKinds::set` (`|` to `^`, on bits that do not overlap).
+- `decode_to_tape` and `take_container`: how much capacity is reserved or handed over.
+- `StringOutput::ascii_only` replaced with `false`: the flag only selects a faster way of building
+  a Python string, so a `false` that should be `true` changes nothing a test can see.
+- The array-start guard in `take_value_recursive`: swallowing an end-of-input error that the
+  enclosing array then reports identically.
+
+## Conventions
+
+- Comments say what the code does or why, in terms that stay true. The history of a change and
+  the reasoning behind a fix go in the commit message.
+- Document parameters in a `# Arguments` list in the doc comment.
+- A change in behaviour is checked against `serde_json` in the test where an equivalent exists.
+- Markdown is formatted with `mdformat` (`make format-md`), which covers this file, the README and
+  everything under `crates`.
