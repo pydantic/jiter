@@ -1,3 +1,4 @@
+use pyo3::PyTypeInfo;
 use pyo3::exceptions::{PyMemoryError, PyRecursionError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
@@ -112,32 +113,54 @@ impl State {
 
     fn write<F: JsonFormat>(&mut self, value: &Bound<'_, PyAny>, writer: &mut JsonWriter<F>) -> PyResult<()> {
         let py = value.py();
-        if value.is_none() {
-            writer.write_null();
-        } else if let Ok(b) = value.cast::<PyBool>() {
-            writer.write_bool(b.is_true());
-        } else if let Ok(s) = value.cast::<PyString>() {
+        let ob_type = value.get_type_ptr();
+        // SAFETY: each `cast_unchecked` follows a check that the object's type is exactly the one cast to
+        unsafe {
+            if ob_type == PyString::type_object_raw(py) {
+                writer.write_str(value.cast_unchecked::<PyString>().to_str()?);
+            } else if ob_type == PyInt::type_object_raw(py) {
+                self.write_int(value.cast_unchecked(), writer)?;
+            } else if ob_type == PyFloat::type_object_raw(py) {
+                self.write_float(value.cast_unchecked::<PyFloat>().value(), writer)?;
+            } else if ob_type == PyBool::type_object_raw(py) {
+                writer.write_bool(value.cast_unchecked::<PyBool>().is_true());
+            } else if value.is_none() {
+                writer.write_null();
+            } else if ob_type == PyDict::type_object_raw(py) {
+                self.write_dict(value.cast_unchecked(), writer)?;
+            } else if ob_type == PyList::type_object_raw(py) {
+                self.write_seq(value.cast_unchecked::<PyList>().iter(), writer)?;
+            } else if ob_type == PyTuple::type_object_raw(py) {
+                self.write_seq(value.cast_unchecked::<PyTuple>().iter(), writer)?;
+            } else {
+                self.write_other(value, writer)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Write a value whose type is not exactly one of the JSON types: a subclass of one, a
+    /// `LosslessFloat` or a `Decimal`.
+    #[inline(never)]
+    fn write_other<F: JsonFormat>(&mut self, value: &Bound<'_, PyAny>, writer: &mut JsonWriter<F>) -> PyResult<()> {
+        if let Ok(s) = value.cast::<PyString>() {
             writer.write_str(s.to_str()?);
         } else if let Ok(int) = value.cast::<PyInt>() {
-            if let Ok(i) = int.extract::<i64>() {
-                writer.write_i64(i);
-            } else {
-                self.write_number(&int_repr(int)?, writer)?;
-            }
-        } else if let Ok(float) = value.cast::<PyFloat>() {
-            self.write_float(float.value(), writer)?;
+            self.write_int(int, writer)?;
         } else if let Ok(list) = value.cast::<PyList>() {
             self.write_seq(list.iter(), writer)?;
         } else if let Ok(tuple) = value.cast::<PyTuple>() {
             self.write_seq(tuple.iter(), writer)?;
         } else if let Ok(dict) = value.cast::<PyDict>() {
             self.write_dict(dict, writer)?;
+        } else if let Ok(float) = value.cast::<PyFloat>() {
+            self.write_float(float.value(), writer)?;
         } else if value.is_instance_of::<LosslessFloat>() {
             // a `LosslessFloat` may be built from bytes with JSON whitespace around the number
             let text = value.str()?;
             let number = text.to_str()?.trim_matches([' ', '\t', '\n', '\r']);
             self.write_number(number, writer)?;
-        } else if value.is_instance(decimal_type(py)?)? {
+        } else if value.is_instance(decimal_type(value.py())?)? {
             self.write_number(&decimal_str(value)?, writer)?;
         } else {
             let type_name = value.get_type().name()?;
@@ -145,6 +168,15 @@ impl State {
             return Err(PyTypeError::new_err(msg));
         }
         Ok(())
+    }
+
+    fn write_int<F: JsonFormat>(&self, int: &Bound<'_, PyInt>, writer: &mut JsonWriter<F>) -> PyResult<()> {
+        if let Ok(i) = int.extract::<i64>() {
+            writer.write_i64(i);
+            Ok(())
+        } else {
+            self.write_number(&int_repr(int)?, writer)
+        }
     }
 
     fn write_seq<'py, F: JsonFormat>(
