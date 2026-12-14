@@ -40,6 +40,11 @@ lint-md: .uv
 test:
 	cargo test
 
+# the python feature calls into CPython, which miri cannot run
+.PHONY: miri
+miri:
+	MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly miri nextest run -p jiter --features serde --lib --test main --test serde --test mutants
+
 .PHONY: python-install
 python-install:
 	uv sync --all-groups --all-packages

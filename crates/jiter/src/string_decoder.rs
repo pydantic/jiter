@@ -399,7 +399,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(8192))]
+        #![proptest_config(ProptestConfig::with_cases(if cfg!(miri) { 8 } else { 8192 }))]
 
         /// What the `unsafe` users of [`StringOutput`] rely on: the output is UTF-8, it is ASCII
         /// whenever it says so, and a closed string is the one serde_json reads.

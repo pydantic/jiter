@@ -1940,8 +1940,9 @@ fn test_string_simd_chunks_all_offsets() {
 #[test]
 fn test_string_simd_chunks_partial() {
     // the same as above in partial mode, truncating at every byte: the SIMD non-ascii branch
-    // skips a whole chunk at a time, so the tail it leaves to the fallback varies with the offset
-    for pad in 0..40 {
+    // skips a whole chunk at a time, so the tail it leaves to the fallback varies with the offset;
+    // a third of the offsets under Miri
+    for pad in (0..40).step_by(if cfg!(miri) { 3 } else { 1 }) {
         let prefix = "a".repeat(pad);
         for insert in ["é", "中", "💩", "中中中中", r"\n"] {
             let json = format!("\"{prefix}{insert}{}\"", "b".repeat(20));
@@ -2058,8 +2059,8 @@ fn test_partial_pass1() {
     let json = read_file("./benches/pass1.json");
     let json_bytes = json.as_bytes();
 
-    // test all position in the string
-    for i in 1..json_bytes.len() {
+    // test all position in the string, a sample of them under Miri
+    for i in (1..json_bytes.len()).step_by(if cfg!(miri) { 17 } else { 1 }) {
         let partial_json = &json_bytes[..i];
         let value = JsonValue::parse_with_config(partial_json, false, PartialMode::TrailingStrings).unwrap();
         assert!(matches!(value, JsonValue::Array(_)));
@@ -2071,8 +2072,8 @@ fn test_partial_medium_response() {
     let json = read_file("./benches/medium_response.json");
     let json_bytes = json.as_bytes();
 
-    // test all position in the string
-    for i in 1..json_bytes.len() {
+    // test all position in the string, a sample of them under Miri
+    for i in (1..json_bytes.len()).step_by(if cfg!(miri) { 37 } else { 1 }) {
         let partial_json = &json_bytes[..i];
         let value = JsonValue::parse_with_config(partial_json, false, PartialMode::TrailingStrings).unwrap();
         assert!(matches!(value, JsonValue::Object(_)));
@@ -2110,11 +2111,17 @@ fn skip_resumes_each_container_kind() {
         (0..199).map(|depth| depth % 2 == 1).collect(),
         (0..199).map(|depth| depth / 64 % 2 == 0).collect(),
     ];
-    for boundary in [63, 64, 65, 127, 128, 129, 191, 192, 193] {
+    // Miri takes seconds for each case at this depth
+    let boundaries: &[usize] = if cfg!(miri) {
+        &[64, 128, 192]
+    } else {
+        &[63, 64, 65, 127, 128, 129, 191, 192, 193]
+    };
+    for &boundary in boundaries {
         cases.push((0..199).map(|depth| depth == boundary).collect());
         cases.push((0..199).map(|depth| depth != boundary).collect());
     }
-    for _ in 0..200 {
+    for _ in 0..if cfg!(miri) { 8 } else { 200 } {
         let depth = 1 + (rand() % 199) as usize;
         cases.push((0..depth).map(|_| rand() % 2 == 0).collect());
     }
@@ -2159,6 +2166,9 @@ fn test_many_floats() {
         state
     };
     let digit = |value: u64| char::from(b'0' + (value % 10) as u8);
+    // under Miri every loop below covers a sample of its range
+    let step = if cfg!(miri) { 6 } else { 1 };
+    let random_cases = if cfg!(miri) { 40 } else { 10_000 };
 
     // values which a previous implementation, summing separately-parsed integer and fraction
     // f64s, got wrong by 1 ulp
@@ -2169,7 +2179,7 @@ fn test_many_floats() {
 
     // every exponent from far below the subnormal range (parses to 0) to far above f64::MAX
     // (parses to inf), with mantissas of increasing digit count
-    for exp in -350..=350 {
+    for exp in (-350..=350).step_by(step * step) {
         for mantissa in ["1", "7.3", "2.225073858507", "1.7976931348623157"] {
             check_float_bits(&format!("{mantissa}e{exp}"));
             check_float_bits(&format!("-{mantissa}E{exp}"));
@@ -2178,8 +2188,8 @@ fn test_many_floats() {
 
     // every combination of integer and fraction digit counts, crossing the exact-u64-mantissa
     // limits (19 significant digits, 16+ fraction digits, 18+ integer digits) in both directions
-    for int_len in 1..=25 {
-        for frac_len in 1..=30 {
+    for int_len in (1..=25).step_by(step) {
+        for frac_len in (1..=30).step_by(step) {
             let mut s = String::new();
             if rand() % 2 == 0 {
                 s.push('-');
@@ -2199,7 +2209,7 @@ fn test_many_floats() {
     // round-tripped doubles from random bit patterns: shortest representation and full digits;
     // large integral doubles format without a `.` or exponent and jiter parses them as ints
     let mut checked = 0;
-    while checked < 10_000 {
+    while checked < random_cases {
         let f = f64::from_bits(rand());
         if f.is_finite() {
             for s in [format!("{f}"), format!("{f:?}")] {
@@ -2212,7 +2222,7 @@ fn test_many_floats() {
     }
 
     // zero integer parts with leading fraction zeros, and near-halfway values with long tails
-    for _ in 0..10_000 {
+    for _ in 0..random_cases {
         let mut s = String::from("0.");
         for _ in 0..(rand() % 5) {
             s.push('0');
