@@ -243,7 +243,7 @@ jobs:
           token: ${{ secrets.CODSPEED_TOKEN }}
 
   bench-memory:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
 
     env:
       JSON_CASES: ${{ github.workspace }}/json-cases
@@ -276,6 +276,8 @@ jobs:
 
       - name: build the json-cases corpus
         run: make -C json-cases build
+
+      - run: echo "PYO3_ENVIRONMENT_SIGNATURE=$(python3 -V)" >> "$GITHUB_ENV"
 
       - run: cargo codspeed build -m memory -F python -p jiter
 
