@@ -147,6 +147,7 @@ impl<'j> Parser<'j> {
         }
     }
 
+    #[inline]
     pub fn object_step<'t, D: AbstractStringDecoder<'t, 'j>>(
         &mut self,
         tape: &'t mut Tape,
