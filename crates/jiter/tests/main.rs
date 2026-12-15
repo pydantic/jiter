@@ -2346,3 +2346,25 @@ fn test_trailing_strings_checks_closed_strings() {
     let expected = JsonValue::parse(br#"{"b": 1, "role": "admin"}"#, false).unwrap();
     assert_eq!(v, expected);
 }
+
+#[test]
+fn number_too_large_is_infinity_whatever_allow_inf_nan() {
+    // `allow_inf_nan` is about the `NaN`, `Infinity` and `-Infinity` tokens: `1e400` is valid JSON
+    for allow_inf_nan in [false, true] {
+        for (json, expected) in [("1e400", f64::INFINITY), ("-1e400", f64::NEG_INFINITY)] {
+            let value = JsonValue::parse(json.as_bytes(), allow_inf_nan).unwrap();
+            assert_eq!(value, JsonValue::Float(expected), "{json}");
+
+            let mut jiter = Jiter::new(json.as_bytes());
+            if allow_inf_nan {
+                jiter = jiter.with_allow_inf_nan();
+            }
+            assert_eq!(jiter.next_float().unwrap(), expected, "{json}");
+            jiter.finish().unwrap();
+        }
+    }
+    for json in ["Infinity", "-Infinity", "NaN"] {
+        assert!(JsonValue::parse(json.as_bytes(), false).is_err(), "{json}");
+        assert!(JsonValue::parse(json.as_bytes(), true).is_ok(), "{json}");
+    }
+}

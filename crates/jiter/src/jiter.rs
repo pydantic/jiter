@@ -35,7 +35,6 @@ impl<'j> Jiter<'j> {
     ///
     /// # Arguments
     /// - `data`: The JSON data to be parsed.
-    /// - `allow_inf_nan`: Whether to allow `NaN`, `Infinity` and `-Infinity` as numbers.
     pub fn new(data: &'j [u8]) -> Self {
         Self {
             data,
@@ -65,6 +64,8 @@ impl<'j> Jiter<'j> {
         self.tape
     }
 
+    /// Allow the non-JSON tokens `NaN`, `Infinity` and `-Infinity` as numbers. This does not
+    /// affect a number too large for an `f64`, such as `1e400`.
     pub fn with_allow_inf_nan(mut self) -> Self {
         self.allow_inf_nan = true;
         self

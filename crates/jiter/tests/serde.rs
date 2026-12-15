@@ -584,11 +584,17 @@ fn big_integers_into_floats() {
         assert!(float.to_bits().abs_diff(expected.to_bits()) <= ulps, "{json}: {float}");
         assert_eq!(serde_json::from_str::<f64>(json).unwrap().to_bits(), expected.to_bits());
         let expected_f32: f32 = json.parse().unwrap();
-        let float = from_str::<f32>(json).unwrap();
-        assert!(
-            u64::from(float.to_bits().abs_diff(expected_f32.to_bits())) <= ulps,
-            "{json}: {float}"
-        );
+        if expected_f32.is_finite() {
+            let float = from_str::<f32>(json).unwrap();
+            assert!(
+                u64::from(float.to_bits().abs_diff(expected_f32.to_bits())) <= ulps,
+                "{json}: {float}"
+            );
+        } else {
+            // 2^128 and what rounds to it are too large for an `f32`
+            assert_out_of_range(from_str::<f32>(json), json);
+            assert!(serde_json::from_str::<f32>(json).is_err(), "{json}");
+        }
         let float = from_str::<Option<f64>>(json).unwrap().unwrap();
         assert!(float.to_bits().abs_diff(expected.to_bits()) <= ulps, "{json}: {float}");
     }
@@ -686,14 +692,176 @@ fn non_finite_into_f64_keeps_real_value() {
     assert!(s.y.is_nan());
 }
 
+/// Assert that `result` is the error for a number too large for its target, at the start of `json`.
+fn assert_out_of_range<T: std::fmt::Debug>(result: Result<T, Error>, json: &str) {
+    match result {
+        Err(Error::Syntax(e)) => {
+            assert_eq!(e.error_type, jiter::JsonErrorType::NumberOutOfRange, "{json}");
+            // without `num-bigint` an integer outside the `i64` range is refused where its digits
+            // start, after any sign, before it could become a float
+            let integer = !json.contains(['.', 'e']);
+            if cfg!(feature = "num-bigint") || !integer {
+                assert_eq!(e.index, 0, "{json}");
+            }
+        }
+        other => panic!("{json}: expected NumberOutOfRange, got {other:?}"),
+    }
+}
+
+/// As [`from_str`], with the `NaN`, `Infinity` and `-Infinity` tokens allowed.
+fn from_str_inf_nan<'de, T: Deserialize<'de>>(json: &'de str) -> Result<T, Error> {
+    let mut de = JiterDeserializer::new(json.as_bytes()).with_allow_inf_nan();
+    let value = T::deserialize(&mut de)?;
+    de.finish()?;
+    Ok(value)
+}
+
+#[derive(Deserialize, PartialEq, Debug)]
+#[serde(untagged)]
+enum NumberOrText {
+    Number(f64),
+    Text(String),
+}
+
 #[test]
-fn overflow_into_value_no_longer_null() {
-    // 1e400 overflows to inf; into `Value` it becomes a string
-    let v: serde_json::Value = from_str("1e400").unwrap();
-    assert_eq!(v, serde_json::Value::String("Infinity".into()));
-    // into a typed f64 it's the real infinity
-    let f: f64 = from_str("1e400").unwrap();
-    assert!(f.is_infinite());
+fn number_too_large_for_f64() {
+    let digits = "9".repeat(400);
+    let negative_digits = format!("-{digits}");
+    for json in [
+        "1e400",
+        "-1e400",
+        "1.5e309",
+        "1e999999999",
+        digits.as_str(),
+        negative_digits.as_str(),
+    ] {
+        // serde_json rejects each of these for a float
+        assert!(serde_json::from_str::<f64>(json).is_err(), "{json}");
+        assert!(serde_json::from_str::<f32>(json).is_err(), "{json}");
+
+        // allowing the tokens does not allow a number that is too large
+        assert_out_of_range(from_str::<f64>(json), json);
+        assert_out_of_range(from_str_inf_nan::<f64>(json), json);
+        assert_out_of_range(from_str::<f32>(json), json);
+        assert_out_of_range(from_str_inf_nan::<f32>(json), json);
+        assert_out_of_range(from_str::<Option<f64>>(json), json);
+        // a number is never seen as a string, or as `null`
+        assert_out_of_range(from_str::<serde_json::Value>(json), json);
+        assert_out_of_range(from_str_inf_nan::<serde_json::Value>(json), json);
+        assert_out_of_range(from_str::<NumberOrText>(json), json);
+        assert_out_of_range(from_str_inf_nan::<NumberOrText>(json), json);
+    }
+
+    // the error is where the number starts
+    match from_str::<Vec<f64>>("[1, 1e400]") {
+        Err(Error::Syntax(e)) => assert_eq!((e.error_type, e.index), (jiter::JsonErrorType::NumberOutOfRange, 4)),
+        other => panic!("{other:?}"),
+    }
+    match from_str::<BTreeMap<String, serde_json::Value>>(r#"{"a": -1e400}"#) {
+        Err(Error::Syntax(e)) => assert_eq!((e.error_type, e.index), (jiter::JsonErrorType::NumberOutOfRange, 6)),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn largest_and_smallest_f64() {
+    for json in [
+        "1.7976931348623157e308",
+        "-1.7976931348623157e308",
+        "1e308",
+        "1e-400",
+        "-1e-400",
+        "5e-324",
+    ] {
+        let expected = serde_json::from_str::<f64>(json).unwrap();
+        assert_eq!(from_str::<f64>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
+        assert_eq!(
+            from_str::<NumberOrText>(json).unwrap(),
+            NumberOrText::Number(expected),
+            "{json}"
+        );
+    }
+}
+
+#[test]
+fn number_too_large_for_f32() {
+    for json in ["1e39", "-1e39", "3.5e38", "3.4028235677973367e38"] {
+        assert!(serde_json::from_str::<f32>(json).is_err(), "{json}");
+        assert_out_of_range(from_str::<f32>(json), json);
+        assert_out_of_range(from_str_inf_nan::<f32>(json), json);
+        assert_out_of_range(from_str::<Option<f32>>(json), json);
+        // each is a finite `f64`
+        let expected = serde_json::from_str::<f64>(json).unwrap();
+        assert_eq!(from_str::<f64>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
+    }
+}
+
+#[test]
+fn f32_just_below_the_overflow_midpoint() {
+    // as an `f64` each rounds to the midpoint of `f32::MAX` and infinity, which narrows to
+    // infinity, but the nearest `f32` to the number itself is `f32::MAX`
+    for json in [
+        "3.40282356779733650e38",
+        "340282356779733650000000000000000000000.0",
+        "3.4028235677973366e38",
+    ] {
+        let expected = serde_json::from_str::<f32>(json).unwrap();
+        assert_eq!(expected, f32::MAX, "{json}");
+        assert_eq!(from_str::<f32>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
+    }
+    assert_eq!(from_str::<f32>("3.4028234e38").unwrap(), f32::MAX);
+    assert_eq!(from_str::<f32>("-3.4028234e38").unwrap(), f32::MIN);
+}
+
+#[test]
+fn f32_too_large_inside_buffered_formats() {
+    // serde holds the number as an `f64` and narrows it itself, the deserializer never sees `f32`
+    #[derive(Deserialize, Debug)]
+    #[serde(untagged)]
+    enum Narrow {
+        Float(f32),
+    }
+    let Narrow::Float(float) = from_str::<Narrow>("1e39").unwrap();
+    assert!(float.is_infinite());
+    // a number too large for the `f64` it is held as is still an error
+    assert_out_of_range(from_str::<Narrow>("1e400"), "1e400");
+}
+
+#[test]
+fn tokens_are_not_affected_by_overflow_handling() {
+    // off by default, and then a syntax error, not a range error
+    for json in ["Infinity", "-Infinity", "NaN"] {
+        match from_str::<f64>(json) {
+            Err(Error::Syntax(e)) => assert_ne!(e.error_type, jiter::JsonErrorType::NumberOutOfRange, "{json}"),
+            other => panic!("{json}: {other:?}"),
+        }
+    }
+    assert_eq!(from_str_inf_nan::<f64>("Infinity").unwrap(), f64::INFINITY);
+    assert_eq!(from_str_inf_nan::<f64>("-Infinity").unwrap(), f64::NEG_INFINITY);
+    assert!(from_str_inf_nan::<f64>("NaN").unwrap().is_nan());
+    assert_eq!(from_str_inf_nan::<f32>("-Infinity").unwrap(), f32::NEG_INFINITY);
+    assert!(from_str_inf_nan::<f32>("NaN").unwrap().is_nan());
+    assert_eq!(
+        from_str_inf_nan::<Vec<NumberOrText>>("[Infinity, -Infinity, NaN, 1.5]").unwrap(),
+        vec![
+            NumberOrText::Text("Infinity".into()),
+            NumberOrText::Text("-Infinity".into()),
+            NumberOrText::Text("NaN".into()),
+            NumberOrText::Number(1.5),
+        ]
+    );
+}
+
+#[test]
+fn too_large_number_in_a_skipped_field() {
+    // a value that is skipped is not decoded, as in serde_json
+    #[derive(Deserialize, PartialEq, Debug)]
+    struct Doc {
+        kept: u8,
+    }
+    let json = r#"{"dropped": 1e400, "kept": 1}"#;
+    assert_eq!(from_str::<Doc>(json).unwrap(), Doc { kept: 1 });
+    assert_eq!(serde_json::from_str::<Doc>(json).unwrap(), Doc { kept: 1 });
 }
 
 #[test]
