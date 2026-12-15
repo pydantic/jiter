@@ -19,10 +19,20 @@
 //! `u128`, which serde's buffered formats (untagged and internally tagged enums, flattened fields)
 //! do not accept.
 //!
-//! Non-finite floats (`NaN`/`Infinity`, enabled via [`JiterDeserializer::with_allow_inf_nan`], or
-//! produced by overflow) reach a typed `f64`/`f32` target as the real value, but a
-//! `deserialize_any` target (which can't hold them) receives the canonical string
-//! `"NaN"`/`"Infinity"`/`"-Infinity"`.
+//! A number too large for an `f64`, such as `1e400`, or for an `f32` target, such as `1e39`, is an
+//! error with [`JsonErrorType::NumberOutOfRange`], as it is in `serde_json`. It is not read as
+//! infinity, which is what [`Jiter`](crate::Jiter) and [`JsonValue`](crate::JsonValue) do.
+//!
+//! The `NaN`, `Infinity` and `-Infinity` tokens are not JSON and are a syntax error unless
+//! enabled via [`JiterDeserializer::with_allow_inf_nan`]. That is all the option changes, a number
+//! that is too large is an error with or without it. When enabled, the tokens reach a typed
+//! `f64`/`f32` target as the real value, but a `deserialize_any` target (which can't hold them)
+//! receives the canonical string `"NaN"`/`"Infinity"`/`"-Infinity"`.
+//!
+//! Where serde buffers a value before deserializing it, it holds a float as an `f64` and narrows
+//! it itself, so an `f32` there still becomes infinity for a number such as `1e39`. That applies
+//! to untagged and internally tagged enums, flattened fields, and an adjacently tagged enum whose
+//! content comes before its tag.
 //!
 //! ```rust
 //! use serde::Deserialize;
@@ -194,10 +204,22 @@ impl<'j> JiterDeserializer<'j> {
         }
     }
 
-    /// Allow `NaN`, `Infinity` and `-Infinity` in numbers (off by default).
+    /// Allow the tokens `NaN`, `Infinity` and `-Infinity` where a number is expected (off by
+    /// default). They are not JSON, but Python's `json` module reads and writes them.
+    ///
+    /// This has no effect on a number too large for its target, which is always an error.
     pub fn with_allow_inf_nan(mut self) -> Self {
         self.allow_inf_nan = true;
         self
+    }
+
+    /// Whether the number at `start` is one of the `NaN`, `Infinity` and `-Infinity` tokens, and
+    /// not a number in digits.
+    fn is_non_finite_token(&self, start: usize) -> bool {
+        matches!(
+            self.parser.slice(start..start + 2),
+            Some([b'N' | b'I', _] | [b'-', b'I'])
+        )
     }
 
     /// Set the max nesting depth (default [`DEFAULT_RECURSION_LIMIT`]); deeper input errors with
@@ -305,8 +327,9 @@ impl<'de> de::Deserializer<'de> for &mut JiterDeserializer<'de> {
                 .parser
                 .consume_number::<NumberAny>(peek.into_inner(), self.allow_inf_nan)?
             {
-                NumberAny::Int(int) => visit_int(int, visitor),
+                NumberAny::Int(int) => visit_int(int, visitor, start),
                 NumberAny::Float(f) if f.is_finite() => visitor.visit_f64(f),
+                NumberAny::Float(_) if !self.is_non_finite_token(start) => Err(number_out_of_range(start)),
                 // this target can't hold a non-finite float; emit the canonical string instead.
                 // typed `f64`/`f32` bypass this via `deserialize_number` and get the real value.
                 NumberAny::Float(f) => visitor.visit_borrowed_str(non_finite_str(f)),
@@ -361,11 +384,11 @@ impl<'de> de::Deserializer<'de> for &mut JiterDeserializer<'de> {
 
     /// Typed float target: receives the real value, including non-finite (unlike `deserialize_any`).
     fn deserialize_f64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        deserialize_number(self, visitor)
+        deserialize_number(self, visitor, false)
     }
 
     fn deserialize_f32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        deserialize_number(self, visitor)
+        deserialize_number(self, visitor, true)
     }
 
     /// Skip the next value without decoding it.
@@ -388,26 +411,77 @@ impl<'de> de::Deserializer<'de> for &mut JiterDeserializer<'de> {
     }
 }
 
-/// Deserialize a number for a typed float target, keeping non-finite values as real `f64`s.
-fn deserialize_number<'de, V: Visitor<'de>>(de: &mut JiterDeserializer<'de>, visitor: V) -> Result<V::Value, Error> {
+/// Deserialize a number for a typed float target, keeping the non-finite tokens as real `f64`s.
+///
+/// # Arguments
+/// - `narrow`: Whether the target is an `f32`, for which a number that is finite as an `f64` can
+///   still be too large.
+#[allow(clippy::cast_possible_truncation)]
+fn deserialize_number<'de, V: Visitor<'de>>(
+    de: &mut JiterDeserializer<'de>,
+    visitor: V,
+    narrow: bool,
+) -> Result<V::Value, Error> {
     let peek = de.parser.peek()?;
     if peek.is_num() {
-        match de
+        let start = de.parser.index;
+        let float = match de
             .parser
             .consume_number::<NumberAny>(peek.into_inner(), de.allow_inf_nan)?
         {
             #[cfg(feature = "num-bigint")]
             NumberAny::Int(NumberInt::BigInt(big)) => {
                 use num_traits::ToPrimitive;
-                visitor.visit_f64(big.to_f64().unwrap_or(f64::NAN))
+                big.to_f64().unwrap_or(f64::NAN)
             }
-            NumberAny::Int(int) => visit_int(int, visitor),
-            NumberAny::Float(f) => visitor.visit_f64(f),
+            NumberAny::Int(int) => return visit_int(int, visitor, start),
+            NumberAny::Float(f) => f,
+        };
+        if float.is_finite() {
+            if narrow && (float as f32).is_infinite() {
+                visit_f32_near_max(de, visitor, start)
+            } else {
+                visitor.visit_f64(float)
+            }
+        } else if de.is_non_finite_token(start) {
+            visitor.visit_f64(float)
+        } else {
+            Err(number_out_of_range(start))
         }
     } else {
         // not a number: let `deserialize_any` produce the type error
         (&mut *de).deserialize_any(visitor)
     }
+}
+
+/// Visit a number that narrows from `f64` to an infinite `f32`, reading it again as an `f32`.
+///
+/// Rounding to `f64` first can land on the midpoint between `f32::MAX` and infinity, which then
+/// rounds up, for a number whose nearest `f32` is `f32::MAX`. The number's own text decides.
+///
+/// # Arguments
+/// - `start`: Index of the number in the input, which ends at the parser's position.
+#[cold]
+fn visit_f32_near_max<'de, V: Visitor<'de>>(
+    de: &JiterDeserializer<'de>,
+    visitor: V,
+    start: usize,
+) -> Result<V::Value, Error> {
+    let nearest = de
+        .parser
+        .slice(start..de.parser.index)
+        .and_then(|number| std::str::from_utf8(number).ok())
+        .and_then(|number| number.parse::<f32>().ok());
+    match nearest {
+        Some(float) if float.is_finite() => visitor.visit_f32(float),
+        _ => Err(number_out_of_range(start)),
+    }
+}
+
+/// The error for a number at `start` which is too large for its target.
+#[cold]
+fn number_out_of_range(start: usize) -> Error {
+    Error::Syntax(JsonError::new(JsonErrorType::NumberOutOfRange, start))
 }
 
 /// Canonical text for a non-finite float.
@@ -432,7 +506,11 @@ fn visit_str_output<'de, V: Visitor<'de>>(output: &StringOutput<'_, 'de>, visito
 }
 
 /// Visit an integer, narrowing big ints to the smallest primitive that fits.
-fn visit_int<'de, V: Visitor<'de>>(int: NumberInt, visitor: V) -> Result<V::Value, Error> {
+///
+/// # Arguments
+/// - `start`: Index of the number in the input, for the position of an error.
+#[cfg_attr(not(feature = "num-bigint"), allow(unused_variables))]
+fn visit_int<'de, V: Visitor<'de>>(int: NumberInt, visitor: V, start: usize) -> Result<V::Value, Error> {
     match int {
         NumberInt::Int(i) => visitor.visit_i64(i),
         #[cfg(feature = "num-bigint")]
@@ -445,7 +523,10 @@ fn visit_int<'de, V: Visitor<'de>>(int: NumberInt, visitor: V) -> Result<V::Valu
             } else if let Some(u) = big.to_u128() {
                 visitor.visit_u128(u)
             } else {
-                visitor.visit_f64(big.to_f64().unwrap_or(f64::NAN))
+                match big.to_f64() {
+                    Some(float) if float.is_finite() => visitor.visit_f64(float),
+                    _ => Err(number_out_of_range(start)),
+                }
             }
         }
     }
