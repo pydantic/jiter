@@ -365,13 +365,20 @@ where
                 match next_inner {
                     // these escapes are easy to validate
                     b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => (),
-                    b'u' => {
-                        let (_, new_index) = parse_escape(data, index)?;
-                        index = new_index;
-                    }
+                    b'u' => match parse_escape(data, index) {
+                        Ok((_, new_index)) => index = new_index,
+                        // input ends inside the `\u` escape, keep the span before the backslash
+                        Err(e) if allow_partial && e.error_type == JsonErrorType::EofWhileParsingString => {
+                            return Ok((start..index - 1, e.index));
+                        }
+                        Err(e) => return Err(e),
+                    },
                     _ => return json_err!(InvalidEscape, index),
                 }
                 index += 1;
+            } else if allow_partial {
+                // input ends right after the backslash, keep the span before it
+                return Ok((start..index - 1, index));
             } else {
                 return json_err!(EofWhileParsingString, index);
             }
@@ -408,23 +415,77 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(8192))]
+        #![proptest_config(ProptestConfig::with_cases(if cfg!(miri) { 8 } else { 8192 }))]
 
         /// What the `unsafe` users of [`StringOutput`] rely on: the output is UTF-8, it is ASCII
         /// whenever it says so, and a closed string is the one serde_json reads.
         #[test]
         fn output_upholds_its_invariants(data in string_soup(), allow_partial in any::<bool>()) {
-            let mut tape = Tape::default();
-            if let Ok((output, end)) = StringDecoder::decode(&data, 0, &mut tape, allow_partial) {
-                let s = output.as_str();
-                prop_assert!(from_utf8(s.as_bytes()).is_ok());
-                prop_assert!(!output.ascii_only() || s.is_ascii());
-                prop_assert!(end <= data.len());
-                if end < data.len() || !allow_partial {
-                    let expected: String = serde_json::from_slice(&data[..end]).unwrap();
-                    prop_assert_eq!(s, expected);
-                } else if let Ok(expected) = serde_json::from_slice::<String>(&data[..end]) {
-                    prop_assert_eq!(s, expected);
+            check_output(&data, allow_partial)?;
+        }
+    }
+
+    fn check_output(data: &[u8], allow_partial: bool) -> Result<(), TestCaseError> {
+        let mut tape = Tape::default();
+        if let Ok((output, end)) = StringDecoder::decode(data, 0, &mut tape, allow_partial) {
+            let s = output.as_str();
+            prop_assert!(from_utf8(s.as_bytes()).is_ok());
+            prop_assert!(!output.ascii_only() || s.is_ascii());
+            prop_assert!(end <= data.len());
+            if end < data.len() || !allow_partial {
+                let expected: String = serde_json::from_slice(&data[..end]).unwrap();
+                prop_assert_eq!(s, expected);
+            } else if let Ok(expected) = serde_json::from_slice::<String>(&data[..end]) {
+                prop_assert_eq!(s, expected);
+            }
+        }
+        Ok(())
+    }
+
+    /// Every kind of piece the decoder treats differently, at every offset within and just past
+    /// the 16-byte SIMD chunks, closed, cut short, and followed by more of the string.
+    #[test]
+    fn output_upholds_its_invariants_at_chunk_boundaries() {
+        let pieces: [&[u8]; 20] = [
+            b"",
+            "é".as_bytes(),
+            "€".as_bytes(),
+            "😀".as_bytes(),
+            b"\x7f",
+            b"\\n",
+            b"\\\"",
+            b"\\u0041",
+            b"\\u00e9",
+            b"\\ud83d\\ude00",
+            b"\\ud83d",
+            b"\\ude00",
+            b"\\u12",
+            b"\\x",
+            b"\\",
+            b"\xc3",
+            b"\xf0\x9f",
+            b"\xff",
+            b"\x01",
+            b"\"",
+        ];
+        // under Miri, the offsets around the first chunk boundary and the second
+        let pads: Vec<usize> = if cfg!(miri) {
+            (0..=17).chain(30..=33).collect()
+        } else {
+            (0..=33).collect()
+        };
+        for pad in pads {
+            for piece in pieces {
+                for tail in [&b""[..], b"\"", b"tail\"", b"a longer tail of plain text\""] {
+                    let mut data = vec![b'"'];
+                    data.extend(std::iter::repeat_n(b'a', pad));
+                    data.extend(piece);
+                    data.extend(tail);
+                    for allow_partial in [false, true] {
+                        check_output(&data, allow_partial).unwrap_or_else(|e| {
+                            panic!("{:?} partial={allow_partial}: {e}", data.escape_ascii().to_string())
+                        });
+                    }
                 }
             }
         }

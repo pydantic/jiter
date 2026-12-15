@@ -1,0 +1,69 @@
+name: CodSpeed walltime
+
+# Simulation and memory benchmarks run in ci.yml. Walltime needs the CodSpeed bare-metal runner,
+# so it is opt-in on a PR through the `Full Codspeed` label, and `labeled` is a trigger.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+permissions: {}
+
+# a push cancels the run for the commit it replaces; the last part keeps an unrelated label, whose
+# run skips the job, from cancelling a run in progress
+concurrency:
+  group: codspeed-walltime-${{ github.event.pull_request.number }}-${{ github.event.action != 'labeled' || github.event.label.name == 'Full Codspeed' }}
+  cancel-in-progress: true
+
+env:
+  JITER_BENCH_SEED: '0'
+  UV_LOCKED: '1'
+  JSON_CASES: ${{ github.workspace }}/json-cases
+  # keep in step with ci.yml
+  JSON_CASES_REF: 12caaa624f399d603db09dd634ae866425f737f0 # 2026-08-22
+
+jobs:
+  walltime:
+    name: benchmarks (walltime)
+    # only a labelled PR, and not a rerun for some other label being added to it
+    if: >-
+      contains(github.event.pull_request.labels.*.name, 'Full Codspeed')
+      && (github.event.action != 'labeled' || github.event.label.name == 'Full Codspeed')
+    runs-on: codspeed-macro
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@cec208311dfd045dd5311c1add060b2062131d57 # v8.0.0
+        with:
+          python-version: '3.13'
+          enable-cache: true # zizmor: ignore[cache-poisoning] -- Job does not produce release artifacts and does not have sensitive permissions
+
+      - name: check out the json-cases corpus
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: samuelcolvin/json-cases
+          ref: ${{ env.JSON_CASES_REF }}
+          path: json-cases
+          persist-credentials: false
+
+      - uses: moonrepo/setup-rust@abb2d32350334249b178c401e5ec5836e0cd88d3 # v1.3.0
+        with:
+          channel: stable
+          cache-target: release
+          bins: cargo-codspeed
+
+      - run: uv run crates/jiter/benches/generate_big.py
+
+      - name: build the json-cases corpus
+        run: make -C json-cases build
+
+      - run: cargo codspeed build -m walltime -F python -p jiter
+
+      - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
+        with:
+          # ASLR shifts the memory layout per process, see https://github.com/pydantic/jiter/pull/284
+          run: setarch $(uname -m) -R cargo codspeed run
+          mode: walltime
+          token: ${{ secrets.CODSPEED_TOKEN }}

@@ -964,13 +964,15 @@ fn test_recursion_limit() {
 
 #[test]
 fn test_recursion_limit_incr() {
-    let json = (0..2000).map(|_| "[1]".to_string()).collect::<Vec<_>>().join(", ");
+    // more arrays than the recursion limit, far more outside Miri
+    let count = if cfg!(miri) { 300 } else { 2000 };
+    let json = (0..count).map(|_| "[1]".to_string()).collect::<Vec<_>>().join(", ");
     let json = format!("[{json}]");
     let bytes = json.as_bytes();
     let value = JsonValue::parse(bytes, false).unwrap();
     match value {
         JsonValue::Array(v) => {
-            assert_eq!(v.len(), 2000);
+            assert_eq!(v.len(), count);
         }
         _ => panic!("expected array"),
     }
@@ -1056,8 +1058,10 @@ fn test_4300_int() {
 #[cfg(feature = "num-bigint")]
 #[test]
 fn signed_integer_digit_limit() {
+    // each number at the limit takes Miri several seconds
+    let lengths: &[usize] = if cfg!(miri) { &[4300, 4301] } else { &[4299, 4300, 4301] };
     for sign in ["", "-"] {
-        for digits in [4299, 4300, 4301] {
+        for &digits in lengths {
             let json = format!("{sign}{}", "9".repeat(digits));
             let bytes = json.as_bytes();
             let any = NumberAny::from_bytes(bytes, false);
@@ -1824,6 +1828,29 @@ fn jiter_partial_string_escape() {
 }
 
 #[test]
+fn jiter_partial_bytes_escape() {
+    // next_bytes should agree with next_str when the input is truncated inside an escape
+    for data in [
+        br#"["foo\"#.as_slice(),
+        br#"["foo\u"#.as_slice(),
+        br#"["foo\u1"#.as_slice(),
+        br#"["foo\u12"#.as_slice(),
+        br#"["foo\u123"#.as_slice(),
+    ] {
+        let mut str_jiter = Jiter::new(data).with_allow_partial_strings();
+        assert_eq!(str_jiter.next_array().unwrap(), Some(Peek::String));
+        let s = str_jiter.next_str().unwrap();
+
+        let mut bytes_jiter = Jiter::new(data).with_allow_partial_strings();
+        assert_eq!(bytes_jiter.next_array().unwrap(), Some(Peek::String));
+        let b = bytes_jiter.next_bytes().unwrap();
+
+        assert_eq!(b, s.as_bytes(), "data: {:?}", String::from_utf8_lossy(data));
+        assert_eq!(b, b"foo", "data: {:?}", String::from_utf8_lossy(data));
+    }
+}
+
+#[test]
 fn jiter_partial_string_invalid_utf8_position() {
     // input ending inside an escape, then right after a backslash
     for json in [b"\"\\n\xff\\u12".as_slice(), b"\"\\n\xff\\"] {
@@ -1883,13 +1910,7 @@ fn jiter_partial_string_index_never_past_end() {
                 };
                 let index = jiter.current_index();
                 assert!(index <= json.len(), "prefix {i}: index {index} > len {}", json.len());
-                // next_bytes rejects an incomplete escape even in partial mode (next_str truncates it
-                // instead). On that error the index must not have moved
-                let Ok(value_len) = value_len else {
-                    assert_eq!(index, start, "prefix {i}");
-                    assert!(jiter.slice_to_current(start).is_empty(), "prefix {i}");
-                    break;
-                };
+                let value_len = value_len.unwrap();
                 let raw = jiter.slice_to_current(start);
                 assert!(raw.len() > value_len, "prefix {i}: raw {raw:?} shorter than value");
                 peek = jiter.array_step().ok().flatten();
@@ -1913,8 +1934,8 @@ fn test_unicode_roundtrip() {
 #[test]
 fn test_string_simd_chunks_all_offsets() {
     // exercise the SIMD string decoder: place non-ascii characters, escapes and the string end
-    // at every offset relative to the 16-byte SIMD chunks
-    for pad in 0..40 {
+    // at every offset relative to the 16-byte SIMD chunks, a third of them under Miri
+    for pad in (0..40).step_by(if cfg!(miri) { 3 } else { 1 }) {
         let prefix = "a".repeat(pad);
         for insert in ["é", "±", "中", "💩", "中中中中", r"\n", r#"\""#, r"中", ""] {
             for suffix_len in [0, 1, 20] {
@@ -1940,8 +1961,9 @@ fn test_string_simd_chunks_all_offsets() {
 #[test]
 fn test_string_simd_chunks_partial() {
     // the same as above in partial mode, truncating at every byte: the SIMD non-ascii branch
-    // skips a whole chunk at a time, so the tail it leaves to the fallback varies with the offset
-    for pad in 0..40 {
+    // skips a whole chunk at a time, so the tail it leaves to the fallback varies with the offset;
+    // a third of the offsets under Miri
+    for pad in (0..40).step_by(if cfg!(miri) { 3 } else { 1 }) {
         let prefix = "a".repeat(pad);
         for insert in ["é", "中", "💩", "中中中中", r"\n"] {
             let json = format!("\"{prefix}{insert}{}\"", "b".repeat(20));
@@ -2058,8 +2080,8 @@ fn test_partial_pass1() {
     let json = read_file("./benches/pass1.json");
     let json_bytes = json.as_bytes();
 
-    // test all position in the string
-    for i in 1..json_bytes.len() {
+    // test all position in the string, a sample of them under Miri
+    for i in (1..json_bytes.len()).step_by(if cfg!(miri) { 41 } else { 1 }) {
         let partial_json = &json_bytes[..i];
         let value = JsonValue::parse_with_config(partial_json, false, PartialMode::TrailingStrings).unwrap();
         assert!(matches!(value, JsonValue::Array(_)));
@@ -2071,8 +2093,8 @@ fn test_partial_medium_response() {
     let json = read_file("./benches/medium_response.json");
     let json_bytes = json.as_bytes();
 
-    // test all position in the string
-    for i in 1..json_bytes.len() {
+    // test all position in the string, a sample of them under Miri
+    for i in (1..json_bytes.len()).step_by(if cfg!(miri) { 89 } else { 1 }) {
         let partial_json = &json_bytes[..i];
         let value = JsonValue::parse_with_config(partial_json, false, PartialMode::TrailingStrings).unwrap();
         assert!(matches!(value, JsonValue::Object(_)));
@@ -2110,18 +2132,26 @@ fn skip_resumes_each_container_kind() {
         (0..199).map(|depth| depth % 2 == 1).collect(),
         (0..199).map(|depth| depth / 64 % 2 == 0).collect(),
     ];
-    for boundary in [63, 64, 65, 127, 128, 129, 191, 192, 193] {
+    let boundaries: &[usize] = if cfg!(miri) {
+        &[64, 128, 192]
+    } else {
+        &[63, 64, 65, 127, 128, 129, 191, 192, 193]
+    };
+    for &boundary in boundaries {
         cases.push((0..199).map(|depth| depth == boundary).collect());
         cases.push((0..199).map(|depth| depth != boundary).collect());
     }
-    for _ in 0..200 {
+    for _ in 0..if cfg!(miri) { 8 } else { 200 } {
         let depth = 1 + (rand() % 199) as usize;
         cases.push((0..depth).map(|_| rand() % 2 == 0).collect());
     }
 
     for kinds in cases {
         let json = nested_containers(&kinds);
-        JsonValue::parse(json.as_bytes(), false).unwrap();
+        // building the value is most of the time under Miri, and is not what this test is about
+        if !cfg!(miri) {
+            JsonValue::parse(json.as_bytes(), false).unwrap();
+        }
         let mut jiter = Jiter::new(json.as_bytes());
         jiter.next_skip().unwrap_or_else(|e| panic!("{kinds:?}: {e}"));
         jiter.finish().unwrap();
@@ -2159,6 +2189,9 @@ fn test_many_floats() {
         state
     };
     let digit = |value: u64| char::from(b'0' + (value % 10) as u8);
+    // under Miri every loop below covers a sample of its range
+    let step = if cfg!(miri) { 6 } else { 1 };
+    let random_cases = if cfg!(miri) { 40 } else { 10_000 };
 
     // values which a previous implementation, summing separately-parsed integer and fraction
     // f64s, got wrong by 1 ulp
@@ -2169,7 +2202,7 @@ fn test_many_floats() {
 
     // every exponent from far below the subnormal range (parses to 0) to far above f64::MAX
     // (parses to inf), with mantissas of increasing digit count
-    for exp in -350..=350 {
+    for exp in (-350..=350).step_by(step * step) {
         for mantissa in ["1", "7.3", "2.225073858507", "1.7976931348623157"] {
             check_float_bits(&format!("{mantissa}e{exp}"));
             check_float_bits(&format!("-{mantissa}E{exp}"));
@@ -2178,8 +2211,8 @@ fn test_many_floats() {
 
     // every combination of integer and fraction digit counts, crossing the exact-u64-mantissa
     // limits (19 significant digits, 16+ fraction digits, 18+ integer digits) in both directions
-    for int_len in 1..=25 {
-        for frac_len in 1..=30 {
+    for int_len in (1..=25).step_by(step) {
+        for frac_len in (1..=30).step_by(step) {
             let mut s = String::new();
             if rand() % 2 == 0 {
                 s.push('-');
@@ -2199,7 +2232,7 @@ fn test_many_floats() {
     // round-tripped doubles from random bit patterns: shortest representation and full digits;
     // large integral doubles format without a `.` or exponent and jiter parses them as ints
     let mut checked = 0;
-    while checked < 10_000 {
+    while checked < random_cases {
         let f = f64::from_bits(rand());
         if f.is_finite() {
             for s in [format!("{f}"), format!("{f:?}")] {
@@ -2212,7 +2245,7 @@ fn test_many_floats() {
     }
 
     // zero integer parts with leading fraction zeros, and near-halfway values with long tails
-    for _ in 0..10_000 {
+    for _ in 0..random_cases {
         let mut s = String::from("0.");
         for _ in 0..(rand() % 5) {
             s.push('0');

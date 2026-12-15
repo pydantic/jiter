@@ -192,9 +192,10 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   bench:
-    runs-on: codspeed-macro
+    runs-on: ubuntu-latest
 
     env:
+      PYTHONHASHSEED: '0'
       # the corpus the json_cases benchmarks run over, checked out and built below; without it they
       # register nothing and CodSpeed sees only the benchmarks in main.rs
       JSON_CASES: ${{ github.workspace }}/json-cases
@@ -229,18 +230,20 @@ jobs:
       - name: build the json-cases corpus
         run: make -C json-cases build
 
+      # the build cache is shared with jobs on other runner images, and pyo3 does not otherwise
+      # notice that the system python has changed under it
+      - run: echo "PYO3_ENVIRONMENT_SIGNATURE=$(python3 -V)" >> "$GITHUB_ENV"
+
       - run: cargo codspeed build -F python -p jiter
 
-      - uses: CodSpeedHQ/action@4296e51e7041e24dadb86d1d6e8b9320d223dbe8 # v5.0.3
+      - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         with:
-          # ASLR shifts the memory layout per process, moving small benches ~5-10% between runs,
-          # see https://github.com/pydantic/jiter/pull/284
-          run: setarch $(uname -m) -R cargo codspeed run
-          mode: walltime
+          run: cargo codspeed run
+          mode: simulation
           token: ${{ secrets.CODSPEED_TOKEN }}
 
   bench-memory:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
 
     env:
       JSON_CASES: ${{ github.workspace }}/json-cases
@@ -274,9 +277,11 @@ jobs:
       - name: build the json-cases corpus
         run: make -C json-cases build
 
+      - run: echo "PYO3_ENVIRONMENT_SIGNATURE=$(python3 -V)" >> "$GITHUB_ENV"
+
       - run: cargo codspeed build -m memory -F python -p jiter
 
-      - uses: CodSpeedHQ/action@4296e51e7041e24dadb86d1d6e8b9320d223dbe8 # v5.0.3
+      - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         with:
           run: cargo codspeed run
           mode: memory
@@ -368,6 +373,43 @@ jobs:
           # cargo fuzz defaults to musl targets, which is seemingly incompatible with sanitizers according to CI failures
           RUST_TARGET=$(rustc --print host-tuple)
           cargo fuzz run --target=$RUST_TARGET --fuzz-dir crates/fuzz compare_skip --release -- -max_total_time=300s
+
+  miri:
+    name: miri on ${{ matrix.runs-on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # x86_64 and aarch64, for the two SIMD implementations
+        runs-on: [ubuntu, macos]
+
+    runs-on: ${{ matrix.runs-on }}-latest
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      # pyo3 is a dev-dependency, so its build script runs and needs an interpreter
+      - name: set up python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.13'
+
+      # no release versioning, see https://github.com/dtolnay/rust-toolchain/issues/180
+      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
+        with:
+          toolchain: nightly
+          components: miri
+
+      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        with:
+          lookup-only: false # zizmor: ignore[cache-poisoning] -- Job does not produce release artifacts and does not have sensitive permissions
+
+      - uses: taiki-e/install-action@5b4d68e2e660441203ab128a23676f1e4faf1532 # v2.86.3
+        with:
+          tool: cargo-nextest
+
+      - run: make miri
 
   lint:
     runs-on: ubuntu-latest
@@ -826,7 +868,7 @@ jobs:
   # https://github.com/marketplace/actions/alls-green#why used for branch protection checks
   check:
     if: always()
-    needs: [test, test-latest-deps, test-python, bench, bench-memory, fuzz, fuzz-skip, lint]
+    needs: [test, test-latest-deps, test-python, bench, bench-memory, fuzz, fuzz-skip, miri, lint]
     runs-on: ubuntu-latest
     steps:
       - name: Decide whether the needed jobs succeeded or failed
