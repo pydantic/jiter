@@ -5,6 +5,7 @@ use crate::string_decoder::{StringDecoder, StringDecoderRange, Tape};
 use crate::value::{JsonValue, take_value_borrowed, take_value_owned, take_value_skip};
 use crate::{JsonError, JsonErrorType, PartialMode};
 
+/// A `Result` whose error is a [`JiterError`]. Kept for callers, this crate writes the type out.
 pub type JiterResult<T> = Result<T, JiterError>;
 
 /// A JSON iterator.
@@ -100,12 +101,12 @@ impl<'j> Jiter<'j> {
     }
 
     /// Peek at the next JSON value without consuming it.
-    pub fn peek(&mut self) -> JiterResult<Peek> {
+    pub fn peek(&mut self) -> Result<Peek, JiterError> {
         self.parser.peek().map_err(Into::into)
     }
 
     /// Assuming the next value is `null`, consume it. Error if it is not `null`, or is invalid JSON.
-    pub fn next_null(&mut self) -> JiterResult<()> {
+    pub fn next_null(&mut self) -> Result<(), JiterError> {
         let peek = self.peek()?;
         match peek {
             Peek::Null => self.known_null(),
@@ -114,7 +115,7 @@ impl<'j> Jiter<'j> {
     }
 
     /// Knowing the next value is `null`, consume it.
-    pub fn known_null(&mut self) -> JiterResult<()> {
+    pub fn known_null(&mut self) -> Result<(), JiterError> {
         self.parser.consume_null()?;
         Ok(())
     }
@@ -123,13 +124,13 @@ impl<'j> Jiter<'j> {
     ///
     /// # Returns
     /// The boolean value.
-    pub fn next_bool(&mut self) -> JiterResult<bool> {
+    pub fn next_bool(&mut self) -> Result<bool, JiterError> {
         let peek = self.peek()?;
         self.known_bool(peek)
     }
 
     /// Knowing the next value is `true` or `false`, parse it.
-    pub fn known_bool(&mut self, peek: Peek) -> JiterResult<bool> {
+    pub fn known_bool(&mut self, peek: Peek) -> Result<bool, JiterError> {
         match peek {
             Peek::True => {
                 self.parser.consume_true()?;
@@ -147,26 +148,26 @@ impl<'j> Jiter<'j> {
     ///
     /// # Returns
     /// A [NumberAny] representing the number.
-    pub fn next_number(&mut self) -> JiterResult<NumberAny> {
+    pub fn next_number(&mut self) -> Result<NumberAny, JiterError> {
         let peek = self.peek()?;
         self.known_number(peek)
     }
 
     /// Knowing the next value is a number, parse it.
-    pub fn known_number(&mut self, peek: Peek) -> JiterResult<NumberAny> {
+    pub fn known_number(&mut self, peek: Peek) -> Result<NumberAny, JiterError> {
         self.parser
             .consume_number::<NumberAny>(peek.into_inner(), self.allow_inf_nan)
             .map_err(|e| self.maybe_number_error(e, JsonType::Int, peek))
     }
 
     /// Assuming the next value is an integer, consume it. Error if it is not an integer, or is invalid JSON.
-    pub fn next_int(&mut self) -> JiterResult<NumberInt> {
+    pub fn next_int(&mut self) -> Result<NumberInt, JiterError> {
         let peek = self.peek()?;
         self.known_int(peek)
     }
 
     /// Knowing the next value is an integer, parse it.
-    pub fn known_int(&mut self, peek: Peek) -> JiterResult<NumberInt> {
+    pub fn known_int(&mut self, peek: Peek) -> Result<NumberInt, JiterError> {
         self.parser
             .consume_number::<NumberInt>(peek.into_inner(), self.allow_inf_nan)
             .map_err(|e| {
@@ -179,13 +180,13 @@ impl<'j> Jiter<'j> {
     }
 
     /// Assuming the next value is a float, consume it. Error if it is not a float, or is invalid JSON.
-    pub fn next_float(&mut self) -> JiterResult<f64> {
+    pub fn next_float(&mut self) -> Result<f64, JiterError> {
         let peek = self.peek()?;
         self.known_float(peek)
     }
 
     /// Knowing the next value is a float, parse it.
-    pub fn known_float(&mut self, peek: Peek) -> JiterResult<f64> {
+    pub fn known_float(&mut self, peek: Peek) -> Result<f64, JiterError> {
         self.parser
             .consume_number::<NumberFloat>(peek.into_inner(), self.allow_inf_nan)
             .map(|f| f.0)
@@ -193,13 +194,13 @@ impl<'j> Jiter<'j> {
     }
 
     /// Assuming the next value is a number, consume it and return bytes from the original JSON data.
-    pub fn next_number_bytes(&mut self) -> JiterResult<&[u8]> {
+    pub fn next_number_bytes(&mut self) -> Result<&[u8], JiterError> {
         let peek = self.peek()?;
         self.known_number_bytes(peek)
     }
 
     /// Knowing the next value is a number, parse it and return bytes from the original JSON data.
-    pub fn known_number_bytes(&mut self, peek: Peek) -> JiterResult<&[u8]> {
+    pub fn known_number_bytes(&mut self, peek: Peek) -> Result<&[u8], JiterError> {
         match self
             .parser
             .consume_number::<NumberRange>(peek.into_inner(), self.allow_inf_nan)
@@ -210,7 +211,7 @@ impl<'j> Jiter<'j> {
     }
 
     /// Assuming the next value is a string, consume it. Error if it is not a string, or is invalid JSON.
-    pub fn next_str(&mut self) -> JiterResult<&str> {
+    pub fn next_str(&mut self) -> Result<&str, JiterError> {
         let peek = self.peek()?;
         match peek {
             Peek::String => self.known_str(),
@@ -219,7 +220,7 @@ impl<'j> Jiter<'j> {
     }
 
     /// Knowing the next value is a string, parse it.
-    pub fn known_str(&mut self) -> JiterResult<&str> {
+    pub fn known_str(&mut self) -> Result<&str, JiterError> {
         match self
             .parser
             .consume_string::<StringDecoder>(&mut self.tape, self.allow_partial_strings)
@@ -230,7 +231,7 @@ impl<'j> Jiter<'j> {
     }
 
     /// Assuming the next value is a string, consume it and return bytes from the original JSON data.
-    pub fn next_bytes(&mut self) -> JiterResult<&[u8]> {
+    pub fn next_bytes(&mut self) -> Result<&[u8], JiterError> {
         let peek = self.peek()?;
         match peek {
             Peek::String => self.known_bytes(),
@@ -239,7 +240,7 @@ impl<'j> Jiter<'j> {
     }
 
     /// Knowing the next value is a string, parse it and return bytes from the original JSON data.
-    pub fn known_bytes(&mut self) -> JiterResult<&[u8]> {
+    pub fn known_bytes(&mut self) -> Result<&[u8], JiterError> {
         let range = self
             .parser
             .consume_string::<StringDecoderRange>(&mut self.tape, self.allow_partial_strings)?;
@@ -247,7 +248,7 @@ impl<'j> Jiter<'j> {
     }
 
     /// Parse the next JSON value and return it as a [JsonValue]. Error if it is invalid JSON.
-    pub fn next_value(&mut self) -> JiterResult<JsonValue<'j>> {
+    pub fn next_value(&mut self) -> Result<JsonValue<'j>, JiterError> {
         let peek = self.peek()?;
         self.known_value(peek)
     }
@@ -256,7 +257,7 @@ impl<'j> Jiter<'j> {
     ///
     /// # Arguments
     /// - `peek`: The [Peek] of the next JSON value.
-    pub fn known_value(&mut self, peek: Peek) -> JiterResult<JsonValue<'j>> {
+    pub fn known_value(&mut self, peek: Peek) -> Result<JsonValue<'j>, JiterError> {
         take_value_borrowed(
             peek,
             &mut self.parser,
@@ -273,7 +274,7 @@ impl<'j> Jiter<'j> {
     /// Error if it is invalid JSON.
     ///
     /// *WARNING:* For performance reasons, this method does not check that strings would be valid UTF-8.
-    pub fn next_skip(&mut self) -> JiterResult<()> {
+    pub fn next_skip(&mut self) -> Result<(), JiterError> {
         let peek = self.peek()?;
         self.known_skip(peek)
     }
@@ -282,7 +283,7 @@ impl<'j> Jiter<'j> {
     ///
     /// # Arguments
     /// - `peek`: The [Peek] of the next JSON value.
-    pub fn known_skip(&mut self, peek: Peek) -> JiterResult<()> {
+    pub fn known_skip(&mut self, peek: Peek) -> Result<(), JiterError> {
         take_value_skip(
             peek,
             &mut self.parser,
@@ -294,7 +295,7 @@ impl<'j> Jiter<'j> {
     }
 
     /// Parse the next JSON value and return it as a [JsonValue] with static lifetime. Error if it is invalid JSON.
-    pub fn next_value_owned(&mut self) -> JiterResult<JsonValue<'static>> {
+    pub fn next_value_owned(&mut self) -> Result<JsonValue<'static>, JiterError> {
         let peek = self.peek()?;
         self.known_value_owned(peek)
     }
@@ -303,7 +304,7 @@ impl<'j> Jiter<'j> {
     ///
     /// # Arguments
     /// - `peek`: The [Peek] of the next JSON value.
-    pub fn known_value_owned(&mut self, peek: Peek) -> JiterResult<JsonValue<'static>> {
+    pub fn known_value_owned(&mut self, peek: Peek) -> Result<JsonValue<'static>, JiterError> {
         take_value_owned(
             peek,
             &mut self.parser,
@@ -320,7 +321,7 @@ impl<'j> Jiter<'j> {
     ///
     /// # Returns
     /// The `Some(peek)` of the first value in the array is not empty, `None` if it is empty.
-    pub fn next_array(&mut self) -> JiterResult<Option<Peek>> {
+    pub fn next_array(&mut self) -> Result<Option<Peek>, JiterError> {
         let peek = self.peek()?;
         match peek {
             Peek::Array => self.known_array(),
@@ -329,12 +330,12 @@ impl<'j> Jiter<'j> {
     }
 
     /// Assuming the next value is an array, peat at the first value.
-    pub fn known_array(&mut self) -> JiterResult<Option<Peek>> {
+    pub fn known_array(&mut self) -> Result<Option<Peek>, JiterError> {
         self.parser.array_first().map_err(Into::into)
     }
 
     /// Peek at the next value in an array.
-    pub fn array_step(&mut self) -> JiterResult<Option<Peek>> {
+    pub fn array_step(&mut self) -> Result<Option<Peek>, JiterError> {
         self.parser.array_step().map_err(Into::into)
     }
 
@@ -343,7 +344,7 @@ impl<'j> Jiter<'j> {
     ///
     /// # Returns
     /// The `Some(key)` of the first key in the object is not empty, `None` if it is empty.
-    pub fn next_object(&mut self) -> JiterResult<Option<&str>> {
+    pub fn next_object(&mut self) -> Result<Option<&str>, JiterError> {
         let peek = self.peek()?;
         match peek {
             Peek::Object => self.known_object(),
@@ -352,13 +353,13 @@ impl<'j> Jiter<'j> {
     }
 
     /// Assuming the next value is an object, conssume the first key and return bytes from the original JSON data.
-    pub fn known_object(&mut self) -> JiterResult<Option<&str>> {
+    pub fn known_object(&mut self) -> Result<Option<&str>, JiterError> {
         let op_str = self.parser.object_first::<StringDecoder>(&mut self.tape)?;
         Ok(op_str.map(|s| s.as_str()))
     }
 
     /// Assuming the next value is an object, peek at the first key.
-    pub fn next_object_bytes(&mut self) -> JiterResult<Option<&[u8]>> {
+    pub fn next_object_bytes(&mut self) -> Result<Option<&[u8]>, JiterError> {
         let peek = self.peek()?;
         match peek {
             Peek::Object => {
@@ -371,19 +372,19 @@ impl<'j> Jiter<'j> {
 
     /// Get the next key in an object, or `None` if there are no more keys.
     #[inline]
-    pub fn next_key(&mut self) -> JiterResult<Option<&str>> {
+    pub fn next_key(&mut self) -> Result<Option<&str>, JiterError> {
         let strs = self.parser.object_step::<StringDecoder>(&mut self.tape)?;
         Ok(strs.map(|s| s.as_str()))
     }
 
     /// Get the next key in an object as bytes, or `None` if there are no more keys.
-    pub fn next_key_bytes(&mut self) -> JiterResult<Option<&[u8]>> {
+    pub fn next_key_bytes(&mut self) -> Result<Option<&[u8]>, JiterError> {
         let op_range = self.parser.object_step::<StringDecoderRange>(&mut self.tape)?;
         Ok(op_range.map(|r| &self.data[r]))
     }
 
     /// Finish parsing the JSON data. Error if there is more data to be parsed.
-    pub fn finish(&mut self) -> JiterResult<()> {
+    pub fn finish(&mut self) -> Result<(), JiterError> {
         self.parser.finish().map_err(Into::into)
     }
 

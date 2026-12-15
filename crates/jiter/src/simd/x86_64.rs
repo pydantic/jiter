@@ -19,7 +19,7 @@ use std::arch::x86_64::{
     _mm_srli_epi64 as simd_shift_right_u64_2,
     _mm_add_epi64 as simd_add_u64_2,
 };
-use crate::errors::{JsonResult, json_err};
+use crate::errors::{JsonError, json_err};
 
 use crate::number_decoder::IntChunk;
 use crate::string_decoder::StringChunk;
@@ -164,7 +164,7 @@ pub(crate) fn decode_string_chunk(
     mut index: usize,
     mut ascii_only: bool,
     allow_partial: bool,
-) -> JsonResult<(StringChunk, bool, usize)> {
+) -> Result<(StringChunk, bool, usize), JsonError> {
     while let Some(byte_chunk) = data.get(index..index + SIMD_STEP) {
         let byte_chunk: &[u8; SIMD_STEP] = byte_chunk
             .try_into()

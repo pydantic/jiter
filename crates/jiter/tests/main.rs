@@ -10,11 +10,11 @@ use std::sync::Arc;
 use num_bigint::BigInt;
 
 use jiter::{
-    Jiter, JiterErrorType, JiterResult, JsonErrorType, JsonObject, JsonType, JsonValue, JsonValueScratch, LinePosition,
+    Jiter, JiterError, JiterErrorType, JsonErrorType, JsonObject, JsonType, JsonValue, JsonValueScratch, LinePosition,
     NumberAny, NumberFloat, NumberInt, PartialMode, Peek,
 };
 
-fn json_vec(jiter: &mut Jiter, peek: Option<Peek>) -> JiterResult<Vec<String>> {
+fn json_vec(jiter: &mut Jiter, peek: Option<Peek>) -> Result<Vec<String>, JiterError> {
     let mut v = Vec::new();
     let peek = match peek {
         Some(peek) => peek,
@@ -73,7 +73,7 @@ fn json_vec(jiter: &mut Jiter, peek: Option<Peek>) -> JiterResult<Vec<String>> {
     Ok(v)
 }
 
-fn display_number(peek: Peek, jiter: &mut Jiter) -> JiterResult<String> {
+fn display_number(peek: Peek, jiter: &mut Jiter) -> Result<String, JiterError> {
     let position = jiter.current_position().short();
     let number = jiter.known_number(peek)?;
     let s = match number {
