@@ -4,9 +4,11 @@
 test_tool = "nextest"
 features = ["serde", "num-bigint"]
 
-# The property tests and the json-cases corpus take over ten seconds when several mutants are
-# tested at once, and the default limit of 20 seconds then reports a live mutant as a timeout.
-minimum_test_timeout = 150
+# A mutant that stops an index advancing hangs the tests until this limit, so it is kept short. The
+# tests take a few seconds, but several times that on a loaded machine, where the limit is twice
+# what they took unmutated if that is longer.
+minimum_test_timeout = 60
+timeout_multiplier = 2
 
 exclude_globs = [
     # only compiled with the `python` feature, and mostly tested from pytest
