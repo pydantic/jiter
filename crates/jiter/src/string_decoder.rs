@@ -358,7 +358,9 @@ where
             // ASCII flag is not used for a range, so it is passed as `false`, which lets the
             // scan ignore non-ASCII bytes.
             let chunk = match data.get(index) {
+                // mutants-equivalent: `delete match arm` the scan stops at the same byte
                 Some(b'\\') => (StringChunk::Backslash, false, index),
+                // mutants-equivalent: `delete match arm` the scan stops at the same byte
                 Some(b'"') => (StringChunk::StringEnd, false, index),
                 _ => decode_string_chunk(data, index, false, allow_partial)?,
             };
