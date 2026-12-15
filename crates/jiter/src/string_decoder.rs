@@ -192,6 +192,8 @@ fn decode_to_tape<'t, 'j>(
             return json_err!(EofWhileParsingString, index);
         }
 
+        // An escape is often followed directly by another, as in `\r\n` or a surrogate pair.
+        // Checking for that here saves a call to the scan that would stop on its first byte.
         if data.get(index) == Some(&b'\\') {
             chunk_start = index;
             continue;
@@ -348,6 +350,10 @@ where
         let start = index;
 
         loop {
+            // The scan is not needed to see a backslash or a quote in the first byte, which is
+            // what follows an escape that is followed by another or that ends the string. The
+            // ASCII flag is not used for a range, so it is passed as `false`, which lets the
+            // scan ignore non-ASCII bytes.
             let chunk = match data.get(index) {
                 Some(b'\\') => (StringChunk::Backslash, false, index),
                 Some(b'"') => (StringChunk::StringEnd, false, index),

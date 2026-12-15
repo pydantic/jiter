@@ -169,14 +169,22 @@ pub(crate) fn decode_string_chunk(
     for byte_chunk in chunks {
         let byte_vec = load_slice(byte_chunk);
 
+        // While the string is still ASCII the mask also marks non-ASCII bytes, so that the flag
+        // can be cleared. Once it is cleared they no longer matter and only the bytes that stop
+        // the scan are marked.
         let special = mask_to_u32(if ascii_only {
             string_ascii_mask(byte_vec)
         } else {
             string_stop_mask(byte_vec)
         });
         if special != 0 {
+            // The position comes from the mask, not from a scalar scan of the chunk. That puts
+            // the vector to general register move on the path to the returned index, which is
+            // cheap here (`pmovmskb`), unlike on aarch64, where the scan is scalar for that reason.
             let mut pos = special.trailing_zeros() as usize;
             if !byte_chunk[pos].is_ascii() {
+                // The first special byte is non-ASCII, which does not stop the scan: look for a
+                // stop byte in the same chunk, and move on to the next chunk if there is none.
                 ascii_only = false;
                 let stop = mask_to_u32(string_stop_mask(byte_vec));
                 if stop == 0 {
