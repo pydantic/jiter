@@ -17,7 +17,7 @@ cargo bench -p jiter
 ## The json-cases corpus
 
 `json_cases.rs` is a second benchmark target that parses the whole
-[`json-cases`](https://github.com/samuelcolvin/json-cases) corpus — ~2800 documents, most of them
+[`json-cases`](https://github.com/samuelcolvin/json-cases) corpus — ~3400 documents, most of them
 small and over half of them malformed — one iteration per pass over the lot. It complements the
 benchmarks in `main.rs`, each of which is one large well formed document of a single shape: this is
 the only one that measures the error paths, and the only one whose per-document overhead shows up.
