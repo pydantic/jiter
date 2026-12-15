@@ -299,6 +299,7 @@ impl LinePosition {
                     column: index + 1 - last_line_start,
                 };
             }
+            // mutants-timeout: `+= with *=` the parser never finishes
             index += 1;
         }
         Self {

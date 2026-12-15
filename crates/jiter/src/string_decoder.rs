@@ -100,6 +100,7 @@ mod string_output {
         }
 
         pub fn ascii_only(&self) -> bool {
+            // mutants-equivalent: `with false` the flag only selects a faster way to build a Python string
             self.ascii_only
         }
     }
@@ -151,11 +152,13 @@ fn decode_to_tape<'t, 'j>(
     allow_partial: bool,
 ) -> Result<(StringOutput<'t, 'j>, usize), JsonError> {
     tape.clear();
+    // mutants-equivalent: `- with +`, `- with /` only a capacity
     tape.reserve((data.len() - start).min(MAX_TAPE_RESERVE));
     let mut chunk_start = start;
     loop {
         // on_backslash
         tape.extend_from_slice(&data[chunk_start..index]);
+        // mutants-timeout: `+= with -=` the parser never finishes
         index += 1;
         if let Some(next_inner) = data.get(index) {
             match next_inner {
@@ -182,6 +185,7 @@ fn decode_to_tape<'t, 'j>(
                 },
                 _ => return json_err!(InvalidEscape, index),
             }
+            // mutants-timeout: `+= with -=` the parser never finishes
             index += 1;
         } else {
             if allow_partial {
@@ -280,6 +284,7 @@ fn to_str(bytes: &[u8], ascii_only: bool, start: usize, truncated: bool) -> Resu
 
 /// Taken approximately from https://github.com/serde-rs/json/blob/v1.0.107/src/read.rs#L872-L945
 fn parse_escape(data: &[u8], index: usize) -> Result<(char, usize), JsonError> {
+    // mutants-timeout: `with Ok((` the parser never finishes
     let (n, index) = parse_u4(data, index)?;
     match n {
         0xDC00..=0xDFFF => json_err!(LoneLeadingSurrogateInHexEscape, index),
@@ -289,6 +294,7 @@ fn parse_escape(data: &[u8], index: usize) -> Result<(char, usize), JsonError> {
                 if !(0xDC00..=0xDFFF).contains(&n2) {
                     return json_err!(LoneLeadingSurrogateInHexEscape, index);
                 }
+                // mutants-equivalent: `| with ^` the two halves share no bits
                 let n2 = ((((n - 0xD800) as u32) << 10) | ((n2 - 0xDC00) as u32)) + 0x1_0000;
 
                 match char::from_u32(n2) {
@@ -311,6 +317,7 @@ fn parse_escape(data: &[u8], index: usize) -> Result<(char, usize), JsonError> {
 }
 
 fn parse_u4(data: &[u8], mut index: usize) -> Result<(u16, usize), JsonError> {
+    // mutants-timeout: `with Ok((` the parser never finishes
     let mut n = 0;
     let u4 = data
         .get(index + 1..index + 5)
@@ -355,7 +362,9 @@ where
             // ASCII flag is not used for a range, so it is passed as `false`, which lets the
             // scan ignore non-ASCII bytes.
             let chunk = match data.get(index) {
+                // mutants-equivalent: `delete match arm` the scan stops at the same byte
                 Some(b'\\') => (StringChunk::Backslash, false, index),
+                // mutants-equivalent: `delete match arm` the scan stops at the same byte
                 Some(b'"') => (StringChunk::StringEnd, false, index),
                 _ => decode_string_chunk(data, index, false, allow_partial)?,
             };
@@ -366,6 +375,7 @@ where
                 }
                 (StringChunk::Backslash, _, index) => index,
             };
+            // mutants-timeout: `+= with -=` the parser never finishes
             index += 1;
             if let Some(next_inner) = data.get(index) {
                 match next_inner {
@@ -381,6 +391,7 @@ where
                     },
                     _ => return json_err!(InvalidEscape, index),
                 }
+                // mutants-timeout: `+= with -=` the parser never finishes
                 index += 1;
             } else if allow_partial {
                 // input ends right after the backslash, keep the span before it

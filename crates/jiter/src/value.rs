@@ -446,6 +446,7 @@ impl Stacks<'_> {
 fn take_container<T, const REUSE: bool>(stack: &mut Vec<T>, base: usize) -> Vec<T> {
     if base != 0 {
         stack.split_off(base)
+    // mutants-equivalent: `delete !`, `* with +`, `* with /` only whether the capacity is handed over
     } else if !REUSE && stack.len() * 2 >= stack.capacity() {
         std::mem::take(stack)
     } else {
@@ -523,6 +524,7 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                                     // immediately jump to process the first value in the array
                                     continue 'recursion;
                                 }
+                                // mutants-equivalent: `with false` the enclosing array reports the same error
                                 Err(e) if !allow_partial_err!(e) => return Err(e),
                                 _ => (),
                             }
@@ -809,6 +811,7 @@ impl ContainerKinds {
     fn set(&mut self, depth: usize, kind: bool) {
         let word = &mut self.0[depth / 64];
         let bit = depth % 64;
+        // mutants-equivalent: `| with ^` the bit has just been cleared
         *word = (*word & !(1 << bit)) | (u64::from(kind) << bit);
     }
 

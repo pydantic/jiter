@@ -472,6 +472,7 @@ fn number_out_of_range(start: usize) -> Error {
 fn non_finite_str(f: f64) -> &'static str {
     if f.is_nan() {
         "NaN"
+    // mutants-equivalent: `< with <=` an infinity is never zero
     } else if f < 0.0 {
         "-Infinity"
     } else {
@@ -523,6 +524,7 @@ struct JiterSeqAccess<'a, 'de> {
 impl JiterSeqAccess<'_, '_> {
     /// The next element's [`Peek`], or `None` (consuming `]`) at the end.
     fn step(&mut self) -> Result<Option<Peek>, Error> {
+        // mutants-timeout: `with Ok(None)` the parser never finishes
         let peek = if std::mem::take(&mut self.first) {
             self.de.parser.array_first()?
         } else {

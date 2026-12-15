@@ -12,11 +12,36 @@
 #   MUTANTS_JOBS      mutants tested at once, 4 by default
 #   MUTANTS_BASE      the ref --diff compares with, origin/main by default
 #   MUTANTS_ARCH      the architecture being built, `uname -m` by default
+#
+# A survivor is left out of the result where a `mutants-equivalent` comment on its line names it,
+# and a timeout where a `mutants-timeout` comment does, see `scripts/mutants_equivalent.py`. The
+# exit status is 3 if any other mutant timed out, otherwise 2 if any other survived, and those are
+# listed in `unexplained-timeout.txt` and `unexplained.txt`.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 jobs=${MUTANTS_JOBS:-4}
+
+# Run cargo-mutants with the arguments given, then judge its survivors.
+run() {
+  local status=0 out=${CARGO_MUTANTS_OUTPUT:-.} previous='' arg
+  for arg in "$@"; do
+    case "$arg" in
+      --list | --list-files) exec cargo mutants "$@" ;;
+      --output=*) out=${arg#--output=} ;;
+      --) break ;;
+    esac
+    case "$previous" in -o | --output) out=$arg ;; esac
+    previous=$arg
+  done
+  cargo mutants "$@" || status=$?
+  # 2 is a mutant that survived and 3 one that timed out; anything else is not a result
+  case "$status" in
+    0 | 2 | 3) exec python3 scripts/mutants_equivalent.py "$out/mutants.out" ;;
+    *) exit "$status" ;;
+  esac
+}
 
 # Each mutant is built into a wheel by `pytest_harness.rs` and tested with pytest, and the unit
 # tests and `crates/jiter/tests/python.rs` run as well. The settings in `.cargo/mutants.toml` are
@@ -28,7 +53,7 @@ jobs=${MUTANTS_JOBS:-4}
 if [ "${1:-}" = --python ]; then
   shift
   export RUSTFLAGS="${RUSTFLAGS:-} --cfg mutants"
-  exec cargo mutants --no-config --minimum-test-timeout 400 -j "$jobs" \
+  run --no-config --minimum-test-timeout 400 -j "$jobs" \
     -p jiter -p jiter-python --test-package jiter,jiter-python \
     -f crates/jiter/src/python.rs -f 'crates/jiter/src/py_*.rs' -f 'crates/jiter-python/src/**' \
     --error '::pyo3::exceptions::PyValueError::new_err("mutated")' \
@@ -63,4 +88,4 @@ if [ "${1:-}" = --diff ]; then
   exclude+=(--in-diff target/mutants.diff)
 fi
 
-exec cargo mutants -p jiter -j "$jobs" "${exclude[@]}" "$@"
+run -p jiter -j "$jobs" "${exclude[@]}" "$@"

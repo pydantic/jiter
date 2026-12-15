@@ -9,6 +9,7 @@ pub(crate) fn find_digit_run_end(data: &[u8], mut index: usize, limit: usize) ->
         if !INT_CHAR_MAP[*digit as usize] {
             return Some(index);
         }
+        // mutants-timeout: `+= with *=` the parser never finishes
         index += 1;
     }
     match data.get(index) {
@@ -44,6 +45,7 @@ fn decode_int_chunk_limit<const LIMIT: usize>(data: &[u8], mut index: usize, mut
             if INT_CHAR_MAP[*digit as usize] {
                 // we use wrapping add to avoid branching - we know the value cannot wrap
                 value = value.wrapping_mul(10).wrapping_add((digit & 0x0f) as u64);
+                // mutants-timeout: `+= with -=` the parser never finishes
                 index += 1;
                 continue;
             } else if matches!(digit, b'.' | b'e' | b'E') {

@@ -55,6 +55,7 @@ pub(super) fn classify_digit_chunk(data: &[u8; 16]) -> ([u64; 2], u32) {
 #[inline]
 #[target_feature(enable = "sse2")]
 pub(crate) fn find_digit_run_end(data: &[u8], mut index: usize, limit: usize) -> Option<usize> {
+    // mutants-equivalent: `<= with >`, `+ with *` the scalar loop gives the same answer
     while index + SIMD_STEP <= limit
         && let Some(byte_chunk) = data.get(index..index + SIMD_STEP)
     {
@@ -63,9 +64,12 @@ pub(crate) fn find_digit_run_end(data: &[u8], mut index: usize, limit: usize) ->
             .expect("a slice of `index..index + SIMD_STEP` is SIMD_STEP bytes long");
         let digits = simd_sub_16(load_slice(byte_chunk), ZERO_DIGIT_16);
         let last_digit = first_non_digit(digits);
+        // mutants-timeout: `!= with ==` the parser never finishes
         if last_digit != SIMD_STEP as u32 {
+            // mutants-timeout: `+ with *` the parser never finishes
             return Some(index + last_digit as usize);
         }
+        // mutants-timeout: `+= with *=` the parser never finishes
         index += SIMD_STEP;
     }
     super::fallback_int::find_digit_run_end(data, index, limit)
@@ -84,6 +88,7 @@ pub(crate) fn decode_int_chunk_big(data: &[u8], index: usize) -> (IntChunk, usiz
         let last_digit = first_non_digit(digits);
         if last_digit == 16 {
             let value = unsafe { full_calc(digits, 16) };
+            // mutants-timeout: `+ with -` the parser never finishes
             (IntChunk::Ongoing(value), index + SIMD_STEP)
         } else {
             let index = index + last_digit as usize;
