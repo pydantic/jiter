@@ -180,14 +180,19 @@ pytest, in an environment of its own under `target/`. It needs `uv`, and takes a
 minutes.
 
 cargo-mutants replaces a function's body with a value of its return type, and has to be able to
-write one. Two things in the Python code are there for that:
+write one. Two things are there for that:
 
-- Return types in `python.rs`, `py_*.rs` and `crates/jiter-python` are written
-  `Result<T, JsonError>` and `Result<T, PyErr>`, not `JsonResult<T>` and `PyResult<T>`.
-  cargo-mutants only recognises a type named `Result`, and an alias gets replacements that do not
-  compile.
+- Return types are written `Result<T, JsonError>`, `Result<T, JiterError>` and `Result<T, PyErr>`,
+  not `JsonResult<T>`, `JiterResult<T>` and `PyResult<T>`. cargo-mutants only recognises a type
+  named `Result`, and an alias gets replacements that do not compile, which leaves the function
+  body without a mutant.
 - The `mutant_values` module at the end of `python.rs`, compiled only with `--cfg mutants`, gives
   it a Python object to return from a function whose type is a `Bound`.
+
+CI runs `make mutants-diff` on every pull request against its base branch, in the `mutants` job.
+The survivors and the timeouts are listed in the job's summary and `mutants.out/` is uploaded as
+an artifact. The job fails when a mutant survives or times out but is not required to merge,
+because a survivor may be one of the equivalent ones below.
 
 Limits of what a run shows:
 
@@ -236,6 +241,10 @@ Survivors known to be equivalent, as of December 2026. They need no test:
 - Comments say what the code does or why, in terms that stay true. The history of a change and
   the reasoning behind a fix go in the commit message.
 - Document parameters in a `# Arguments` list in the doc comment.
+- Write a fallible return type as `Result<T, E>` with the error type spelled out. The aliases
+  `JsonResult` and `JiterResult` are public and kept for callers, but are not used in this
+  repository, and no new alias for a `Result` should be added (see
+  [Mutation testing](#mutation-testing)).
 - A change in behaviour is checked against `serde_json` in the test where an equivalent exists.
 - Markdown is formatted with `mdformat` (`make format-md`), which covers this file, the README and
   everything under `crates`.

@@ -1,13 +1,13 @@
 use crate::string_decoder::StringChunk;
 
-use crate::errors::{JsonResult, json_err};
+use crate::errors::{JsonError, json_err};
 
 pub(crate) fn decode_string_chunk(
     data: &[u8],
     mut index: usize,
     mut ascii_only: bool,
     allow_partial: bool,
-) -> JsonResult<(StringChunk, bool, usize)> {
+) -> Result<(StringChunk, bool, usize), JsonError> {
     while let Some(next) = data.get(index) {
         if !JSON_ASCII[*next as usize] {
             match &CHAR_TYPE[*next as usize] {
