@@ -130,8 +130,12 @@ def read_mutants(path: Path) -> list[Mutant]:
     """Read one of cargo-mutants' result files, which it leaves out when the run stops early."""
     if not path.exists():
         return []
+    try:
+        lines = path.read_text().splitlines()
+    except (OSError, UnicodeError) as e:
+        raise ReadError(f'{path}: {e}') from e
     mutants = []
-    for number, text in enumerate(path.read_text().splitlines(), 1):
+    for number, text in enumerate(lines, 1):
         m = re.fullmatch(r'(.+?):(\d+):(\d+): (.*)', text)
         if not m:
             raise ReadError(f'{path}:{number}: not a mutant: {text!r}')
