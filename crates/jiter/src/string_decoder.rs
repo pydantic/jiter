@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::str::{from_utf8, from_utf8_unchecked};
 
-use crate::errors::{JsonErrorType, JsonResult, json_err, json_error};
+use crate::errors::{JsonError, JsonErrorType, json_err, json_error};
 use crate::simd::decode_string_chunk;
 
 pub type Tape = Vec<u8>;
@@ -20,7 +20,7 @@ where
         index: usize,
         tape: &'t mut Tape,
         allow_partial: bool,
-    ) -> JsonResult<(Self::Output, usize)>;
+    ) -> Result<(Self::Output, usize), JsonError>;
 }
 
 pub struct StringDecoder;
@@ -118,7 +118,7 @@ where
         index: usize,
         tape: &'t mut Tape,
         allow_partial: bool,
-    ) -> JsonResult<(Self::Output, usize)> {
+    ) -> Result<(Self::Output, usize), JsonError> {
         let start = index + 1;
 
         match decode_string_chunk(data, start, true, allow_partial)? {
@@ -149,7 +149,7 @@ fn decode_to_tape<'t, 'j>(
     start: usize,
     mut ascii_only: bool,
     allow_partial: bool,
-) -> JsonResult<(StringOutput<'t, 'j>, usize)> {
+) -> Result<(StringOutput<'t, 'j>, usize), JsonError> {
     tape.clear();
     tape.reserve((data.len() - start).min(MAX_TAPE_RESERVE));
     let mut chunk_start = start;
@@ -221,7 +221,7 @@ fn tape_to_str<'t>(
     start: usize,
     ascii_only: bool,
     truncated: bool,
-) -> JsonResult<&'t str> {
+) -> Result<&'t str, JsonError> {
     to_str(tape, ascii_only, start, truncated).map_err(|mut error| {
         if error.error_type == JsonErrorType::InvalidUnicodeCodePoint {
             // Escapes shorten the tape, so its offsets are not input offsets. They also decode to valid UTF-8, so
@@ -251,7 +251,7 @@ fn tape_to_str<'t>(
 /// # Returns
 ///
 /// The string, or an `InvalidUnicodeCodePoint` error at the first byte that is not valid UTF-8.
-fn to_str(bytes: &[u8], ascii_only: bool, start: usize, truncated: bool) -> JsonResult<&str> {
+fn to_str(bytes: &[u8], ascii_only: bool, start: usize, truncated: bool) -> Result<&str, JsonError> {
     if ascii_only {
         // safety: in this case we've already confirmed that all characters are ascii, we can safely
         // transmute from bytes to str
@@ -273,7 +273,7 @@ fn to_str(bytes: &[u8], ascii_only: bool, start: usize, truncated: bool) -> Json
 }
 
 /// Taken approximately from https://github.com/serde-rs/json/blob/v1.0.107/src/read.rs#L872-L945
-fn parse_escape(data: &[u8], index: usize) -> JsonResult<(char, usize)> {
+fn parse_escape(data: &[u8], index: usize) -> Result<(char, usize), JsonError> {
     let (n, index) = parse_u4(data, index)?;
     match n {
         0xDC00..=0xDFFF => json_err!(LoneLeadingSurrogateInHexEscape, index),
@@ -304,7 +304,7 @@ fn parse_escape(data: &[u8], index: usize) -> JsonResult<(char, usize)> {
     }
 }
 
-fn parse_u4(data: &[u8], mut index: usize) -> JsonResult<(u16, usize)> {
+fn parse_u4(data: &[u8], mut index: usize) -> Result<(u16, usize), JsonError> {
     let mut n = 0;
     let u4 = data
         .get(index + 1..index + 5)
@@ -339,7 +339,7 @@ where
         mut index: usize,
         _tape: &'t mut Tape,
         allow_partial: bool,
-    ) -> JsonResult<(Self::Output, usize)> {
+    ) -> Result<(Self::Output, usize), JsonError> {
         index += 1;
         let start = index;
 

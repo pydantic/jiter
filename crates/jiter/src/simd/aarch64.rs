@@ -39,7 +39,7 @@ use std::arch::aarch64::{
     vmul_u32 as simd_mul_u32_2,
     vpaddl_u32 as simd_add_u32_2,
 };
-use crate::errors::{JsonResult, json_err};
+use crate::errors::{JsonError, json_err};
 
 use crate::number_decoder::IntChunk;
 use crate::string_decoder::StringChunk;
@@ -243,7 +243,7 @@ pub(crate) fn decode_string_chunk(
     mut index: usize,
     mut ascii_only: bool,
     allow_partial: bool,
-) -> JsonResult<(StringChunk, bool, usize)> {
+) -> Result<(StringChunk, bool, usize), JsonError> {
     #[cfg(target_arch = "aarch64")]
     while let Some(byte_chunk) = data.get(index..index + SIMD_STEP) {
         let byte_chunk: &[u8; SIMD_STEP] = byte_chunk.try_into().unwrap();

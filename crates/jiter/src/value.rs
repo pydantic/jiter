@@ -6,7 +6,7 @@ use num_bigint::BigInt;
 use smallvec::SmallVec;
 
 use crate::PartialMode;
-use crate::errors::{DEFAULT_RECURSION_LIMIT, JsonError, JsonResult, json_error};
+use crate::errors::{DEFAULT_RECURSION_LIMIT, JsonError, json_error};
 use crate::number_decoder::{NumberAny, NumberInt, NumberRange};
 use crate::parse::{Parser, Peek};
 use crate::string_decoder::{StringDecoder, StringDecoderRange, StringOutput, Tape};
@@ -269,7 +269,7 @@ pub(crate) fn take_value_borrowed<'j>(
     recursion_limit: u8,
     allow_inf_nan: bool,
     allow_partial: PartialMode,
-) -> JsonResult<JsonValue<'j>> {
+) -> Result<JsonValue<'j>, JsonError> {
     take_value::<false>(
         peek,
         parser,
@@ -290,7 +290,7 @@ pub(crate) fn take_value_owned<'j>(
     recursion_limit: u8,
     allow_inf_nan: bool,
     allow_partial: PartialMode,
-) -> JsonResult<JsonValue<'static>> {
+) -> Result<JsonValue<'static>, JsonError> {
     take_value::<false>(
         peek,
         parser,
@@ -316,7 +316,7 @@ fn take_value<'j, 's, const REUSE: bool>(
     allow_partial: PartialMode,
     stacks: &mut Stacks<'s>,
     create_cow: &impl Fn(StringOutput<'_, 'j>) -> Cow<'s, str>,
-) -> JsonResult<JsonValue<'s>> {
+) -> Result<JsonValue<'s>, JsonError> {
     let partial_active = allow_partial.is_active();
     match peek {
         Peek::True => {
@@ -468,7 +468,7 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
     allow_partial: PartialMode,
     stacks: &mut Stacks<'s>,
     create_cow: &impl Fn(StringOutput<'_, 'j>) -> Cow<'s, str>,
-) -> JsonResult<JsonValue<'s>> {
+) -> Result<JsonValue<'s>, JsonError> {
     let recursion_limit: usize = recursion_limit.into();
 
     // Every array in the document shares one stack of elements, every object one stack of
@@ -742,7 +742,7 @@ pub(crate) fn take_value_skip(
     tape: &mut Tape,
     recursion_limit: u8,
     allow_inf_nan: bool,
-) -> JsonResult<()> {
+) -> Result<(), JsonError> {
     match peek {
         Peek::True => parser.consume_true(),
         Peek::False => parser.consume_false(),
@@ -803,7 +803,7 @@ fn take_value_skip_recursive(
     tape: &mut Tape,
     recursion_limit: u8,
     allow_inf_nan: bool,
-) -> JsonResult<()> {
+) -> Result<(), JsonError> {
     let mut recursion_stack = ContainerKinds::default();
     let recursion_limit: usize = recursion_limit.into();
     let mut current_recursion_depth = 0;
