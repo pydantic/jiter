@@ -88,7 +88,7 @@ On an Apple Silicon Mac the x86-64 code can be tested under Rosetta with
   their features. `mutants.rs` holds tests added to close gaps found by mutation testing.
 
 - `tests/json_cases.rs` runs the [`json-cases`](https://github.com/samuelcolvin/json-cases) corpus
-  of about 2,800 documents and compares against `serde_json`. It needs a built checkout:
+  of about 3,400 documents and compares against `serde_json`. It needs a built checkout:
 
   ```bash
   git clone https://github.com/samuelcolvin/json-cases ../json-cases
