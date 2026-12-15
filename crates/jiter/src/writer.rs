@@ -256,11 +256,15 @@ impl<'a> JsonWriter<'a> {
 
     /// Write `bytes` and move on by `advance`, which is at most `N`: the rest of `bytes` is
     /// overwritten by whatever is written next.
+    ///
+    /// `N` is 1, 2, 8 or 16 at every call, so the write is a store of that size and not a call to
+    /// `memcpy`.
     #[inline(always)]
     fn put<const N: usize>(&mut self, bytes: [u8; N], advance: usize) {
         debug_assert!(advance <= N);
         let pos = self.pos;
         loop {
+            // a `&mut [u8; N]`, found without the sum `pos + N` that a range would check for overflow
             if let Some(dst) = self.buf.get_mut(pos..).and_then(|spare| spare.first_chunk_mut::<N>()) {
                 *dst = bytes;
                 // mutants-timeout: `+ with *` the position stays at zero, tests fail and one hangs
