@@ -427,6 +427,8 @@ fn deserialize_number<'de, V: Visitor<'de>>(
         };
         if float.is_finite() {
             if narrow && (float as f32).is_infinite() {
+                // too large for an `f32` is an error, which matches serde_json with its
+                // `float_roundtrip` feature; without it serde_json gives infinity
                 visit_f32_near_max(de, visitor, start)
             } else {
                 visitor.visit_f64(float)
