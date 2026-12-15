@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""Take the survivors that are known to be equivalent out of a cargo-mutants result.
+"""Take the mutants that a comment accounts for out of a cargo-mutants result.
 
-A mutant that changes nothing a caller could see cannot be caught by a test. The line it lands on
-says so in a comment, which names the mutation and gives the reason:
+Two kinds of mutant are no gap in the tests, and the line one lands on says so in a comment,
+which names the mutation and gives the reason:
 
     // mutants-equivalent: `+ with *` the sum is only a capacity
     let capacity = first + rest;
+    // mutants-timeout: `+= with -=`, `+= with *=` the loop never ends
+    index += 1;
+
+`mutants-equivalent` is for a survivor that changes nothing a caller could see, which no test can
+catch. `mutants-timeout` is for a mutant that hangs the tests, which did notice it.
 
 The comment is at the end of the mutated line or in the comment lines directly above it. Each
 text in backticks is looked for in cargo-mutants' description of the mutant, such as
@@ -13,14 +18,13 @@ text in backticks is looked for in cargo-mutants' description of the mutant, suc
 
 Usage: mutants_equivalent.py MUTANTS_OUT
 
-Reads `missed.txt`, `caught.txt` and `timeout.txt` from MUTANTS_OUT, writes the survivors that no
-comment accounts for to `unexplained.txt` there, and prints a summary. Paths in those files are
-relative to the current directory.
+Reads `missed.txt`, `caught.txt` and `timeout.txt` from MUTANTS_OUT, writes the survivors and the
+timeouts that no comment accounts for to `unexplained.txt` and `unexplained-timeout.txt` there,
+and prints a summary. Paths in those files are relative to the current directory.
 
-The exit status is 2 if a survivor is left that no comment accounts for, and otherwise 0. A
-mutant that timed out is listed but does not fail the run: it has nearly always made a loop
-endless, which the tests did notice. A comment or a result file that cannot be read exits
-with 1.
+The exit status is the one cargo-mutants would give without the mutants that are accounted for:
+3 if a timeout is left, otherwise 2 if a survivor is left, otherwise 0. A comment or a result
+file that cannot be read exits with 1.
 """
 
 from __future__ import annotations
@@ -31,7 +35,8 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
-MARKER = 'mutants-equivalent:'
+EQUIVALENT = 'mutants-equivalent:'
+TIMEOUT = 'mutants-timeout:'
 
 
 def main(argv: list[str]) -> int:
@@ -40,33 +45,48 @@ def main(argv: list[str]) -> int:
         return 1
     out_dir = Path(argv[1])
     try:
-        result = judge(
-            read_mutants(out_dir / 'missed.txt'), read_mutants(out_dir / 'caught.txt')
-        )
+        missed = read_mutants(out_dir / 'missed.txt')
+        caught = read_mutants(out_dir / 'caught.txt')
         timeouts = read_mutants(out_dir / 'timeout.txt')
+        survivors = judge(missed, EQUIVALENT)
+        hangs = judge(timeouts, TIMEOUT)
+        stale = [
+            mutant
+            for mutant in caught
+            if (names := named(mutant, EQUIVALENT))
+            and not any(
+                names & named(other, EQUIVALENT)
+                for other in missed
+                if (other.path, other.line) == (mutant.path, mutant.line)
+            )
+        ]
     except ReadError as e:
         print(f'error: {e}', file=sys.stderr)
         return 1
-    (out_dir / 'unexplained.txt').write_text(
-        ''.join(f'{m}\n' for m in result.unexplained)
-    )
+    (out_dir / 'unexplained.txt').write_text(listing(survivors.unexplained, ''))
+    (out_dir / 'unexplained-timeout.txt').write_text(listing(hangs.unexplained, ''))
 
-    if result.accounted:
+    if survivors.accounted:
         print(
-            f'{count(result.accounted, "survivor")} accounted for by a `{MARKER}` comment'
+            f'{count(survivors.accounted, "survivor")} accounted for by a `{EQUIVALENT}` comment'
         )
-    if result.stale:
+    if hangs.accounted:
         print(
-            f'{count(result.stale, "mutant")} caught that a `{MARKER}` comment says cannot be:'
+            f'{count(hangs.accounted, "timeout")} accounted for by a `{TIMEOUT}` comment'
         )
-        print(''.join(f'  {m}\n' for m in result.stale), end='')
-    if result.unexplained:
-        print(f'{count(result.unexplained, "survivor")} not accounted for:')
-        print(''.join(f'  {m}\n' for m in result.unexplained), end='')
-    if timeouts:
-        print(f'{count(timeouts, "mutant")} timed out, which is taken as caught:')
-        print(''.join(f'  {m}\n' for m in timeouts), end='')
-    return 2 if result.unexplained else 0
+    if stale:
+        print(
+            f'{count(stale, "mutant")} caught that a `{EQUIVALENT}` comment says cannot be:'
+        )
+        print(listing(stale), end='')
+    if survivors.unexplained:
+        print(f'{count(survivors.unexplained, "survivor")} not accounted for:')
+        print(listing(survivors.unexplained), end='')
+    if hangs.unexplained:
+        print(f'{count(hangs.unexplained, "timeout")} not accounted for:')
+        print(listing(hangs.unexplained), end='')
+        return 3
+    return 2 if survivors.unexplained else 0
 
 
 @dataclass(frozen=True)
@@ -83,47 +103,30 @@ class Mutant:
 
 
 @dataclass
-class Result:
+class Judged:
     accounted: list[Mutant]
-    """Survivors that a comment names."""
+    """Mutants that a comment names."""
     unexplained: list[Mutant]
-    """Survivors that no comment names."""
-    stale: list[Mutant]
-    """Mutants that were caught although a comment names them, and names no survivor on the line."""
+    """Mutants that no comment names."""
 
 
 class ReadError(Exception):
-    """A `mutants-equivalent` comment or a line of a result file that cannot be read."""
+    """A comment or a line of a result file that cannot be read."""
 
 
-def judge(missed: list[Mutant], caught: list[Mutant]) -> Result:
-    """Sort the survivors by whether a comment accounts for them.
+def judge(mutants: list[Mutant], marker: str) -> Judged:
+    """Sort mutants by whether a comment accounts for them.
 
     Args:
-        missed: the mutants no test failed on.
-        caught: the mutants a test failed on, which are looked at to find comments that no longer hold.
+        mutants: the mutants of one result file.
+        marker: the kind of comment that accounts for a mutant of that file.
     """
-    result = Result([], [], [])
-    matched: set[tuple[str, int, str]] = set()
-    for mutant in missed:
-        names = [
-            name
-            for name in names_at(mutant.path, mutant.line)
-            if name in mutant.description
-        ]
-        matched.update((mutant.path, mutant.line, name) for name in names)
-        (result.accounted if names else result.unexplained).append(mutant)
-    for mutant in caught:
-        names = [
-            name
-            for name in names_at(mutant.path, mutant.line)
-            if name in mutant.description
-        ]
-        if names and not any(
-            (mutant.path, mutant.line, name) in matched for name in names
-        ):
-            result.stale.append(mutant)
-    return result
+    judged = Judged([], [])
+    for mutant in mutants:
+        (judged.accounted if named(mutant, marker) else judged.unexplained).append(
+            mutant
+        )
+    return judged
 
 
 def read_mutants(path: Path) -> list[Mutant]:
@@ -143,30 +146,43 @@ def read_mutants(path: Path) -> list[Mutant]:
     return mutants
 
 
-def names_at(path: str, line: int) -> list[str]:
-    """The mutations that comments say are equivalent on a line of a source file.
+def named(mutant: Mutant, marker: str) -> set[str]:
+    """The names in the comments of one kind on a mutant's line that its description contains."""
+    return {
+        name
+        for name in names_at(mutant.path, mutant.line, marker)
+        if name in mutant.description
+    }
+
+
+@cache
+def names_at(path: str, line: int, marker: str) -> tuple[str, ...]:
+    """The mutations that comments of one kind name on a line of a source file.
 
     Args:
         path: the source file.
         line: the line a mutant is on, counted from 1.
+        marker: the kind of comment.
     """
     lines = source_lines(path)
     if line > len(lines):
-        return []
+        return ()
     first = line
     while first > 1 and lines[first - 2].lstrip().startswith('//'):
         first -= 1
-    # each comment runs from its marker to the next one, so that a reason can take several lines
-    names = []
-    start, comment = first, ''
+    # each comment runs from its marker to the next one of either kind, so that a reason can take
+    # several lines
+    names: list[str] = []
+    start, kind, comment = first, '', ''
     for number in range(first, line + 1):
-        _, found, after = lines[number - 1].partition(f'// {MARKER}')
+        text = lines[number - 1]
+        found = re.search(rf'// ({EQUIVALENT}|{TIMEOUT})(.*)', text)
         if found:
-            names += marker_names(path, start, comment)
-            start, comment = number, f'{MARKER}{after}'
-        elif comment and number < line:
-            comment += lines[number - 1].lstrip().removeprefix('//')
-    return names + marker_names(path, start, comment)
+            names += marker_names(path, start, kind, comment, marker)
+            start, kind, comment = number, found[1], found[2]
+        elif kind and number < line:
+            comment += text.lstrip().removeprefix('//')
+    return (*names, *marker_names(path, start, kind, comment, marker))
 
 
 @cache
@@ -177,25 +193,32 @@ def source_lines(path: str) -> list[str]:
         return []
 
 
-def marker_names(path: str, line: int, comment: str) -> list[str]:
-    """The mutations named by one comment.
+def marker_names(
+    path: str, line: int, kind: str, comment: str, marker: str
+) -> list[str]:
+    """The mutations named by one comment, if it is of the kind wanted.
 
     Args:
         path: the source file, for the error.
         line: the line the comment starts on, for the error.
-        comment: its text from the marker on, or nothing where there is no comment.
+        kind: the marker the comment starts with, or nothing where there is no comment.
+        comment: its text after the marker.
+        marker: the kind of comment wanted.
     """
-    if not comment:
+    if not kind:
         return []
-    comment = comment.removeprefix(MARKER)
     names = re.findall(r'`([^`]+)`', comment)
     if not names:
         raise ReadError(
-            f'{path}:{line}: the `{MARKER}` comment names no mutation in backticks'
+            f'{path}:{line}: the `{kind}` comment names no mutation in backticks'
         )
     if not re.sub(r'`[^`]+`', '', comment).strip(' ,.:;'):
-        raise ReadError(f'{path}:{line}: the `{MARKER}` comment gives no reason')
-    return names
+        raise ReadError(f'{path}:{line}: the `{kind}` comment gives no reason')
+    return names if kind == marker else []
+
+
+def listing(mutants: list[Mutant], indent: str = '  ') -> str:
+    return ''.join(f'{indent}{mutant}\n' for mutant in mutants)
 
 
 def count(items: list[Mutant], noun: str) -> str:

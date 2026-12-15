@@ -524,6 +524,7 @@ struct JiterSeqAccess<'a, 'de> {
 impl JiterSeqAccess<'_, '_> {
     /// The next element's [`Peek`], or `None` (consuming `]`) at the end.
     fn step(&mut self) -> Result<Option<Peek>, Error> {
+        // mutants-timeout: `with Ok(None)` the parser never finishes
         let peek = if std::mem::take(&mut self.first) {
             self.de.parser.array_first()?
         } else {

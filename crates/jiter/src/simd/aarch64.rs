@@ -86,6 +86,7 @@ const ALT_MUL_U32_4: SimdVecu32_4 = simd_const!([10000u32, 1u32, 10000u32, 1u32]
 pub(super) fn classify_digit_chunk(data: &[u8; 16]) -> ([u64; 2], u32) {
     let digits = simd_sub_16(load_slice(data), ZERO_DIGIT_16);
     let mask = simd_gt_16(digits, simd_sub_16(NINE_DIGIT_16, ZERO_DIGIT_16));
+    // mutants-timeout: `/ with *` the parser never finishes
     let count = mask_to_u64(mask).trailing_zeros() / 4;
     // SAFETY: the SIMD vector and integer array are both 16 bytes. The caller selects this
     // implementation only on little-endian targets.
@@ -101,9 +102,12 @@ pub(crate) fn find_digit_run_end(data: &[u8], mut index: usize, limit: usize) ->
     {
         let byte_chunk: &[u8; SIMD_STEP] = byte_chunk.try_into().unwrap();
         let digit_mask = get_digit_mask(load_slice(byte_chunk));
+        // mutants-timeout: `delete !` the parser never finishes
         if !is_zero(digit_mask) {
+            // mutants-timeout: `+ with *` the parser never finishes
             return Some(index + find_end(digit_mask) as usize);
         }
+        // mutants-timeout: `+= with *=` the parser never finishes
         index += SIMD_STEP;
     }
     super::fallback_int::find_digit_run_end(data, index, limit)
@@ -119,6 +123,7 @@ pub(crate) fn decode_int_chunk_big(data: &[u8], index: usize) -> (IntChunk, usiz
         if is_zero(digit_mask) {
             // all lanes are digits, parse the full vector
             let value = full_calc(byte_vec, 16);
+            // mutants-timeout: `+ with -` the parser never finishes
             (IntChunk::Ongoing(value), index + SIMD_STEP)
         } else {
             // some lanes are not digits, transmute to a pair of u64 and find the first non-digit
@@ -328,6 +333,7 @@ fn find_end(digit_mask: SimdVecu8_16) -> u32 {
         // non-digit in the first 8 bytes
         t[0].trailing_zeros() / 8
     } else {
+        // mutants-timeout: `/ with *` the parser never finishes
         t[1].trailing_zeros() / 8 + 8
     }
 }
@@ -344,6 +350,7 @@ fn is_zero(vec: SimdVecu8_16) -> bool {
 /// transmuting to `[u64; 2]`
 #[target_feature(enable = "neon")]
 fn mask_to_u64(mask: SimdVecu8_16) -> u64 {
+    // mutants-timeout: `with 0` the parser never finishes
     let nibble_mask = simd_shift_narrow_u16_8::<4>(simd_cast_u16_8(mask));
     simd_get_lane_u64::<0>(simd_cast_u64_1(nibble_mask))
 }

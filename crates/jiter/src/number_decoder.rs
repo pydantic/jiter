@@ -190,6 +190,7 @@ impl AbstractNumberDecoder for NumberAny {
                     .map(|(float, end)| (Self::Float(float), end));
             }
             b'0' => {
+                // mutants-timeout: `+= with -=` the parser never finishes
                 index += 1;
                 match data.get(index) {
                     Some(digit) if digit.is_ascii_digit() => return json_err!(InvalidNumber, index),
@@ -274,6 +275,7 @@ fn decode_bigint(
                 .fold(0u64, |value, digit| value * 10 + u64::from(digit & 0x0f));
             (BigInt::from(first_chunk), first_chunk_end)
         };
+        // mutants-timeout: `< with <=`, `< with ==` the parser never finishes
         while index < end {
             let (chunk, new_index) = decode_int_chunk_big(data, index);
             let (chunk, multiplier) = match chunk {

@@ -159,7 +159,8 @@ make mutants-python                                 # the code behind the Python
 Settings are in `.cargo/mutants.toml`. The recipes call `scripts/mutants.sh`, which adds the
 package, the corpus path and the exclusion of the code not compiled on this architecture; its
 header lists the environment variables it reads. Results go to `mutants.out/`, with the survivors
-in `missed.txt` and those of them that no comment accounts for (see below) in `unexplained.txt`.
+in `missed.txt` and the timeouts in `timeout.txt`. Those of them that no comment accounts for (see
+below) are in `unexplained.txt` and `unexplained-timeout.txt`.
 
 Working through the results:
 
@@ -169,9 +170,9 @@ Working through the results:
    to confirm they are caught. A test that was not checked this way may not test what it seems to.
 1. If it does not, say so in a `mutants-equivalent` comment on the line (see below). Do not write
    a test that pins capacity, speed or an internal detail to kill a mutant.
-1. Look at `timeout.txt` as well, since a timeout does not fail the run. An index that stops
-   advancing loops for ever, and that counts as caught. But a timeout whose log in
-   `mutants.out/log/` shows no hung test is a slow test, not a caught mutant.
+1. Read `unexplained-timeout.txt` as well. An index that stops advancing loops for ever, and
+   that counts as caught: say so in a `mutants-timeout` comment on the line. But a timeout whose
+   log in `mutants.out/log/` shows no hung test is a slow test, not a caught mutant.
 
 `make mutants` runs only the Rust tests, so it leaves out the code that pytest tests: `python.rs`,
 `py_*.rs` and `crates/jiter-python`. `make mutants-python` covers that code. For each mutant it
@@ -191,9 +192,9 @@ write one. Two things are there for that:
   it a Python object to return from a function whose type is a `Bound`.
 
 CI runs `make mutants-diff` on every pull request against its base branch, in the `mutants` job.
-The timeouts and the survivors that no comment accounts for are listed in the job's summary, and
-`mutants.out/` is uploaded as an artifact. The job fails when a mutant survives with no comment
-to account for it. A timeout does not fail it. It is not required to merge.
+The survivors and the timeouts that no comment accounts for are listed in the job's summary, and
+`mutants.out/` is uploaded as an artifact. The job fails when there are any. It is not required
+to merge.
 
 Limits of what a run shows:
 
@@ -219,24 +220,30 @@ Limits of what a run shows:
 Both of those, and the Python run, were last done in December 2026 and found nothing the tests
 miss apart from two gaps in the Python tests, since closed.
 
-A mutant that changes nothing a caller could see is called equivalent, and no test can catch it.
-The line it lands on says so in a comment, which names the mutation and gives the reason:
+Two kinds of mutant are no gap in the tests, and the line one lands on says so in a comment,
+which names the mutation and gives the reason:
 
 ```rust
-// mutants-equivalent: `+ with *`, `- with +` only a capacity
-tape.reserve(data.len() - start + 1);
+// mutants-equivalent: `- with +`, `- with /` only a capacity
+tape.reserve((data.len() - start).min(MAX_TAPE_RESERVE));
+// mutants-timeout: `+= with -=` the parser never finishes
+index += 1;
 ```
 
+- `mutants-equivalent` is for a survivor that changes nothing a caller could see, which no test
+  can catch.
+- `mutants-timeout` is for a mutant that hangs the tests, which did notice it.
 - The comment goes at the end of the mutated line or in the comment lines directly above it.
 - Each text in backticks is looked for in cargo-mutants' description of the mutant, such as
-  `replace + with * in decode_to_tape`. Name the mutation and not just the line, so that another
-  mutant that later survives on the same line is still reported.
+  `replace - with + in decode_to_tape`. Name the mutation and not just the line, so that another
+  mutant that later survives or hangs on the same line is still reported.
 - The rest of the comment is the reason, which is required. Keep it to a few words.
 
-`scripts/mutants_equivalent.py` reads the comments after a run and leaves the survivors they name
-out of `unexplained.txt` and out of the exit status. It also lists the mutants that were caught
-although a comment names them. That happens where a mutant is only equivalent on some targets,
-as with the vector code, and otherwise means the comment should go.
+`scripts/mutants_equivalent.py` reads the comments after a run and leaves the mutants they name
+out of `unexplained.txt`, `unexplained-timeout.txt` and the exit status. It also lists the mutants
+that were caught although a `mutants-equivalent` comment names them. That happens where a mutant
+is only equivalent on some targets, as with the vector code, and otherwise means the comment
+should go.
 
 ## Conventions
 

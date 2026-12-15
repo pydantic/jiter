@@ -19,6 +19,7 @@ pub(crate) fn decode_string_chunk(
                 }
             }
         }
+        // mutants-timeout: `+= with *=` the parser never finishes
         index += 1;
     }
     if allow_partial {

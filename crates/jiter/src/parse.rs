@@ -104,6 +104,7 @@ impl<'j> Parser<'j> {
         if let Some(next) = self.eat_whitespace() {
             match next {
                 b',' => {
+                    // mutants-timeout: `+= with -=` the parser never finishes
                     self.index += 1;
                     let next = self.array_peek()?;
                     if next.is_none() {
@@ -254,6 +255,7 @@ impl<'j> Parser<'j> {
     fn eat_whitespace(&mut self) -> Option<u8> {
         while let Some(next) = self.data.get(self.index) {
             match next {
+                // mutants-timeout: `+= with *=` the parser never finishes
                 b' ' | b'\r' | b'\t' | b'\n' => self.index += 1,
                 _ => return Some(*next),
             }

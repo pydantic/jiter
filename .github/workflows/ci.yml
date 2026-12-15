@@ -470,7 +470,7 @@ jobs:
       - name: list the mutants that were not caught
         if: ${{ !cancelled() }}
         run: |
-          for kind in unexplained timeout; do
+          for kind in unexplained unexplained-timeout; do
             if [ -s "mutants.out/$kind.txt" ]; then
               { echo "### $kind"; echo '```'; cat "mutants.out/$kind.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
             fi
