@@ -201,6 +201,27 @@ fn long_strings() {
     check_str(&"\u{1}".repeat(10_000));
 }
 
+#[test]
+fn escaped_string_at_the_end_of_the_buffer() {
+    // the buffer is first 1024 bytes, then twice that
+    for before in 900..2100 {
+        let first = "x".repeat(before);
+        for second in ["\n", "ab\"cd", "\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}", "0123456\u{1}"] {
+            let json = write(|w| {
+                w.start_array();
+                w.write_str(&first);
+                w.write_str(second);
+                w.end_array();
+            });
+            assert_eq!(
+                json,
+                serde_json::to_string(&[first.as_str(), second]).unwrap(),
+                "{before}"
+            );
+        }
+    }
+}
+
 fn check_u64(value: u64) {
     let expected = value.to_string();
     assert_eq!(write(|w| w.write_u64(value)), expected);

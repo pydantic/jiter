@@ -161,10 +161,12 @@ impl<'a> JsonWriter<'a> {
     #[allow(clippy::float_cmp)]
     pub fn write_f64(&mut self, value: f64) {
         // every integer of this size is an `f64`, so the shortest decimal for one is its digits
+        // mutants-equivalent: `<< with >>` zmij writes an integral float the same way
         const MAX_INTEGRAL: u64 = 1 << 53;
         let integer = value as i64;
         // one test rather than three, whether a float is integral is not always predictable
         let integral = (integer as f64 == value)
+            // mutants-equivalent: `< with ==`, `< with <=` zmij writes an integral float the same way
             & (integer.unsigned_abs() < MAX_INTEGRAL)
             & (value.to_bits() != (-0.0f64).to_bits());
         if integral {
@@ -180,9 +182,11 @@ impl<'a> JsonWriter<'a> {
     #[allow(clippy::float_cmp)]
     pub fn write_f32(&mut self, value: f32) {
         // as for `write_f64`, with the size up to which every integer is an `f32`
+        // mutants-equivalent: `<< with >>` as for `write_f64`
         const MAX_INTEGRAL: u64 = 1 << 24;
         let integer = value as i64;
         let integral = (integer as f32 == value)
+            // mutants-equivalent: `< with ==`, `< with <=` as for `write_f64`
             & (integer.unsigned_abs() < MAX_INTEGRAL)
             & (value.to_bits() != (-0.0f32).to_bits());
         if integral {
@@ -259,9 +263,11 @@ impl<'a> JsonWriter<'a> {
         loop {
             if let Some(dst) = self.buf.get_mut(pos..).and_then(|spare| spare.first_chunk_mut::<N>()) {
                 *dst = bytes;
+                // mutants-timeout: `+ with *` the position stays at zero, tests fail and one hangs
                 self.pos = pos + advance;
                 return;
             }
+            // mutants-equivalent: `+ with *` `grow` at least doubles the buffer, and the loop retries
             grow(self.buf, pos + N);
         }
     }
@@ -270,6 +276,8 @@ impl<'a> JsonWriter<'a> {
     #[inline(always)]
     fn spare(&mut self, len: usize) -> &mut [u8] {
         let end = self.pos + len;
+        // mutants-equivalent: `> with >=` grows a byte before it has to
+        // mutants-timeout: `> with <` tests fail and one hangs
         if end > self.buf.len() {
             grow(self.buf, end);
         }
@@ -302,6 +310,7 @@ impl<'a> JsonWriter<'a> {
         } else {
             after[0] = b'"';
             after[1] = end;
+            // mutants-timeout: `+= with *=` the position is wrong, tests fail and one hangs
             self.pos += len + 3;
         }
     }
@@ -312,16 +321,21 @@ impl<'a> JsonWriter<'a> {
     fn string_escaped(&mut self, src: &[u8], start: usize, end: u8) {
         // the most that eight bytes can be written as, each of them as a `\u` escape, with the
         // eight bytes each write covers
+        // mutants-equivalent: `+ with *` more room than a chunk needs
         const CHUNK_MAX: usize = 7 * 6 + 8;
         let mut pos = self.pos + 1 + start;
         let (chunks, rest) = src[start..].as_chunks::<8>();
         for chunk in chunks {
+            // mutants-equivalent: `< with <=`, `+ with *` grows sooner than it has to
+            // mutants-timeout: `< with >` the buffer doubles for every chunk
             if self.buf.len() < pos + CHUNK_MAX {
+                // mutants-equivalent: `+ with -`, `+ with *` `grow` at least doubles the buffer
                 grow(self.buf, pos + CHUNK_MAX + src.len());
             }
             let dst = &mut self.buf[pos..pos + CHUNK_MAX];
             if escape_mask(word(chunk)) == 0 {
                 *dst.first_chunk_mut().unwrap() = *chunk;
+                // mutants-timeout: `+= with *=` the position is wrong, a test fails and two hang
                 pos += 8;
             } else {
                 // without a branch per byte, which could not be predicted
@@ -334,7 +348,9 @@ impl<'a> JsonWriter<'a> {
                 pos += written;
             }
         }
+        // mutants-equivalent: `< with <=`, `+ with *` grows sooner than it has to
         if self.buf.len() < pos + CHUNK_MAX {
+            // mutants-equivalent: `+ with -`, `+ with *` `grow` at least doubles the buffer
             grow(self.buf, pos + CHUNK_MAX);
         }
         let dst = &mut self.buf[pos..pos + CHUNK_MAX];
@@ -359,6 +375,7 @@ impl<'a> JsonWriter<'a> {
         let suffix = u128::from(u32::from_le_bytes(suffix));
         let last = if value < GROUP {
             let (digits, len) = up_to_eight_digits(value as u32);
+            // mutants-equivalent: `| with ^` the digits and the suffix share no bits
             let bytes = u128::from(digits) | (suffix << (len * 8));
             self.put(bytes.to_le_bytes(), len + suffix_len);
             return;
@@ -374,6 +391,7 @@ impl<'a> JsonWriter<'a> {
             value % GROUP
         };
         let digits = eight_digits(last as u32) + ASCII_ZEROS;
+        // mutants-equivalent: `| with ^` the digits and the suffix share no bits
         let bytes = u128::from(digits) | (suffix << 64);
         self.put(bytes.to_le_bytes(), 8 + suffix_len);
     }
@@ -403,6 +421,8 @@ impl<'a> JsonWriter<'a> {
 #[cold]
 #[inline(never)]
 fn grow(buf: &mut Vec<u8>, len: usize) {
+    // mutants-equivalent: `* with +`, `* with /` only how fast the buffer grows
+    // mutants-timeout: `grow with ()` `put` never finds room
     let len = len.max(buf.len() * 2).max(1024);
     buf.resize(len, 0);
 }
@@ -414,6 +434,7 @@ fn grow(buf: &mut Vec<u8>, len: usize) {
 /// escaping and has been copied.
 #[inline(always)]
 fn copy_unescaped(dst: &mut [u8], src: &[u8]) -> Option<usize> {
+    // mutants-equivalent: `with Some(0)` `string_escaped` then writes the whole string
     let len = src.len();
     if len >= 16 {
         let mut offset = 0;
@@ -425,6 +446,7 @@ fn copy_unescaped(dst: &mut [u8], src: &[u8]) -> Option<usize> {
                 return Some(offset);
             }
             *d = *s;
+            // mutants-equivalent: `+= with *=` `string_escaped` then starts from the first byte
             offset += 16;
         }
         // the last 16 bytes, which overlap the chunks above unless `len` is a multiple of 16
@@ -445,6 +467,8 @@ fn copy_unescaped(dst: &mut [u8], src: &[u8]) -> Option<usize> {
         None
     } else if len >= 4 {
         let (first, last): (&[u8; 4], &[u8; 4]) = (src.first_chunk().unwrap(), src.last_chunk().unwrap());
+        // mutants-equivalent: `| with ^` the halves share no bits
+        // mutants-equivalent: `| with &`, `<< with >>` zero bytes, which send the string to `string_escaped`
         let both = u64::from(u32::from_le_bytes(*first)) | (u64::from(u32::from_le_bytes(*last)) << 32);
         if escape_mask(both) != 0 {
             return Some(0);
@@ -474,14 +498,17 @@ fn copy_unescaped(dst: &mut [u8], src: &[u8]) -> Option<usize> {
 /// lowest set bit says where an escape is.
 #[inline(always)]
 fn escape_mask(word: u64) -> u64 {
+    // mutants-equivalent: `with 1` every string then goes to `string_escaped`
     let control = word.wrapping_sub(ONES * 0x20);
     let quote = (word ^ (ONES * b'"' as u64)).wrapping_sub(ONES);
     let backslash = (word ^ (ONES * b'\\' as u64)).wrapping_sub(ONES);
+    // mutants-equivalent: `& with |`, `& with ^`, `| with ^` still not zero where a byte has to be escaped
     (control | quote | backslash) & !word & HIGH_BITS
 }
 
 #[inline(always)]
 fn word(bytes: &[u8; 8]) -> u64 {
+    // mutants-equivalent: `with 0`, `with 1` a zero byte is escaped, so `string_escaped` writes the string
     u64::from_le_bytes(*bytes)
 }
 
@@ -534,11 +561,14 @@ fn up_to_eight_digits(n: u32) -> (u64, usize) {
 #[inline(always)]
 fn eight_digits(n: u32) -> u64 {
     // two numbers of four digits in the two halves, the upper four digits in the lower half
+    // mutants-equivalent: `| with ^` the halves share no bits
     let fours = u64::from(n / 10_000) | (u64::from(n % 10_000) << 32);
     // four numbers of two digits, in 16 bits each
     let hundreds = ((fours * 5243) >> 19) & 0x0000_007f_0000_007f;
+    // mutants-equivalent: `| with ^` the two sides share no bits
     let twos = hundreds | ((fours - hundreds * 100) << 16);
     let tens = ((twos * 103) >> 10) & 0x000f_000f_000f_000f;
+    // mutants-equivalent: `| with ^` the two sides share no bits
     tens | ((twos - tens * 10) << 8)
 }
 
@@ -561,9 +591,12 @@ fn copy_short(dst: &mut [u8], src: &[u8]) {
         let (first, last): (&[u8; 4], &[u8; 4]) = (src.first_chunk().unwrap(), src.last_chunk().unwrap());
         *dst.first_chunk_mut().unwrap() = *first;
         *dst.last_chunk_mut().unwrap() = *last;
+    // mutants-equivalent: `> with >=` the text of a float is never empty
     } else if len > 0 {
+        // mutants-equivalent: `/ with %` both are 1 for three bytes, the shortest text of a float
         let (first, middle, last) = (src[0], src[len / 2], src[len - 1]);
         dst[0] = first;
+        // mutants-equivalent: `/ with %` as above
         dst[len / 2] = middle;
         dst[len - 1] = last;
     }
