@@ -261,7 +261,10 @@ fn serde_any_integer_beyond_128_bits() {
         let value = jiter::serde::from_str::<serde_json::Value>(json).unwrap();
         let expected = serde_json::from_str::<serde_json::Value>(json).unwrap();
         assert!(value.is_f64(), "{json}");
-        assert_eq!(value.as_f64(), expected.as_f64(), "{json}");
+        // the conversion uses `powi`, which Miri gives a rounding error
+        if !cfg!(miri) {
+            assert_eq!(value.as_f64(), expected.as_f64(), "{json}");
+        }
     }
 }
 
