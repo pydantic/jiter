@@ -190,9 +190,9 @@ write one. Two things in the Python code are there for that:
   it a Python object to return from a function whose type is a `Bound`.
 
 CI runs `make mutants-diff` on every pull request against its base branch, in the `mutants` job.
-The survivors are listed in the job's summary and `mutants.out/` is uploaded as an artifact. The
-job fails when a mutant survives but is not required to merge, because the survivor may be one of
-the equivalent ones below.
+The survivors and the timeouts are listed in the job's summary and `mutants.out/` is uploaded as
+an artifact. The job fails when a mutant survives or times out but is not required to merge,
+because a survivor may be one of the equivalent ones below.
 
 Limits of what a run shows:
 
