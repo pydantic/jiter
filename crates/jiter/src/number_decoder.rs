@@ -264,6 +264,7 @@ fn decode_bigint(
         let (mut value, mut index) = if let Some(magnitude) = magnitude {
             (BigInt::from(magnitude), end)
         } else {
+            // mutants-equivalent: `- with +`, `- with /`, `+ with *` a first chunk of any length gives the same value
             let first_chunk_len = (end - digit_start - 1) % 16 + 1;
             let first_chunk_end = digit_start + first_chunk_len;
             let first_chunk = data[digit_start..first_chunk_end]
@@ -275,6 +276,7 @@ fn decode_bigint(
             let (chunk, new_index) = decode_int_chunk_big(data, index);
             let (chunk, multiplier) = match chunk {
                 IntChunk::Ongoing(value) => (value, crate::simd::ONGOING_CHUNK_MULTIPLIER),
+                // mutants-equivalent: `- with +`, `- with /` not reached with vector code
                 IntChunk::Done(value) => (value, 10u64.pow((new_index - index) as u32)),
                 IntChunk::Float => unreachable!("known integer digit run to contain a float marker"),
             };
@@ -538,6 +540,7 @@ impl AbstractNumberDecoder for NumberRange {
         // `first` is the leading significant digit. Only the extent of the integer run is
         // needed here, not its value, so find its end and classify the byte that ends it.
         // The scan is bounded so an over-long integer is rejected without walking it in full.
+        // mutants-equivalent: `+= with *=` the scan then starts on a byte known to be a digit
         index += 1;
         let digit_start = start + usize::from(!positive);
         index = digit_run_end(data, index, digit_start + 4300)
@@ -580,6 +583,7 @@ fn digit_run_end(data: &[u8], index: usize, limit: usize) -> Option<usize> {
         let mut index = index;
         for _ in 0..SCALAR_DIGITS {
             match data.get(index) {
+                // mutants-equivalent: `+= with *=` the vector scan then starts from the first digit
                 Some(digit) if digit.is_ascii_digit() => index += 1,
                 _ => return Some(index),
             }
@@ -601,6 +605,7 @@ fn consume_exponential(data: &[u8], mut index: usize) -> Result<usize, JsonError
         Some(b'-' | b'+') => {
             index += 1;
         }
+        // mutants-equivalent: `with true` the match below checks for a digit again
         Some(v) if v.is_ascii_digit() => (),
         Some(_) => return json_err!(InvalidNumber, index),
         None => return json_err!(EofWhileParsingValue, index),
@@ -613,6 +618,7 @@ fn consume_exponential(data: &[u8], mut index: usize) -> Result<usize, JsonError
         None => return json_err!(EofWhileParsingValue, index),
     }
 
+    // mutants-equivalent: `+ with *` the scan then starts on a byte known to be a digit
     Ok(digit_run_end_unbounded(data, index + 1))
 }
 
@@ -624,6 +630,7 @@ fn consume_decimal(data: &[u8], index: usize) -> Result<usize, JsonError> {
         None => return json_err!(EofWhileParsingValue, index),
     }
 
+    // mutants-equivalent: `+ with *` the scan then starts on a byte known to be a digit
     let index = digit_run_end_unbounded(data, index + 1);
     match data.get(index) {
         Some(b'e' | b'E') => consume_exponential(data, index + 1),

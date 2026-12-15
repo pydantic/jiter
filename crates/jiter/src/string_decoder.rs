@@ -100,6 +100,7 @@ mod string_output {
         }
 
         pub fn ascii_only(&self) -> bool {
+            // mutants-equivalent: `with false` the flag only selects a faster way to build a Python string
             self.ascii_only
         }
     }
@@ -151,6 +152,7 @@ fn decode_to_tape<'t, 'j>(
     allow_partial: bool,
 ) -> Result<(StringOutput<'t, 'j>, usize), JsonError> {
     tape.clear();
+    // mutants-equivalent: `- with +`, `- with /` only a capacity
     tape.reserve((data.len() - start).min(MAX_TAPE_RESERVE));
     let mut chunk_start = start;
     loop {
@@ -289,6 +291,7 @@ fn parse_escape(data: &[u8], index: usize) -> Result<(char, usize), JsonError> {
                 if !(0xDC00..=0xDFFF).contains(&n2) {
                     return json_err!(LoneLeadingSurrogateInHexEscape, index);
                 }
+                // mutants-equivalent: `| with ^` the two halves share no bits
                 let n2 = ((((n - 0xD800) as u32) << 10) | ((n2 - 0xDC00) as u32)) + 0x1_0000;
 
                 match char::from_u32(n2) {

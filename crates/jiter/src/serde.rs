@@ -472,6 +472,7 @@ fn number_out_of_range(start: usize) -> Error {
 fn non_finite_str(f: f64) -> &'static str {
     if f.is_nan() {
         "NaN"
+    // mutants-equivalent: `< with <=` an infinity is never zero
     } else if f < 0.0 {
         "-Infinity"
     } else {

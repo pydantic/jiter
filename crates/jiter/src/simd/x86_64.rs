@@ -55,6 +55,7 @@ pub(super) fn classify_digit_chunk(data: &[u8; 16]) -> ([u64; 2], u32) {
 #[inline]
 #[target_feature(enable = "sse2")]
 pub(crate) fn find_digit_run_end(data: &[u8], mut index: usize, limit: usize) -> Option<usize> {
+    // mutants-equivalent: `<= with >`, `+ with *` the scalar loop gives the same answer
     while index + SIMD_STEP <= limit
         && let Some(byte_chunk) = data.get(index..index + SIMD_STEP)
     {

@@ -225,6 +225,47 @@ fn serde_enum_error_messages() {
 }
 
 #[test]
+fn next_bytes_escape_errors() {
+    // input that ends inside a `\u` escape is only accepted with partial strings allowed
+    let mut jiter = Jiter::new(br#""foo\u12"#);
+    let error = jiter.next_bytes().unwrap_err();
+    assert_eq!(
+        error.error_type,
+        JiterErrorType::JsonError(JsonErrorType::EofWhileParsingString)
+    );
+    let mut jiter = Jiter::new(br#""foo\u12"#);
+    assert_eq!(jiter.next_bytes().unwrap_err(), jiter.next_str().unwrap_err());
+
+    // and with them allowed, an escape that is wrong and not cut short is still an error
+    for data in [br#""foo\u12zz""#.as_slice(), br#""foo\ud83d bar""#.as_slice()] {
+        let mut bytes_jiter = Jiter::new(data).with_allow_partial_strings();
+        let mut str_jiter = Jiter::new(data).with_allow_partial_strings();
+        assert_eq!(
+            bytes_jiter.next_bytes().unwrap_err(),
+            str_jiter.next_str().unwrap_err(),
+            "data: {:?}",
+            String::from_utf8_lossy(data)
+        );
+    }
+}
+
+#[cfg(all(feature = "serde", feature = "num-bigint"))]
+#[test]
+fn serde_any_integer_beyond_128_bits() {
+    // more digits than a `u128` or an `i128` holds is visited as a float
+    for json in [
+        "340282366920938463463374607431768211456",
+        "-170141183460469231731687303715884105729",
+        "1000000000000000000000000000000000000000000000000000000000000",
+    ] {
+        let value = jiter::serde::from_str::<serde_json::Value>(json).unwrap();
+        let expected = serde_json::from_str::<serde_json::Value>(json).unwrap();
+        assert!(value.is_f64(), "{json}");
+        assert_eq!(value.as_f64(), expected.as_f64(), "{json}");
+    }
+}
+
+#[test]
 fn nested_array_start_errors() {
     for json in [
         "[[,]]",

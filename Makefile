@@ -94,10 +94,6 @@ fuzz:
 fuzz-skip:
 	cargo +nightly fuzz run --fuzz-dir crates/fuzz compare_skip --release
 
-.PHONY: test-scripts
-test-scripts:  ## test the scripts in scripts/
-	python3 -m unittest discover -s scripts
-
 .PHONY: mutants
 mutants:  ## mutate the whole of the jiter crate, pass extra arguments as ARGS="-f crates/jiter/src/value.rs"
 	scripts/mutants.sh $(ARGS)

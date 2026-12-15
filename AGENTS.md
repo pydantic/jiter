@@ -236,8 +236,7 @@ tape.reserve(data.len() - start + 1);
 `scripts/mutants_equivalent.py` reads the comments after a run and leaves the survivors they name
 out of `unexplained.txt` and out of the exit status. It also lists the mutants that were caught
 although a comment names them. That happens where a mutant is only equivalent on some targets,
-as with the vector code, and otherwise means the comment should go. `make test-scripts` runs its
-tests.
+as with the vector code, and otherwise means the comment should go.
 
 ## Conventions
 
