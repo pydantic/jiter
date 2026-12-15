@@ -104,7 +104,7 @@ impl<'j> Parser<'j> {
         if let Some(next) = self.eat_whitespace() {
             match next {
                 b',' => {
-                    self.index += 1; // temporary, to time the mutants job
+                    self.index += 1;
                     let next = self.array_peek()?;
                     if next.is_none() {
                         json_err!(TrailingComma, self.index)
@@ -113,7 +113,7 @@ impl<'j> Parser<'j> {
                     }
                 }
                 b']' => {
-                    self.index += 1; // temporary, to time the mutants job
+                    self.index += 1;
                     Ok(None)
                 }
                 _ => {
