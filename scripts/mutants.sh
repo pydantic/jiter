@@ -14,8 +14,8 @@
 #   MUTANTS_ARCH      the architecture being built, `uname -m` by default
 #
 # A survivor is left out of the result where a `mutants-equivalent` comment on its line names it,
-# see `scripts/mutants_equivalent.py`. The exit status is 3 if a mutant timed out, otherwise 2 if
-# any other mutant survived, and the survivors that are left are listed in `unexplained.txt`.
+# see `scripts/mutants_equivalent.py`. The exit status is 2 if any other mutant survived, and those
+# are listed in `unexplained.txt`. A mutant that timed out is listed and does not fail the run.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

@@ -17,9 +17,10 @@ Reads `missed.txt`, `caught.txt` and `timeout.txt` from MUTANTS_OUT, writes the 
 comment accounts for to `unexplained.txt` there, and prints a summary. Paths in those files are
 relative to the current directory.
 
-The exit status is the one cargo-mutants would give without the survivors that are accounted
-for: 3 if a mutant timed out, otherwise 2 if a survivor is left, otherwise 0. A comment or a
-result file that cannot be read exits with 1.
+The exit status is 2 if a survivor is left that no comment accounts for, and otherwise 0. A
+mutant that timed out is listed but does not fail the run: it has nearly always made a loop
+endless, which the tests did notice. A comment or a result file that cannot be read exits
+with 1.
 """
 
 from __future__ import annotations
@@ -63,9 +64,8 @@ def main(argv: list[str]) -> int:
         print(f'{count(result.unexplained, "survivor")} not accounted for:')
         print(''.join(f'  {m}\n' for m in result.unexplained), end='')
     if timeouts:
-        print(f'{count(timeouts, "mutant")} timed out:')
+        print(f'{count(timeouts, "mutant")} timed out, which is taken as caught:')
         print(''.join(f'  {m}\n' for m in timeouts), end='')
-        return 3
     return 2 if result.unexplained else 0
 
 

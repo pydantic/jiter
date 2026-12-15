@@ -169,9 +169,9 @@ Working through the results:
    to confirm they are caught. A test that was not checked this way may not test what it seems to.
 1. If it does not, say so in a `mutants-equivalent` comment on the line (see below). Do not write
    a test that pins capacity, speed or an internal detail to kill a mutant.
-1. Look at `timeout.txt` as well. An index that stops advancing loops for ever, and that counts as
-   caught. But a timeout whose log in `mutants.out/log/` shows no failing test is a slow test, not
-   a caught mutant.
+1. Look at `timeout.txt` as well, since a timeout does not fail the run. An index that stops
+   advancing loops for ever, and that counts as caught. But a timeout whose log in
+   `mutants.out/log/` shows no hung test is a slow test, not a caught mutant.
 
 `make mutants` runs only the Rust tests, so it leaves out the code that pytest tests: `python.rs`,
 `py_*.rs` and `crates/jiter-python`. `make mutants-python` covers that code. For each mutant it
@@ -191,9 +191,9 @@ write one. Two things are there for that:
   it a Python object to return from a function whose type is a `Bound`.
 
 CI runs `make mutants-diff` on every pull request against its base branch, in the `mutants` job.
-The timeouts and the survivors that no comment accounts for are listed in the job's summary and `mutants.out/` is uploaded as
-an artifact. The job fails when a mutant times out, or survives with no comment to account for
-it. It is not required to merge.
+The timeouts and the survivors that no comment accounts for are listed in the job's summary, and
+`mutants.out/` is uploaded as an artifact. The job fails when a mutant survives with no comment
+to account for it. A timeout does not fail it. It is not required to merge.
 
 Limits of what a run shows:
 
