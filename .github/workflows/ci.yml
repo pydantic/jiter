@@ -313,7 +313,7 @@ jobs:
 
       - run: echo "PYO3_ENVIRONMENT_SIGNATURE=$(python3 -V)" >> "$GITHUB_ENV"
 
-      - run: cargo codspeed build -m memory -F python,serde -p jiter
+      - run: cargo codspeed build -m memory -F python -p jiter
 
       - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         with:
