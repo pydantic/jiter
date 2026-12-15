@@ -159,15 +159,16 @@ make mutants-python                                 # the code behind the Python
 Settings are in `.cargo/mutants.toml`. The recipes call `scripts/mutants.sh`, which adds the
 package, the corpus path and the exclusion of the code not compiled on this architecture; its
 header lists the environment variables it reads. Results go to `mutants.out/`, with the survivors
-in `missed.txt`.
+in `missed.txt` and those of them that no comment accounts for (see below) in `unexplained.txt`.
 
 Working through the results:
 
-1. Read `missed.txt`. For each survivor decide whether it changes behaviour a caller could see.
+1. Read `unexplained.txt`. For each survivor decide whether it changes behaviour a caller could
+   see.
 1. If it does, write a test that fails with the mutant, then rerun only those mutants with `-F`
    to confirm they are caught. A test that was not checked this way may not test what it seems to.
-1. If it does not, leave it. Do not write a test that pins capacity, speed or an internal detail
-   to kill a mutant.
+1. If it does not, say so in a `mutants-equivalent` comment on the line (see below). Do not write
+   a test that pins capacity, speed or an internal detail to kill a mutant.
 1. Look at `timeout.txt` as well. An index that stops advancing loops for ever, and that counts as
    caught. But a timeout whose log in `mutants.out/log/` shows no failing test is a slow test, not
    a caught mutant.
@@ -191,8 +192,8 @@ write one. Two things are there for that:
 
 CI runs `make mutants-diff` on every pull request against its base branch, in the `mutants` job.
 The survivors and the timeouts are listed in the job's summary and `mutants.out/` is uploaded as
-an artifact. The job fails when a mutant survives or times out but is not required to merge,
-because a survivor may be one of the equivalent ones below.
+an artifact. The job fails when a mutant times out, or survives with no comment to account for
+it. It is not required to merge.
 
 Limits of what a run shows:
 
@@ -218,23 +219,25 @@ Limits of what a run shows:
 Both of those, and the Python run, were last done in December 2026 and found nothing the tests
 miss apart from two gaps in the Python tests, since closed.
 
-Survivors known to be equivalent, as of December 2026. They need no test:
+A mutant that changes nothing a caller could see is called equivalent, and no test can catch it.
+The line it lands on says so in a comment, which names the mutation and gives the reason:
 
-- `decode_bigint`: changes to how the first chunk is sized, and to the `IntChunk::Done` arm. With
-  vector code the first chunk is sized so that every later one is a full 16 digits, so that arm is
-  not reached. The scalar fallback does reach it, and the tests catch those mutants there, so the
-  arm is not dead code.
-- `NumberRange::decode`, `digit_run_end`, `consume_exponential`, `consume_decimal`: rescanning a
-  byte already known to be a digit.
-- `find_digit_run_end` in `simd/aarch64.rs` and `simd/x86_64.rs`: taking the scalar loop where the
-  vector one would do.
-- `non_finite_str` (`<` to `<=`, on a value that is never zero), `parse_escape` and
-  `ContainerKinds::set` (`|` to `^`, on bits that do not overlap).
-- `decode_to_tape` and `take_container`: how much capacity is reserved or handed over.
-- `StringOutput::ascii_only` replaced with `false`: the flag only selects a faster way of building
-  a Python string, so a `false` that should be `true` changes nothing a test can see.
-- The array-start guard in `take_value_recursive`: swallowing an end-of-input error that the
-  enclosing array then reports identically.
+```rust
+// mutants-equivalent: `+ with *`, `- with +` only a capacity
+tape.reserve(data.len() - start + 1);
+```
+
+- The comment goes at the end of the mutated line or in the comment lines directly above it.
+- Each text in backticks is looked for in cargo-mutants' description of the mutant, such as
+  `replace + with * in decode_to_tape`. Name the mutation and not just the line, so that another
+  mutant that later survives on the same line is still reported.
+- The rest of the comment is the reason, which is required. Keep it to a few words.
+
+`scripts/mutants_equivalent.py` reads the comments after a run and leaves the survivors they name
+out of `unexplained.txt` and out of the exit status. It also lists the mutants that were caught
+although a comment names them. That happens where a mutant is only equivalent on some targets,
+as with the vector code, and otherwise means the comment should go. `make test-scripts` runs its
+tests.
 
 ## Conventions
 

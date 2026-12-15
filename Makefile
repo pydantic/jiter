@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := all
-python_sources = crates/jiter/benches/prepare_documents.py crates/jiter/benches/generate_big.py crates/jiter/benches/criterion_table.py crates/jiter-python/bench.py crates/jiter-python/jiter.pyi crates/jiter-python/tests/test_jiter.py
+python_sources = crates/jiter/benches/prepare_documents.py crates/jiter/benches/generate_big.py crates/jiter/benches/criterion_table.py crates/jiter-python/bench.py crates/jiter-python/jiter.pyi crates/jiter-python/tests/test_jiter.py scripts
 
 .PHONY: .uv
 .uv:
@@ -93,6 +93,10 @@ fuzz:
 .PHONY: fuzz-skip
 fuzz-skip:
 	cargo +nightly fuzz run --fuzz-dir crates/fuzz compare_skip --release
+
+.PHONY: test-scripts
+test-scripts:  ## test the scripts in scripts/
+	python3 -m unittest discover -s scripts
 
 .PHONY: mutants
 mutants:  ## mutate the whole of the jiter crate, pass extra arguments as ARGS="-f crates/jiter/src/value.rs"

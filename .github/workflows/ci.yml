@@ -465,12 +465,14 @@ jobs:
       - name: build the json-cases corpus
         run: make -C json-cases build
 
+      - run: make test-scripts
+
       - run: make mutants-diff
 
       - name: list the mutants that were not caught
         if: ${{ !cancelled() }}
         run: |
-          for kind in missed timeout; do
+          for kind in unexplained timeout; do
             if [ -s "mutants.out/$kind.txt" ]; then
               { echo "### $kind"; echo '```'; cat "mutants.out/$kind.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
             fi
