@@ -92,12 +92,6 @@ impl<'py> pyo3::IntoPyObject<'py> for &'_ JsonValue<'_> {
 impl<'j> JsonValue<'j> {
     /// Parse a JSON enum from a byte slice, returning a borrowed version of the enum - e.g. strings can be
     /// references into the original byte slice.
-    ///
-    /// # Arguments
-    /// - `data`: The JSON data to be parsed.
-    /// - `allow_inf_nan`: Whether to accept the tokens `NaN`, `Infinity` and `-Infinity`, which
-    ///   are not JSON, where a number is expected. A number too large for an `f64`, such as
-    ///   `1e400`, is valid JSON and is read as infinity whether or not this is set.
     pub fn parse(data: &'j [u8], allow_inf_nan: bool) -> Result<Self, JsonError> {
         Self::parse_with_config(data, allow_inf_nan, PartialMode::Off)
     }

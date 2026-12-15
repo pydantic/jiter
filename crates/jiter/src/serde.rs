@@ -19,20 +19,13 @@
 //! `u128`, which serde's buffered formats (untagged and internally tagged enums, flattened fields)
 //! do not accept.
 //!
-//! A number too large for an `f64`, such as `1e400`, or for an `f32` target, such as `1e39`, is an
-//! error with [`JsonErrorType::NumberOutOfRange`], as it is in `serde_json`. It is not read as
-//! infinity, which is what [`Jiter`](crate::Jiter) and [`JsonValue`](crate::JsonValue) do.
+//! A number too large for an `f64`, or for an `f32` target, errors with
+//! [`JsonErrorType::NumberOutOfRange`], as in `serde_json`.
 //!
-//! The `NaN`, `Infinity` and `-Infinity` tokens are not JSON and are a syntax error unless
-//! enabled via [`JiterDeserializer::with_allow_inf_nan`]. That is all the option changes, a number
-//! that is too large is an error with or without it. When enabled, the tokens reach a typed
-//! `f64`/`f32` target as the real value, but a `deserialize_any` target (which can't hold them)
-//! receives the canonical string `"NaN"`/`"Infinity"`/`"-Infinity"`.
-//!
-//! Where serde buffers a value before deserializing it, it holds a float as an `f64` and narrows
-//! it itself, so an `f32` there still becomes infinity for a number such as `1e39`. That applies
-//! to untagged and internally tagged enums, flattened fields, and an adjacently tagged enum whose
-//! content comes before its tag.
+//! The non-JSON tokens `NaN`/`Infinity`/`-Infinity`, enabled via
+//! [`JiterDeserializer::with_allow_inf_nan`], reach a typed `f64`/`f32` target as the real value,
+//! but a `deserialize_any` target (which can't hold them) receives the canonical string
+//! `"NaN"`/`"Infinity"`/`"-Infinity"`.
 //!
 //! ```rust
 //! use serde::Deserialize;
@@ -204,17 +197,13 @@ impl<'j> JiterDeserializer<'j> {
         }
     }
 
-    /// Allow the tokens `NaN`, `Infinity` and `-Infinity` where a number is expected (off by
-    /// default). They are not JSON, but Python's `json` module reads and writes them.
-    ///
-    /// This has no effect on a number too large for its target, which is always an error.
+    /// Allow the non-JSON tokens `NaN`, `Infinity` and `-Infinity` as numbers (off by default).
     pub fn with_allow_inf_nan(mut self) -> Self {
         self.allow_inf_nan = true;
         self
     }
 
-    /// Whether the number at `start` is one of the `NaN`, `Infinity` and `-Infinity` tokens, and
-    /// not a number in digits.
+    /// Whether the number at `start` is a `NaN`, `Infinity` or `-Infinity` token.
     fn is_non_finite_token(&self, start: usize) -> bool {
         matches!(
             self.parser.slice(start..start + 2),
@@ -411,11 +400,10 @@ impl<'de> de::Deserializer<'de> for &mut JiterDeserializer<'de> {
     }
 }
 
-/// Deserialize a number for a typed float target, keeping the non-finite tokens as real `f64`s.
+/// Deserialize a number for a typed float target, keeping non-finite values as real `f64`s.
 ///
 /// # Arguments
-/// - `narrow`: Whether the target is an `f32`, for which a number that is finite as an `f64` can
-///   still be too large.
+/// - `narrow`: Whether the target is an `f32`.
 #[allow(clippy::cast_possible_truncation)]
 fn deserialize_number<'de, V: Visitor<'de>>(
     de: &mut JiterDeserializer<'de>,
@@ -454,13 +442,8 @@ fn deserialize_number<'de, V: Visitor<'de>>(
     }
 }
 
-/// Visit a number that narrows from `f64` to an infinite `f32`, reading it again as an `f32`.
-///
-/// Rounding to `f64` first can land on the midpoint between `f32::MAX` and infinity, which then
-/// rounds up, for a number whose nearest `f32` is `f32::MAX`. The number's own text decides.
-///
-/// # Arguments
-/// - `start`: Index of the number in the input, which ends at the parser's position.
+/// Visit a number that narrows from `f64` to an infinite `f32`, parsing its text as an `f32`:
+/// rounding to `f64` first can turn a number whose nearest `f32` is `f32::MAX` into infinity.
 #[cold]
 fn visit_f32_near_max<'de, V: Visitor<'de>>(
     de: &JiterDeserializer<'de>,
@@ -478,7 +461,6 @@ fn visit_f32_near_max<'de, V: Visitor<'de>>(
     }
 }
 
-/// The error for a number at `start` which is too large for its target.
 #[cold]
 fn number_out_of_range(start: usize) -> Error {
     Error::Syntax(JsonError::new(JsonErrorType::NumberOutOfRange, start))
@@ -506,9 +488,6 @@ fn visit_str_output<'de, V: Visitor<'de>>(output: &StringOutput<'_, 'de>, visito
 }
 
 /// Visit an integer, narrowing big ints to the smallest primitive that fits.
-///
-/// # Arguments
-/// - `start`: Index of the number in the input, for the position of an error.
 #[cfg_attr(not(feature = "num-bigint"), allow(unused_variables))]
 fn visit_int<'de, V: Visitor<'de>>(int: NumberInt, visitor: V, start: usize) -> Result<V::Value, Error> {
     match int {

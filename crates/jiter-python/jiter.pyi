@@ -16,10 +16,8 @@ def from_json(
 
     Arguments:
         json_data: The JSON data to parse
-        allow_inf_nan: Whether to accept the tokens `NaN`, `Infinity` and `-Infinity` where a number is
-            expected. They are not JSON, but `json.loads` accepts them and `json.dumps` writes them.
-            This is about syntax only: a number too large for a float, such as `1e400`, is valid JSON
-            and is read as `inf` whether or not this is set, as `json.loads` reads it.
+        allow_inf_nan: Whether to allow the non-JSON tokens `NaN`, `Infinity` and `-Infinity` as numbers.
+            This does not affect a number too large for a float, such as `1e400`.
             Defaults to True.
         cache_mode: cache Python strings to improve performance at the cost of some memory usage
             - True / 'all' - cache all strings

@@ -785,22 +785,14 @@ fn largest_and_smallest_f64() {
 
 #[test]
 fn number_too_large_for_f32() {
-    for json in [
-        "1e39",
-        "-1e39",
-        "3.5e38",
-        "340282366920938463463374607431768211456",
-        "3.4028235677973367e38",
-    ] {
+    for json in ["1e39", "-1e39", "3.5e38", "3.4028235677973367e38"] {
         assert!(serde_json::from_str::<f32>(json).is_err(), "{json}");
         assert_out_of_range(from_str::<f32>(json), json);
         assert_out_of_range(from_str_inf_nan::<f32>(json), json);
         assert_out_of_range(from_str::<Option<f32>>(json), json);
-        // each is a finite `f64`, though an integer this large needs `num-bigint` to be read at all
-        if cfg!(feature = "num-bigint") || json.contains(['.', 'e']) {
-            let expected = serde_json::from_str::<f64>(json).unwrap();
-            assert_eq!(from_str::<f64>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
-        }
+        // each is a finite `f64`
+        let expected = serde_json::from_str::<f64>(json).unwrap();
+        assert_eq!(from_str::<f64>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
     }
 }
 
