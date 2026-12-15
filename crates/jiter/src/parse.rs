@@ -125,6 +125,7 @@ impl<'j> Parser<'j> {
         }
     }
 
+    #[inline(always)]
     pub fn object_first<'t, D: AbstractStringDecoder<'t, 'j>>(
         &mut self,
         tape: &'t mut Tape,
@@ -147,7 +148,7 @@ impl<'j> Parser<'j> {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn object_step<'t, D: AbstractStringDecoder<'t, 'j>>(
         &mut self,
         tape: &'t mut Tape,
@@ -217,6 +218,7 @@ impl<'j> Parser<'j> {
     }
 
     /// private method to get an object key, then consume the colon which should follow
+    #[inline(always)]
     fn object_key<'t, D: AbstractStringDecoder<'t, 'j>>(&mut self, tape: &'t mut Tape) -> JsonResult<D::Output>
     where
         'j: 't,
