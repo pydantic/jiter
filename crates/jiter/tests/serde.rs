@@ -65,6 +65,13 @@ fn borrowed_struct() {
 }
 
 #[test]
+fn escaped_keys_around_unknown_field() {
+    let data = br#"{"n\u0061me":"John","extra":{"nested":["a\nb"]},"ph\u006fnes":[],"age":43}"#;
+    let person: Person = from_slice(data).unwrap();
+    assert_eq!(person, serde_json::from_slice::<Person>(data).unwrap());
+}
+
+#[test]
 fn zero_copy_borrowed_str() {
     // unescaped `&str` borrows from the input: the slice points inside the input buffer
     let data = br#""no escapes here""#;
