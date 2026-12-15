@@ -1,7 +1,7 @@
 use std::fmt;
 use std::ops::Range;
 
-use crate::errors::{JsonResult, LinePosition, json_err};
+use crate::errors::{JsonError, LinePosition, json_err};
 use crate::number_decoder::AbstractNumberDecoder;
 use crate::string_decoder::{AbstractStringDecoder, Tape};
 
@@ -78,7 +78,7 @@ impl<'j> Parser<'j> {
         LinePosition::find(self.data, self.index)
     }
 
-    pub fn peek(&mut self) -> JsonResult<Peek> {
+    pub fn peek(&mut self) -> Result<Peek, JsonError> {
         if let Some(next) = self.eat_whitespace() {
             Ok(Peek::new(next))
         } else {
@@ -86,7 +86,7 @@ impl<'j> Parser<'j> {
         }
     }
 
-    pub fn array_first(&mut self) -> JsonResult<Option<Peek>> {
+    pub fn array_first(&mut self) -> Result<Option<Peek>, JsonError> {
         self.index += 1;
         if let Some(next) = self.eat_whitespace() {
             if next == b']' {
@@ -100,7 +100,7 @@ impl<'j> Parser<'j> {
         }
     }
 
-    pub fn array_step(&mut self) -> JsonResult<Option<Peek>> {
+    pub fn array_step(&mut self) -> Result<Option<Peek>, JsonError> {
         if let Some(next) = self.eat_whitespace() {
             match next {
                 b',' => {
@@ -128,7 +128,7 @@ impl<'j> Parser<'j> {
     pub fn object_first<'t, D: AbstractStringDecoder<'t, 'j>>(
         &mut self,
         tape: &'t mut Tape,
-    ) -> JsonResult<Option<D::Output>>
+    ) -> Result<Option<D::Output>, JsonError>
     where
         'j: 't,
     {
@@ -147,10 +147,11 @@ impl<'j> Parser<'j> {
         }
     }
 
+    #[inline]
     pub fn object_step<'t, D: AbstractStringDecoder<'t, 'j>>(
         &mut self,
         tape: &'t mut Tape,
-    ) -> JsonResult<Option<D::Output>>
+    ) -> Result<Option<D::Output>, JsonError>
     where
         'j: 't,
     {
@@ -176,7 +177,7 @@ impl<'j> Parser<'j> {
         }
     }
 
-    pub fn finish(&mut self) -> JsonResult<()> {
+    pub fn finish(&mut self) -> Result<(), JsonError> {
         if self.eat_whitespace().is_none() {
             Ok(())
         } else {
@@ -184,15 +185,15 @@ impl<'j> Parser<'j> {
         }
     }
 
-    pub fn consume_true(&mut self) -> JsonResult<()> {
+    pub fn consume_true(&mut self) -> Result<(), JsonError> {
         self.consume_ident(TRUE_REST)
     }
 
-    pub fn consume_false(&mut self) -> JsonResult<()> {
+    pub fn consume_false(&mut self) -> Result<(), JsonError> {
         self.consume_ident(FALSE_REST)
     }
 
-    pub fn consume_null(&mut self) -> JsonResult<()> {
+    pub fn consume_null(&mut self) -> Result<(), JsonError> {
         self.consume_ident(NULL_REST)
     }
 
@@ -200,7 +201,7 @@ impl<'j> Parser<'j> {
         &mut self,
         tape: &'t mut Tape,
         allow_partial: bool,
-    ) -> JsonResult<D::Output>
+    ) -> Result<D::Output, JsonError>
     where
         'j: 't,
     {
@@ -209,14 +210,14 @@ impl<'j> Parser<'j> {
         Ok(output)
     }
 
-    pub fn consume_number<D: AbstractNumberDecoder>(&mut self, first: u8, allow_inf_nan: bool) -> JsonResult<D> {
+    pub fn consume_number<D: AbstractNumberDecoder>(&mut self, first: u8, allow_inf_nan: bool) -> Result<D, JsonError> {
         let (output, index) = D::decode(self.data, self.index, first, allow_inf_nan)?;
         self.index = index;
         Ok(output)
     }
 
     /// private method to get an object key, then consume the colon which should follow
-    fn object_key<'t, D: AbstractStringDecoder<'t, 'j>>(&mut self, tape: &'t mut Tape) -> JsonResult<D::Output>
+    fn object_key<'t, D: AbstractStringDecoder<'t, 'j>>(&mut self, tape: &'t mut Tape) -> Result<D::Output, JsonError>
     where
         'j: 't,
     {
@@ -234,12 +235,12 @@ impl<'j> Parser<'j> {
         }
     }
 
-    fn consume_ident<const SIZE: usize>(&mut self, expected: [u8; SIZE]) -> JsonResult<()> {
+    fn consume_ident<const SIZE: usize>(&mut self, expected: [u8; SIZE]) -> Result<(), JsonError> {
         self.index = consume_ident(self.data, self.index, expected)?;
         Ok(())
     }
 
-    fn array_peek(&mut self) -> JsonResult<Option<Peek>> {
+    fn array_peek(&mut self) -> Result<Option<Peek>, JsonError> {
         if let Some(next) = self.eat_whitespace() {
             match next {
                 b']' => Ok(None),
@@ -261,15 +262,15 @@ impl<'j> Parser<'j> {
     }
 }
 
-pub(crate) fn consume_infinity(data: &[u8], index: usize) -> JsonResult<usize> {
+pub(crate) fn consume_infinity(data: &[u8], index: usize) -> Result<usize, JsonError> {
     consume_ident(data, index, INFINITY_REST)
 }
 
-pub(crate) fn consume_nan(data: &[u8], index: usize) -> JsonResult<usize> {
+pub(crate) fn consume_nan(data: &[u8], index: usize) -> Result<usize, JsonError> {
     consume_ident(data, index, NAN_REST)
 }
 
-fn consume_ident<const SIZE: usize>(data: &[u8], mut index: usize, expected: [u8; SIZE]) -> JsonResult<usize> {
+fn consume_ident<const SIZE: usize>(data: &[u8], mut index: usize, expected: [u8; SIZE]) -> Result<usize, JsonError> {
     match data.get(index + 1..=index + SIZE) {
         Some(s) if s == expected => Ok(index + SIZE + 1),
         // TODO very sadly iterating over expected cause extra branches in the generated assembly

@@ -1,10 +1,9 @@
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 use ahash::random_state::RandomState;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyString};
-use smallvec::SmallVec;
 
 use crate::string_decoder::StringOutput;
 
@@ -19,7 +18,7 @@ pub enum StringCacheMode {
 impl<'py> FromPyObject<'_, 'py> for StringCacheMode {
     type Error = PyErr;
 
-    fn extract(ob: Borrowed<'_, 'py, PyAny>) -> PyResult<StringCacheMode> {
+    fn extract(ob: Borrowed<'_, 'py, PyAny>) -> Result<StringCacheMode, PyErr> {
         if let Ok(bool_mode) = ob.cast::<PyBool>() {
             Ok(bool_mode.is_true().into())
         } else if let Ok(str_mode) = ob.extract::<&str>() {
@@ -48,7 +47,7 @@ impl From<bool> for StringCacheMode {
 /// The string cache a parse works on, taken from the pool on the first cacheable string and
 /// returned to it when the parse ends.
 #[derive(Default)]
-pub(crate) struct StringCacheGuard(Option<PyStringCache>);
+pub(crate) struct StringCacheGuard(Option<Box<PyStringCache>>);
 
 impl Drop for StringCacheGuard {
     fn drop(&mut self) {
@@ -74,22 +73,13 @@ pub trait StringMaybeCache {
     }
 }
 
-/// # Safety
-///
-/// Caller must match the ascii_only flag to the string passed in.
 #[inline]
-unsafe fn guarded_py_string<'py>(
-    py: Python<'py>,
-    guard: &mut StringCacheGuard,
-    string_output: &StringOutput<'_, '_>,
-) -> Bound<'py, PyString> {
-    let s = string_output.as_str();
-    let ascii_only = string_output.ascii_only();
-    if (2..64).contains(&s.len()) {
-        let cache = guard.0.get_or_insert_with(take_string_cache);
-        unsafe { cache.get_or_insert(py, s, ascii_only) }
+fn guarded_py_string<'py>(py: Python<'py>, guard: &mut StringCacheGuard, s: MaybeAsciiStr<'_>) -> Bound<'py, PyString> {
+    if (2..64).contains(&s.s.len()) {
+        let cache = guard.0.get_or_insert_with(|| take_pooled_cache().unwrap_or_default());
+        cache.get_or_insert(py, s)
     } else {
-        unsafe { pystring_fast_new_maybe_ascii(py, s, ascii_only) }
+        s.py_string(py)
     }
 }
 
@@ -101,8 +91,7 @@ impl StringMaybeCache for StringCacheAll {
         guard: &mut StringCacheGuard,
         string_output: StringOutput<'_, '_>,
     ) -> Bound<'py, PyString> {
-        // SAFETY: `StringOutput` guarantees that its ASCII flag matches its contents.
-        unsafe { guarded_py_string(py, guard, &string_output) }
+        guarded_py_string(py, guard, MaybeAsciiStr::from(&string_output))
     }
 }
 
@@ -114,8 +103,7 @@ impl StringMaybeCache for StringCacheKeys {
         guard: &mut StringCacheGuard,
         string_output: StringOutput<'_, '_>,
     ) -> Bound<'py, PyString> {
-        // SAFETY: `StringOutput` guarantees that its ASCII flag matches its contents.
-        unsafe { guarded_py_string(py, guard, &string_output) }
+        guarded_py_string(py, guard, MaybeAsciiStr::from(&string_output))
     }
 
     fn get_value<'py>(
@@ -123,8 +111,7 @@ impl StringMaybeCache for StringCacheKeys {
         _guard: &mut StringCacheGuard,
         string_output: StringOutput<'_, '_>,
     ) -> Bound<'py, PyString> {
-        // SAFETY: `StringOutput` guarantees that its ASCII flag matches its contents.
-        unsafe { pystring_fast_new_maybe_ascii(py, string_output.as_str(), string_output.ascii_only()) }
+        MaybeAsciiStr::from(&string_output).py_string(py)
     }
 }
 
@@ -136,51 +123,96 @@ impl StringMaybeCache for StringNoCache {
         _guard: &mut StringCacheGuard,
         string_output: StringOutput<'_, '_>,
     ) -> Bound<'py, PyString> {
-        // SAFETY: `StringOutput` guarantees that its ASCII flag matches its contents.
-        unsafe { pystring_fast_new_maybe_ascii(py, string_output.as_str(), string_output.ascii_only()) }
+        MaybeAsciiStr::from(&string_output).py_string(py)
     }
 }
 
-/// The string caches no parse is using. A parse takes one out, or builds one if there are none,
-/// and puts it back when it's done, so the lock is never held while Python code can run. Under
-/// the GIL parses never overlap and there is only ever one cache; on free-threaded builds the
-/// pool grows to the number of parses that have overlapped, up to `MAX_POOLED_CACHES`.
-static STRING_CACHE: Mutex<SmallVec<[PyStringCache; 1]>> = Mutex::new(SmallVec::new_const());
-
 /// Each cache is a quarter of a megabyte, so a pool that grew to a large thread count would hold
-/// on to that memory for good; beyond this many, a returned cache is dropped instead.
-const MAX_POOLED_CACHES: usize = 8;
+/// on to that memory for good; when every slot is taken, a returned cache is dropped instead.
+const POOL_SLOTS: usize = 8;
 
-fn string_cache_pool() -> MutexGuard<'static, SmallVec<[PyStringCache; 1]>> {
-    STRING_CACHE.lock().unwrap_or_else(PoisonError::into_inner)
+/// The string caches no parse is using, parked one per slot as `Box::into_raw`. A parse swaps one
+/// out, or builds its own if every slot is empty, and puts it back when it is done, so a cache is
+/// only ever reachable from one parse at a time and nothing is held while Python code can run.
+///
+/// Taking a cache is a single exchange, which is what makes taking one per string affordable for
+/// callers of `cached_py_string` that cannot hold onto one. Under the GIL parses never overlap and
+/// only the first slot is ever used; on free-threaded builds overlapping parses take different
+/// slots and never wait on each other. A slot is only ever written when it is empty, so putting a
+/// cache back cannot displace another parse's.
+static STRING_CACHE: [AtomicPtr<PyStringCache>; POOL_SLOTS] =
+    [const { AtomicPtr::new(std::ptr::null_mut()) }; POOL_SLOTS];
+
+/// Take a cache out of the pool, or `None` if every slot is empty.
+fn take_pooled_cache() -> Option<Box<PyStringCache>> {
+    for slot in &STRING_CACHE {
+        let cache = slot.swap(std::ptr::null_mut(), Ordering::Acquire);
+        if !cache.is_null() {
+            // SAFETY: a non-null slot holds `Box::into_raw` of a cache no parse is using, and
+            // swapping in null is the only way to reach it, so the box is now ours alone.
+            return Some(unsafe { Box::from_raw(cache) });
+        }
+    }
+    None
 }
 
-fn take_string_cache() -> PyStringCache {
-    string_cache_pool().pop().unwrap_or_default()
+/// Put a cache back in the first empty slot, or drop it if the pool is full.
+fn return_string_cache(cache: Box<PyStringCache>) {
+    let cache = Box::into_raw(cache);
+    for slot in &STRING_CACHE {
+        if slot
+            .compare_exchange(std::ptr::null_mut(), cache, Ordering::Release, Ordering::Relaxed)
+            .is_ok()
+        {
+            return;
+        }
+    }
+    // SAFETY: no slot took the pointer, so it is still ours, and it came from `Box::into_raw`.
+    drop(unsafe { Box::from_raw(cache) });
 }
 
-fn return_string_cache(cache: PyStringCache) {
-    let mut pool = string_cache_pool();
-    if pool.len() < MAX_POOLED_CACHES {
-        pool.push(cache);
+/// Hand each pooled cache to `f`, one slot at a time. A cache a parse is using is not in the pool,
+/// so it is left alone.
+///
+/// Each cache goes back into the slot it came from, and only that one slot is empty while `f` runs,
+/// so a parse starting meanwhile still finds the other seven rather than building its own.
+fn for_each_pooled_cache(mut f: impl FnMut(&mut PyStringCache)) {
+    for slot in &STRING_CACHE {
+        let cache = slot.swap(std::ptr::null_mut(), Ordering::Acquire);
+        if cache.is_null() {
+            continue;
+        }
+        // SAFETY: as in `take_pooled_cache`.
+        let mut cache = unsafe { Box::from_raw(cache) };
+        f(&mut cache);
+        let cache = Box::into_raw(cache);
+        if slot
+            .compare_exchange(std::ptr::null_mut(), cache, Ordering::Release, Ordering::Relaxed)
+            .is_err()
+        {
+            // a parse put its own cache in this slot while we held ours
+            // SAFETY: no slot took the pointer, so it is still ours, and it came from `Box::into_raw`.
+            drop(unsafe { Box::from_raw(cache) });
+        }
     }
 }
 
 /// The number of entries in the string caches no parse is using.
 pub fn cache_usage() -> usize {
-    string_cache_pool().iter().map(PyStringCache::usage).sum()
+    let mut usage = 0;
+    for_each_pooled_cache(|cache| usage += cache.usage());
+    usage
 }
 
 /// Clear the string caches no parse is using; a cache in use by a parse is left as it is.
 pub fn cache_clear() {
-    string_cache_pool().iter_mut().for_each(PyStringCache::clear);
+    for_each_pooled_cache(PyStringCache::clear);
 }
 
 /// Create a cached Python `str` from a string slice
 #[inline]
 pub fn cached_py_string<'py>(py: Python<'py>, s: &str) -> Bound<'py, PyString> {
-    // SAFETY: the ASCII fast path is disabled.
-    unsafe { cached_py_string_maybe_ascii(py, s, false) }
+    MaybeAsciiStr::new(s).cached_py_string(py)
 }
 
 /// Create a cached Python `str` from a string slice.
@@ -191,23 +223,62 @@ pub fn cached_py_string<'py>(py: Python<'py>, s: &str) -> Bound<'py, PyString> {
 #[inline]
 pub unsafe fn cached_py_string_ascii<'py>(py: Python<'py>, s: &str) -> Bound<'py, PyString> {
     // SAFETY: the caller guarantees that `s` is ASCII only.
-    unsafe { cached_py_string_maybe_ascii(py, s, true) }
+    unsafe { MaybeAsciiStr::ascii(s) }.cached_py_string(py)
 }
 
-/// # Safety
-///
-/// Caller must match the ascii_only flag to the string passed in.
-unsafe fn cached_py_string_maybe_ascii<'py>(py: Python<'py>, s: &str, ascii_only: bool) -> Bound<'py, PyString> {
-    // SAFETY: this function's caller guarantees that `ascii_only` matches `s`.
-    unsafe {
+/// A string with a flag saying whether it is known to be ASCII only, which selects the faster way
+/// of building a Python `str`.
+#[derive(Clone, Copy)]
+struct MaybeAsciiStr<'a> {
+    s: &'a str,
+    // SAFETY: only true when `s` is known to be ASCII only
+    ascii_only: bool,
+}
+
+impl<'a> MaybeAsciiStr<'a> {
+    /// A string that may hold anything.
+    fn new(s: &'a str) -> Self {
+        Self { s, ascii_only: false }
+    }
+
+    /// # Safety
+    ///
+    /// `s` must be ASCII only.
+    unsafe fn ascii(s: &'a str) -> Self {
+        Self { s, ascii_only: true }
+    }
+
+    /// Create a new Python `str`, with a fast path for ASCII strings.
+    fn py_string(self, py: Python<'_>) -> Bound<'_, PyString> {
+        if self.ascii_only {
+            // SAFETY: the flag is only set on a string that is ASCII only
+            unsafe { pystring_ascii_new(py, self.s) }
+        } else {
+            PyString::new(py, self.s)
+        }
+    }
+
+    /// Create a Python `str`. A string of a length worth caching goes through a cache taken from
+    /// the pool for this one string; any other is built directly.
+    fn cached_py_string(self, py: Python<'_>) -> Bound<'_, PyString> {
         // from tests, 0 and 1 character strings are faster not cached
-        if (2..64).contains(&s.len()) {
-            let mut cache = take_string_cache();
-            let py_string = cache.get_or_insert(py, s, ascii_only);
+        if (2..64).contains(&self.s.len()) {
+            let mut cache = take_pooled_cache().unwrap_or_default();
+            let py_string = cache.get_or_insert(py, self);
             return_string_cache(cache);
             py_string
         } else {
-            pystring_fast_new_maybe_ascii(py, s, ascii_only)
+            self.py_string(py)
+        }
+    }
+}
+
+impl<'a> From<&StringOutput<'a, '_>> for MaybeAsciiStr<'a> {
+    fn from(output: &StringOutput<'a, '_>) -> Self {
+        Self {
+            s: output.as_str(),
+            // `StringOutput` guarantees that its flag matches its contents
+            ascii_only: output.ascii_only(),
         }
     }
 }
@@ -240,7 +311,10 @@ impl Default for PyStringCache {
                 .into_boxed_slice()
                 .try_into()
                 .unwrap(),
+            #[cfg(not(codspeed))]
             hash_builder: RandomState::default(),
+            #[cfg(codspeed)]
+            hash_builder: RandomState::with_seeds(1, 2, 3, 4),
         }
     }
 }
@@ -248,18 +322,14 @@ impl Default for PyStringCache {
 impl PyStringCache {
     /// Lookup the cache for an entry with the given string. If it exists, return it.
     /// If it is not set or has a different string, insert it and return it.
-    ///
-    /// # Safety
-    ///
-    /// `ascii_only` must only be set to `true` if the string is guaranteed to be ASCII only.
-    unsafe fn get_or_insert<'py>(&mut self, py: Python<'py>, s: &str, ascii_only: bool) -> Bound<'py, PyString> {
+    fn get_or_insert<'py>(&mut self, py: Python<'py>, string: MaybeAsciiStr<'_>) -> Bound<'py, PyString> {
+        let s = string.s;
         let hash = self.hash_builder.hash_one(s);
 
         let hash_index = hash as usize % CAPACITY;
 
         let set_entry = |entry: &mut Entry| {
-            // SAFETY: caller upholds invariant
-            let py_str = unsafe { pystring_fast_new_maybe_ascii(py, s, ascii_only) };
+            let py_str = string.py_string(py);
             if let Some((_, old_py_str)) = entry.replace((hash, py_str.clone().unbind())) {
                 // micro-optimization: bind the old entry before dropping it so that PyO3 can
                 // fast-path the drop (Bound::drop is faster than Py::drop)
@@ -306,20 +376,6 @@ impl PyStringCache {
     }
 }
 
-/// Create a new Python `str` from a string slice, with a fast path for ASCII strings
-///
-/// # Safety
-///
-/// `ascii_only` must only be set to `true` if the string is guaranteed to be ASCII only.
-unsafe fn pystring_fast_new_maybe_ascii<'py>(py: Python<'py>, s: &str, ascii_only: bool) -> Bound<'py, PyString> {
-    if ascii_only {
-        // SAFETY: caller upholds invariant
-        unsafe { pystring_ascii_new(py, s) }
-    } else {
-        PyString::new(py, s)
-    }
-}
-
 /// Faster creation of PyString from an ASCII string, inspired by
 /// <https://github.com/ijl/orjson/blob/3.10.0/src/str/create.rs#L41>
 ///
@@ -351,5 +407,88 @@ pub unsafe fn pystring_ascii_new<'py>(py: Python<'py>, s: &str) -> Bound<'py, Py
         {
             PyString::new(py, s)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A hit takes an equal string, not just an equal hash: with every slot a string can land in
+    /// already holding another string under its hash, a lookup must still return the string asked
+    /// for, and go on doing so.
+    #[test]
+    fn equal_hash_is_not_a_hit() {
+        Python::initialize();
+        Python::attach(|py| {
+            let mut cache = PyStringCache::default();
+            for (wanted, ascii_only) in [("group:tkim2bobgfja6gmln7n", true), ("group:\u{e9}", false)] {
+                let hash = cache.hash_builder.hash_one(wanted);
+                let first = hash as usize % CAPACITY;
+                for entry in cache.entries.iter_mut().skip(first).take(5) {
+                    *entry = Some((hash, PyString::new(py, "admin").unbind()));
+                }
+                let string = if ascii_only {
+                    // SAFETY: `ascii_only` matches `wanted`.
+                    unsafe { MaybeAsciiStr::ascii(wanted) }
+                } else {
+                    MaybeAsciiStr::new(wanted)
+                };
+                let got = cache.get_or_insert(py, string);
+                assert_eq!(got.to_str().unwrap(), wanted);
+                let again = cache.get_or_insert(py, string);
+                assert!(got.is(&again), "the string asked for should now be the cached one");
+                // SAFETY: "admin" is ASCII only.
+                let admin = cache.get_or_insert(py, unsafe { MaybeAsciiStr::ascii("admin") });
+                assert_eq!(admin.to_str().unwrap(), "admin");
+            }
+        });
+    }
+
+    /// The pool must hand back every cache it is given, keep only as many as it has slots, and be
+    /// empty again once they are all taken out. Nothing here needs the interpreter: a cache that
+    /// has held no strings owns no Python objects.
+    #[test]
+    fn pool_keeps_at_most_its_slots() {
+        // more caches than there are slots, all live at once
+        let taken: Vec<Box<PyStringCache>> = (0..POOL_SLOTS + 2)
+            .map(|_| take_pooled_cache().unwrap_or_default())
+            .collect();
+        assert!(
+            take_pooled_cache().is_none(),
+            "the pool should be empty while they are out"
+        );
+
+        for cache in taken {
+            return_string_cache(cache);
+        }
+        let held = STRING_CACHE
+            .iter()
+            .filter(|slot| !slot.load(Ordering::Relaxed).is_null())
+            .count();
+        assert_eq!(held, POOL_SLOTS, "the pool keeps a slotful and drops the rest");
+
+        // and what it kept still works: each one interns a string and hands the same object back
+        let mut again: Vec<Box<PyStringCache>> = (0..POOL_SLOTS).map(|_| take_pooled_cache().unwrap()).collect();
+        assert!(take_pooled_cache().is_none(), "taking them all leaves it empty");
+        Python::initialize();
+        Python::attach(|py| {
+            for (i, cache) in again.iter_mut().enumerate() {
+                let text = format!("slot number {i}");
+                // SAFETY: `text` is ASCII only.
+                let string = unsafe { MaybeAsciiStr::ascii(&text) };
+                let first = cache.get_or_insert(py, string);
+                assert_eq!(first.to_str().unwrap(), text);
+                let second = cache.get_or_insert(py, string);
+                assert!(first.is(&second), "a second lookup should hit the entry just made");
+                assert_eq!(cache.usage(), 1);
+            }
+        });
+        for cache in again {
+            return_string_cache(cache);
+        }
+        assert_eq!(cache_usage(), POOL_SLOTS, "every cache came back holding its string");
+        cache_clear();
+        assert_eq!(cache_usage(), 0);
     }
 }

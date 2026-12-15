@@ -6,7 +6,7 @@ use num_bigint::BigInt;
 use smallvec::SmallVec;
 
 use crate::PartialMode;
-use crate::errors::{DEFAULT_RECURSION_LIMIT, JsonError, JsonResult, json_error};
+use crate::errors::{DEFAULT_RECURSION_LIMIT, JsonError, json_error};
 use crate::number_decoder::{NumberAny, NumberInt, NumberRange};
 use crate::parse::{Parser, Peek};
 use crate::string_decoder::{StringDecoder, StringDecoderRange, StringOutput, Tape};
@@ -269,7 +269,7 @@ pub(crate) fn take_value_borrowed<'j>(
     recursion_limit: u8,
     allow_inf_nan: bool,
     allow_partial: PartialMode,
-) -> JsonResult<JsonValue<'j>> {
+) -> Result<JsonValue<'j>, JsonError> {
     take_value::<false>(
         peek,
         parser,
@@ -290,7 +290,7 @@ pub(crate) fn take_value_owned<'j>(
     recursion_limit: u8,
     allow_inf_nan: bool,
     allow_partial: PartialMode,
-) -> JsonResult<JsonValue<'static>> {
+) -> Result<JsonValue<'static>, JsonError> {
     take_value::<false>(
         peek,
         parser,
@@ -316,7 +316,7 @@ fn take_value<'j, 's, const REUSE: bool>(
     allow_partial: PartialMode,
     stacks: &mut Stacks<'s>,
     create_cow: &impl Fn(StringOutput<'_, 'j>) -> Cow<'s, str>,
-) -> JsonResult<JsonValue<'s>> {
+) -> Result<JsonValue<'s>, JsonError> {
     let partial_active = allow_partial.is_active();
     match peek {
         Peek::True => {
@@ -432,14 +432,26 @@ impl Stacks<'_> {
 /// has anything on it yet — so the stack itself is the container and can be handed over whole.
 /// That is the whole document for the common single-container case, where copying it out would be
 /// pure overhead, and the outermost array of a big one, which would otherwise be the largest
-/// copy of all. A stack that is `REUSE`d for the next parse is split off instead, which copies
-/// its contents into an allocation of exactly their size and leaves it empty with its capacity.
+/// copy of all.
+///
+/// Any other container is split off its stack, which copies its contents into an allocation of
+/// exactly their size and leaves the stack with its capacity. That includes a container with a
+/// `base` of zero when the stack is `REUSE`d for the next parse, or when its contents fill less
+/// than half of the stack's capacity, which an earlier, bigger container may have grown: in
+/// `[{"id": 0, "a": {<30 members>}, "b": 1}, ...]`, each outer object starts at a `base` of zero,
+/// but the inner one grew the stack to 32 members, which a handed-over stack would keep for the
+/// outer object's 3 members. (`Vec::split_off(0)` would hand over the original allocation as
+/// well, so these are copied out with `append`.)
 #[inline]
 fn take_container<T, const REUSE: bool>(stack: &mut Vec<T>, base: usize) -> Vec<T> {
-    if REUSE || base != 0 {
+    if base != 0 {
         stack.split_off(base)
-    } else {
+    } else if !REUSE && stack.len() * 2 >= stack.capacity() {
         std::mem::take(stack)
+    } else {
+        let mut container = Vec::with_capacity(stack.len());
+        container.append(stack);
+        container
     }
 }
 
@@ -456,7 +468,7 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
     allow_partial: PartialMode,
     stacks: &mut Stacks<'s>,
     create_cow: &impl Fn(StringOutput<'_, 'j>) -> Cow<'s, str>,
-) -> JsonResult<JsonValue<'s>> {
+) -> Result<JsonValue<'s>, JsonError> {
     let recursion_limit: usize = recursion_limit.into();
 
     // Every array in the document shares one stack of elements, every object one stack of
@@ -752,7 +764,7 @@ pub(crate) fn take_value_skip(
     tape: &mut Tape,
     recursion_limit: u8,
     allow_inf_nan: bool,
-) -> JsonResult<()> {
+) -> Result<(), JsonError> {
     match peek {
         Peek::True => parser.consume_true(),
         Peek::False => parser.consume_false(),
@@ -788,6 +800,23 @@ pub(crate) fn take_value_skip(
 const ARRAY: bool = false;
 const OBJECT: bool = true;
 
+/// Whether each enclosing container is an [`ARRAY`] or an [`OBJECT`], one bit per depth. The
+/// recursion limit is a `u8`, so 256 bits cover every depth a skip can reach.
+#[derive(Default)]
+struct ContainerKinds([u64; 4]);
+
+impl ContainerKinds {
+    fn set(&mut self, depth: usize, kind: bool) {
+        let word = &mut self.0[depth / 64];
+        let bit = depth % 64;
+        *word = (*word & !(1 << bit)) | (u64::from(kind) << bit);
+    }
+
+    fn get(&self, depth: usize) -> bool {
+        (self.0[depth / 64] >> (depth % 64)) & 1 == 1
+    }
+}
+
 #[inline(never)] // this is an iterative algo called only from take_value_skip, no point in inlining
 fn take_value_skip_recursive(
     mut peek: Peek,
@@ -796,8 +825,8 @@ fn take_value_skip_recursive(
     tape: &mut Tape,
     recursion_limit: u8,
     allow_inf_nan: bool,
-) -> JsonResult<()> {
-    let mut recursion_stack = bitvec::bitarr![0; 256];
+) -> Result<(), JsonError> {
+    let mut recursion_stack = ContainerKinds::default();
     let recursion_limit: usize = recursion_limit.into();
     let mut current_recursion_depth = 0;
 
@@ -871,7 +900,7 @@ fn take_value_skip_recursive(
                 None => return Ok(()),
             };
 
-            current_recursion = recursion_stack[current_recursion_depth];
+            current_recursion = recursion_stack.get(current_recursion_depth);
         };
     }
 }
@@ -903,5 +932,38 @@ mod tests {
                 .unwrap(),
             JsonValue::parse_owned(br#"["ok\n", {"d": 4}]"#, false, PartialMode::Off).unwrap()
         );
+    }
+
+    /// Each outer object starts with nothing on the members stack, but its inner object grows that
+    /// stack to 32 members: no object may keep more than twice the capacity it needs.
+    #[test]
+    fn container_does_not_keep_stack_capacity() {
+        let inner: Vec<String> = (0..30).map(|i| format!(r#""k{i}": {i}"#)).collect();
+        let outer = format!(r#"{{"id": 0, "a": {{{}}}, "b": 1}}"#, inner.join(", "));
+        let doc = format!("[{}]", [outer.as_str(); 3].join(", "));
+
+        let check = |value: &JsonValue| {
+            let JsonValue::Array(items) = value else {
+                panic!("expected an array")
+            };
+            for item in items.iter() {
+                let JsonValue::Object(object) = item else {
+                    panic!("expected an object")
+                };
+                assert_eq!(object.len(), 3);
+                assert!(object.capacity() <= 6, "capacity {}", object.capacity());
+                let JsonValue::Object(inner) = &object[1].1 else {
+                    panic!("expected an object")
+                };
+                assert_eq!(inner.len(), 30);
+                assert!(inner.capacity() <= 60, "capacity {}", inner.capacity());
+            }
+        };
+
+        check(&JsonValue::parse(doc.as_bytes(), false).unwrap());
+        check(&JsonValue::parse_owned(doc.as_bytes(), false, PartialMode::Off).unwrap());
+        let mut scratch = JsonValueScratch::new();
+        check(&scratch.parse(doc.as_bytes(), false, PartialMode::Off).unwrap());
+        check(&scratch.parse(doc.as_bytes(), false, PartialMode::Off).unwrap());
     }
 }

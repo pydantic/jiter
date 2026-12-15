@@ -1,5 +1,7 @@
 import gc
+import importlib.metadata
 import json
+import math
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -313,6 +315,19 @@ def test_python_cache_usage_none():
     assert jiter.cache_usage() == 0
 
 
+def test_cache_mode_bool():
+    json = b'{"foo": "bar", "spam": 3}'
+    jiter.cache_clear()
+    assert jiter.from_json(json, cache_mode=False) == {'foo': 'bar', 'spam': 3}
+    assert jiter.cache_usage() == 0
+    assert jiter.from_json(json, cache_mode=True) == {'foo': 'bar', 'spam': 3}
+    assert jiter.cache_usage() == 3
+
+
+def test_version():
+    assert jiter.__version__ == importlib.metadata.version('jiter')
+
+
 def test_use_tape():
     json = b'  "foo\\nbar"  '
     jiter.cache_clear()
@@ -505,3 +520,29 @@ def test_cache_clear_during_parse_does_not_deadlock():
 
     assert len(result) == 50_000
     assert unraisable == []
+
+
+def test_loads_alias():
+    assert jiter.loads is jiter.from_json
+    assert jiter.loads(b'{"a": [1, 2.5, null]}') == {'a': [1, 2.5, None]}
+    assert jiter.loads(b'["foo', partial_mode='trailing-strings') == ['foo']
+
+
+@pytest.mark.parametrize('allow_inf_nan', [True, False])
+def test_number_too_large_is_inf_whatever_allow_inf_nan(allow_inf_nan: bool):
+    # `allow_inf_nan` is about the `NaN` and `Infinity` tokens, `1e400` is valid JSON
+    assert jiter.from_json(b'[1e400, -1e400]', allow_inf_nan=allow_inf_nan) == [
+        inf,
+        -inf,
+    ]
+    assert json.loads('[1e400, -1e400]') == [inf, -inf]
+
+
+@pytest.mark.parametrize('token', [b'Infinity', b'-Infinity', b'NaN'])
+def test_inf_nan_tokens_need_allow_inf_nan(token: bytes):
+    expected = float(token.decode())
+    value = jiter.from_json(token, allow_inf_nan=True)
+    assert value == expected or (math.isnan(value) and math.isnan(expected))
+    # a syntax error, as for any other text that is not JSON
+    with pytest.raises(ValueError, match='at line 1 column'):
+        jiter.from_json(token, allow_inf_nan=False)

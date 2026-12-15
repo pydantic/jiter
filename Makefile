@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := all
-python_sources = crates/jiter/benches/generate_big.py crates/jiter/benches/criterion_table.py crates/jiter-python/bench.py crates/jiter-python/jiter.pyi crates/jiter-python/tests/test_jiter.py
+python_sources = crates/jiter/benches/prepare_documents.py crates/jiter/benches/generate_big.py crates/jiter/benches/criterion_table.py crates/jiter-python/bench.py crates/jiter-python/jiter.pyi crates/jiter-python/tests/test_jiter.py
 
 .PHONY: .uv
 .uv:
@@ -30,15 +30,20 @@ format-python: .uv
 
 .PHONY: format-md
 format-md: .uv
-	uv run --group linting mdformat --exclude '**/.*/**' --exclude '**/target/**' README.md crates
+	uv run --group linting mdformat --exclude '**/.*/**' --exclude '**/target/**' README.md AGENTS.md crates
 
 .PHONY: lint-md
 lint-md: .uv
-	uv run --group linting mdformat --check --exclude '**/.*/**' --exclude '**/target/**' README.md crates
+	uv run --group linting mdformat --check --exclude '**/.*/**' --exclude '**/target/**' README.md AGENTS.md crates
 
 .PHONY: test
 test:
 	cargo test
+
+# the python feature calls into CPython, which miri cannot run
+.PHONY: miri
+miri:
+	MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly miri nextest run -p jiter --features serde --lib --test main --test serde --test mutants
 
 .PHONY: python-install
 python-install:
@@ -68,6 +73,7 @@ python-bench:
 
 .PHONY: bench
 bench:
+	python3 crates/jiter/benches/prepare_documents.py
 	cargo bench -p jiter -F python
 
 .PHONY: bench-table-display
@@ -87,6 +93,18 @@ fuzz:
 .PHONY: fuzz-skip
 fuzz-skip:
 	cargo +nightly fuzz run --fuzz-dir crates/fuzz compare_skip --release
+
+.PHONY: mutants
+mutants:  ## mutate the whole of the jiter crate, pass extra arguments as ARGS="-f crates/jiter/src/value.rs"
+	scripts/mutants.sh $(ARGS)
+
+.PHONY: mutants-diff
+mutants-diff:  ## mutate only the lines this branch changes against origin/main
+	scripts/mutants.sh --diff $(ARGS)
+
+.PHONY: mutants-python
+mutants-python:  ## mutate the code behind the Python package, judged by pytest
+	scripts/mutants.sh --python $(ARGS)
 
 .PHONY: all
 all: format lint test test-python

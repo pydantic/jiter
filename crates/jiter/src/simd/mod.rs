@@ -10,7 +10,7 @@ mod x86_64;
 pub(crate) use fallback_int::decode_int_chunk as decode_int_chunk_small;
 pub(crate) use number::{NumberChunk, decode_number_chunk};
 
-use crate::errors::JsonResult;
+use crate::errors::JsonError;
 use crate::number_decoder::IntChunk;
 use crate::string_decoder::StringChunk;
 
@@ -32,7 +32,7 @@ pub(crate) fn decode_string_chunk(
     index: usize,
     ascii_only: bool,
     allow_partial: bool,
-) -> JsonResult<(StringChunk, bool, usize)> {
+) -> Result<(StringChunk, bool, usize), JsonError> {
     #[cfg(target_arch = "aarch64")]
     {
         aarch64::decode_string_chunk(data, index, ascii_only, allow_partial)

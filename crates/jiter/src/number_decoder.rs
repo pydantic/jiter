@@ -13,13 +13,13 @@ use lexical_parse_float::{FromLexicalWithOptions, Options as ParseFloatOptions, 
 use crate::simd::decode_int_chunk_big;
 use crate::{
     JsonErrorType::FloatExpectingInt,
-    errors::{JsonError, JsonResult, json_err, json_error},
+    errors::{JsonError, json_err, json_error},
     simd::{NumberChunk, decode_int_chunk_small, decode_number_chunk, find_digit_run_end},
 };
 use lexical_format::JSON;
 
 pub trait AbstractNumberDecoder: Sized {
-    fn decode(data: &[u8], index: usize, first: u8, allow_inf_nan: bool) -> JsonResult<(Self, usize)>;
+    fn decode(data: &[u8], index: usize, first: u8, allow_inf_nan: bool) -> Result<(Self, usize), JsonError>;
 }
 
 /// A number that can be either an [i64] or a [BigInt](num_bigint::BigInt)
@@ -52,7 +52,7 @@ impl TryFrom<&[u8]> for NumberInt {
 impl NumberInt {
     /// Parse `data` as a JSON integer, erroring if the input is not a valid integer,
     /// is empty, or contains trailing bytes.
-    pub fn from_bytes(data: &[u8]) -> JsonResult<Self> {
+    pub fn from_bytes(data: &[u8]) -> Result<Self, JsonError> {
         let first = *data.first().ok_or_else(|| json_error!(InvalidNumber, 0))?;
         match NumberInt::parse(data, 0, first) {
             Ok((int, index)) if index == data.len() => Ok(int),
@@ -67,7 +67,7 @@ impl NumberInt {
 }
 
 impl AbstractNumberDecoder for NumberInt {
-    fn decode(data: &[u8], index: usize, first: u8, _allow_inf_nan: bool) -> JsonResult<(Self, usize)> {
+    fn decode(data: &[u8], index: usize, first: u8, _allow_inf_nan: bool) -> Result<(Self, usize), JsonError> {
         Self::parse(data, index, first)
     }
 }
@@ -83,13 +83,13 @@ impl From<NumberFloat> for f64 {
 
 impl NumberFloat {
     /// Parse `data` as a JSON float, erroring if the input is empty or contains trailing bytes.
-    pub fn from_bytes(data: &[u8], allow_inf_nan: bool) -> JsonResult<Self> {
+    pub fn from_bytes(data: &[u8], allow_inf_nan: bool) -> Result<Self, JsonError> {
         from_bytes_complete(data, allow_inf_nan)
     }
 }
 
 impl AbstractNumberDecoder for NumberFloat {
-    fn decode(data: &[u8], mut index: usize, mut first: u8, allow_inf_nan: bool) -> JsonResult<(Self, usize)> {
+    fn decode(data: &[u8], mut index: usize, mut first: u8, allow_inf_nan: bool) -> Result<(Self, usize), JsonError> {
         let start = index;
 
         let positive = match first {
@@ -120,7 +120,7 @@ impl AbstractNumberDecoder for NumberFloat {
 
 /// Parse a JSON float prefix, preserving jiter's error kinds and positions.
 #[inline(always)]
-fn parse_json_float(data: &[u8], start: usize, allow_inf_nan: bool) -> JsonResult<(f64, usize)> {
+fn parse_json_float(data: &[u8], start: usize, allow_inf_nan: bool) -> Result<(f64, usize), JsonError> {
     let options = ParseFloatOptions::new();
     if let Ok((float, index)) = f64::from_lexical_partial_with_options::<JSON>(&data[start..], &options) {
         Ok((float, index + start))
@@ -132,7 +132,7 @@ fn parse_json_float(data: &[u8], start: usize, allow_inf_nan: bool) -> JsonResul
 /// Recover a precise JSON error when lexical cannot parse a float.
 #[cold]
 #[inline(never)]
-fn float_error(data: &[u8], start: usize, allow_inf_nan: bool) -> JsonResult<(f64, usize)> {
+fn float_error(data: &[u8], start: usize, allow_inf_nan: bool) -> Result<(f64, usize), JsonError> {
     let first = *data.get(start).expect("float_error called with empty slice");
     match NumberRange::decode(data, start, first, allow_inf_nan) {
         Err(e) => Err(e),
@@ -159,7 +159,7 @@ impl From<NumberAny> for f64 {
 
 impl NumberAny {
     /// Parse `data` as a JSON number, erroring if the input is empty or contains trailing bytes.
-    pub fn from_bytes(data: &[u8], allow_inf_nan: bool) -> JsonResult<Self> {
+    pub fn from_bytes(data: &[u8], allow_inf_nan: bool) -> Result<Self, JsonError> {
         from_bytes_complete(data, allow_inf_nan)
     }
 }
@@ -167,7 +167,7 @@ impl NumberAny {
 impl AbstractNumberDecoder for NumberAny {
     /// Decode integers or dispatch floats to lexical's public parser without constructing a
     /// speculative bigint.
-    fn decode(data: &[u8], mut index: usize, mut first: u8, allow_inf_nan: bool) -> JsonResult<(Self, usize)> {
+    fn decode(data: &[u8], mut index: usize, mut first: u8, allow_inf_nan: bool) -> Result<(Self, usize), JsonError> {
         let start = index;
         let positive = match first {
             b'N' => {
@@ -252,7 +252,7 @@ fn decode_bigint(
     end: usize,
     positive: bool,
     magnitude: Option<u64>,
-) -> JsonResult<NumberInt> {
+) -> Result<NumberInt, JsonError> {
     #[cfg(not(feature = "num-bigint"))]
     {
         let _ = (data, end, positive, magnitude);
@@ -289,7 +289,7 @@ fn decode_bigint(
     }
 }
 
-fn from_bytes_complete<D: AbstractNumberDecoder>(data: &[u8], allow_inf_nan: bool) -> JsonResult<D> {
+fn from_bytes_complete<D: AbstractNumberDecoder>(data: &[u8], allow_inf_nan: bool) -> Result<D, JsonError> {
     let first = *data.first().ok_or_else(|| json_error!(InvalidNumber, 0))?;
     let (output, index) = D::decode(data, 0, first, allow_inf_nan)?;
     if index == data.len() {
@@ -299,7 +299,7 @@ fn from_bytes_complete<D: AbstractNumberDecoder>(data: &[u8], allow_inf_nan: boo
     }
 }
 
-fn consume_inf(data: &[u8], index: usize, positive: bool, allow_inf_nan: bool) -> JsonResult<usize> {
+fn consume_inf(data: &[u8], index: usize, positive: bool, allow_inf_nan: bool) -> Result<usize, JsonError> {
     if allow_inf_nan {
         crate::parse::consume_infinity(data, index)
     } else if positive {
@@ -309,7 +309,7 @@ fn consume_inf(data: &[u8], index: usize, positive: bool, allow_inf_nan: bool) -
     }
 }
 
-fn consume_inf_f64(data: &[u8], index: usize, positive: bool, allow_inf_nan: bool) -> JsonResult<(f64, usize)> {
+fn consume_inf_f64(data: &[u8], index: usize, positive: bool, allow_inf_nan: bool) -> Result<(f64, usize), JsonError> {
     let end = consume_inf(data, index, positive, allow_inf_nan)?;
     if positive {
         Ok((f64::INFINITY, end))
@@ -318,7 +318,7 @@ fn consume_inf_f64(data: &[u8], index: usize, positive: bool, allow_inf_nan: boo
     }
 }
 
-fn consume_nan(data: &[u8], index: usize, allow_inf_nan: bool) -> JsonResult<(f64, usize)> {
+fn consume_nan(data: &[u8], index: usize, allow_inf_nan: bool) -> Result<(f64, usize), JsonError> {
     if allow_inf_nan {
         let end = crate::parse::consume_nan(data, index)?;
         Ok((f64::NAN, end))
@@ -328,7 +328,7 @@ fn consume_nan(data: &[u8], index: usize, allow_inf_nan: bool) -> JsonResult<(f6
 }
 
 impl NumberInt {
-    fn parse(data: &[u8], mut index: usize, mut first: u8) -> JsonResult<(Self, usize)> {
+    fn parse(data: &[u8], mut index: usize, mut first: u8) -> Result<(Self, usize), JsonError> {
         let start = index;
         let positive = match first {
             b'N' => return json_err!(FloatExpectingInt, index),
@@ -490,7 +490,7 @@ impl NumberRange {
 }
 
 impl AbstractNumberDecoder for NumberRange {
-    fn decode(data: &[u8], mut index: usize, mut first: u8, allow_inf_nan: bool) -> JsonResult<(Self, usize)> {
+    fn decode(data: &[u8], mut index: usize, mut first: u8, allow_inf_nan: bool) -> Result<(Self, usize), JsonError> {
         let start = index;
 
         let positive = match first {
@@ -596,7 +596,7 @@ fn digit_run_end_unbounded(data: &[u8], index: usize) -> usize {
     digit_run_end(data, index, data.len()).unwrap_or(data.len())
 }
 
-fn consume_exponential(data: &[u8], mut index: usize) -> JsonResult<usize> {
+fn consume_exponential(data: &[u8], mut index: usize) -> Result<usize, JsonError> {
     match data.get(index) {
         Some(b'-' | b'+') => {
             index += 1;
@@ -616,7 +616,7 @@ fn consume_exponential(data: &[u8], mut index: usize) -> JsonResult<usize> {
     Ok(digit_run_end_unbounded(data, index + 1))
 }
 
-fn consume_decimal(data: &[u8], index: usize) -> JsonResult<usize> {
+fn consume_decimal(data: &[u8], index: usize) -> Result<usize, JsonError> {
     // at least one fractional digit is required
     match data.get(index) {
         Some(v) if v.is_ascii_digit() => (),
@@ -634,15 +634,15 @@ fn consume_decimal(data: &[u8], index: usize) -> JsonResult<usize> {
 #[cfg(test)]
 mod tests {
     use super::{AbstractNumberDecoder, NumberAny, NumberRange, consume_decimal, consume_exponential};
-    use crate::errors::{JsonErrorType, JsonResult, json_err};
+    use crate::errors::{JsonError, JsonErrorType, json_err};
     use proptest::prelude::*;
 
-    fn norm(r: JsonResult<usize>) -> Result<usize, (JsonErrorType, usize)> {
+    fn norm(r: Result<usize, JsonError>) -> Result<usize, (JsonErrorType, usize)> {
         r.map_err(|e| (e.error_type, e.index))
     }
 
     /// Byte-at-a-time reference: `consume_exponential` as it was before the digit-run scan.
-    fn consume_exponential_scalar(data: &[u8], mut index: usize) -> JsonResult<usize> {
+    fn consume_exponential_scalar(data: &[u8], mut index: usize) -> Result<usize, JsonError> {
         match data.get(index) {
             Some(b'-' | b'+') => index += 1,
             Some(v) if v.is_ascii_digit() => (),
@@ -662,7 +662,7 @@ mod tests {
     }
 
     /// Byte-at-a-time reference: `consume_decimal` as it was before the digit-run scan.
-    fn consume_decimal_scalar(data: &[u8], mut index: usize) -> JsonResult<usize> {
+    fn consume_decimal_scalar(data: &[u8], mut index: usize) -> Result<usize, JsonError> {
         match data.get(index) {
             Some(v) if v.is_ascii_digit() => (),
             Some(_) => return json_err!(InvalidNumber, index),
@@ -752,8 +752,41 @@ mod tests {
         }
     }
 
+    /// The digit consumers against the scalar loops, for digit runs that end just before, at,
+    /// and after each 16-byte SIMD chunk, followed by each kind of byte that can end one.
+    #[test]
+    fn digit_consumers_match_scalar_around_the_scan_boundaries() {
+        let ends: [&[u8]; 14] = [
+            b"", b",", b" ", b"]", b".", b".5", b"e", b"e5", b"E+", b"e-7", b"+", b"-", b"x", b"\xff",
+        ];
+        for len in [0, 1, 2, 7, 8, 9, 15, 16, 17, 18, 23, 24, 25, 31, 32, 33, 40, 48, 49] {
+            for end in ends {
+                for sign in [&b""[..], b"+", b"-"] {
+                    let mut data = sign.to_vec();
+                    data.extend(std::iter::repeat_n(b'7', len));
+                    data.extend(end);
+                    data.extend(std::iter::repeat_n(b'3', len));
+                    for start in 0..=data.len().min(3) {
+                        assert_eq!(
+                            norm(consume_decimal(&data, start)),
+                            norm(consume_decimal_scalar(&data, start)),
+                            "decimal {:?} from {start}",
+                            data.escape_ascii().to_string()
+                        );
+                        assert_eq!(
+                            norm(consume_exponential(&data, start)),
+                            norm(consume_exponential_scalar(&data, start)),
+                            "exponential {:?} from {start}",
+                            data.escape_ascii().to_string()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(2048))]
+        #![proptest_config(ProptestConfig::with_cases(if cfg!(miri) { 4 } else { 2048 }))]
 
         /// The digit consumers must match the scalar loops they replaced on arbitrary input:
         /// the same end index on success, the same error kind and position otherwise.

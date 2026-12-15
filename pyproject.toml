@@ -1,11 +1,11 @@
 [project]
 name = "jiter-workspace"
 version = "0.1.0"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 
 [dependency-groups]
 dev = [
-    "maturin>=1.15",
+    "maturin>=1.16",
     "pytest",
     "pytest-pretty",
     "dirty-equals",
@@ -25,13 +25,15 @@ pyodide-build = [
 ]
 
 [tool.uv]
+required-version = ">=0.13.4"
 package = false
+exclude-newer = "7 days"
 
 [tool.uv.workspace]
 members = ["crates/jiter-python"]
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.format]
 quote-style = "single"

@@ -1,5 +1,6 @@
 [package]
 name = "jiter"
+autobenches = false
 description = "Fast Iterable JSON parser"
 readme = "../../README.md"
 version = { workspace = true }
@@ -15,16 +16,15 @@ rust-version = { workspace = true }
 [dependencies]
 num-bigint = { version = "0.4.4", optional = true }
 num-traits = "0.2.16"
-ahash = "0.8.0"
+ahash = { version = "0.8.0", optional = true }
 smallvec = { version = "1.11.0", features = ["const_new"] }
 pyo3 = { workspace = true, optional = true }
 lexical-parse-float = { version = "1.0.5", features = ["format"] }
-bitvec = "1.0.1"
 serde = { version = "1.0.147", optional = true }
 
 [features]
 default = ["num-bigint"]
-python = ["dep:pyo3", "dep:pyo3-build-config"]
+python = ["dep:pyo3", "dep:pyo3-build-config", "dep:ahash"]
 num-bigint = ["dep:num-bigint", "pyo3?/num-bigint"]
 serde = ["dep:serde"]
 
@@ -60,6 +60,10 @@ name = "json_cases"
 harness = false
 
 [[bench]]
+name = "serialize"
+harness = false
+
+[[bench]]
 name = "python"
 required-features = ["python"]
 harness = false
@@ -67,6 +71,9 @@ harness = false
 # get docs.rs to include python docs
 [package.metadata.docs.rs]
 all-features = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(codspeed)', 'cfg(mutants)'] }
 
 [lints.clippy]
 dbg_macro = "deny"

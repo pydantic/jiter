@@ -25,7 +25,8 @@ def from_json(
 
     Arguments:
         json_data: The JSON data to parse
-        allow_inf_nan: Whether to allow infinity (`Infinity` an `-Infinity`) and `NaN` values to float fields.
+        allow_inf_nan: Whether to allow the non-JSON tokens `NaN`, `Infinity` and `-Infinity` as numbers.
+            This does not affect a number too large for a float, such as `1e400`.
             Defaults to True.
         cache_mode: cache Python strings to improve performance at the cost of some memory usage
             - True / 'all' - cache all strings
@@ -41,6 +42,10 @@ def from_json(
     Returns:
         Python object built from the JSON input.
     """
+
+
+loads = from_json
+"""Alias of `from_json`, named after `json.loads`."""
 
 
 def cache_clear() -> None:
@@ -70,6 +75,9 @@ json_data = b'{"name": "John", "age": 30}'
 parsed_data = jiter.from_json(json_data)
 print(parsed_data)  # Output: {'name': 'John', 'age': 30}
 ```
+
+`jiter.loads` is an alias of `from_json()`, for code written against the standard library's `json` module.
+Like `from_json()` it takes `bytes`, not `str`.
 
 ### Handling Partial JSON
 

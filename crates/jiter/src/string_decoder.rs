@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::str::{from_utf8, from_utf8_unchecked};
 
-use crate::errors::{JsonErrorType, JsonResult, json_err, json_error};
+use crate::errors::{JsonError, JsonErrorType, json_err, json_error};
 use crate::simd::decode_string_chunk;
 
 pub type Tape = Vec<u8>;
@@ -20,7 +20,7 @@ where
         index: usize,
         tape: &'t mut Tape,
         allow_partial: bool,
-    ) -> JsonResult<(Self::Output, usize)>;
+    ) -> Result<(Self::Output, usize), JsonError>;
 }
 
 pub struct StringDecoder;
@@ -118,14 +118,17 @@ where
         index: usize,
         tape: &'t mut Tape,
         allow_partial: bool,
-    ) -> JsonResult<(Self::Output, usize)> {
+    ) -> Result<(Self::Output, usize), JsonError> {
         let start = index + 1;
 
         match decode_string_chunk(data, start, true, allow_partial)? {
             (StringChunk::StringEnd, ascii_only, index) => {
-                let s = to_str(&data[start..index], ascii_only, start, allow_partial)?;
+                let s = to_str(&data[start..index], ascii_only, start, index == data.len())?;
                 // SAFETY: `ascii_only` tracks whether the decoded string contains only ASCII.
-                Ok((unsafe { StringOutput::data(s, ascii_only) }, index + 1))
+                Ok((
+                    unsafe { StringOutput::data(s, ascii_only) },
+                    (index + 1).min(data.len()),
+                ))
             }
             (StringChunk::Backslash, ascii_only, index) => {
                 decode_to_tape(data, index, tape, start, ascii_only, allow_partial)
@@ -146,7 +149,7 @@ fn decode_to_tape<'t, 'j>(
     start: usize,
     mut ascii_only: bool,
     allow_partial: bool,
-) -> JsonResult<(StringOutput<'t, 'j>, usize)> {
+) -> Result<(StringOutput<'t, 'j>, usize), JsonError> {
     tape.clear();
     tape.reserve((data.len() - start).min(MAX_TAPE_RESERVE));
     let mut chunk_start = start;
@@ -170,7 +173,7 @@ fn decode_to_tape<'t, 'j>(
                     }
                     Err(e) => {
                         if allow_partial && e.error_type == JsonErrorType::EofWhileParsingString {
-                            let s = to_str(tape, ascii_only, start, allow_partial)?;
+                            let s = tape_to_str(tape, data, start, ascii_only, false)?;
                             // SAFETY: `ascii_only` tracks whether the decoded string contains only ASCII.
                             return Ok((unsafe { StringOutput::tape(s, ascii_only) }, e.index));
                         }
@@ -182,7 +185,7 @@ fn decode_to_tape<'t, 'j>(
             index += 1;
         } else {
             if allow_partial {
-                let s = to_str(tape, ascii_only, start, allow_partial)?;
+                let s = tape_to_str(tape, data, start, ascii_only, false)?;
                 // SAFETY: `ascii_only` tracks whether the decoded string contains only ASCII.
                 return Ok((unsafe { StringOutput::tape(s, ascii_only) }, index));
             }
@@ -192,8 +195,8 @@ fn decode_to_tape<'t, 'j>(
         match decode_string_chunk(data, index, ascii_only, allow_partial)? {
             (StringChunk::StringEnd, ascii_only, new_index) => {
                 tape.extend_from_slice(&data[index..new_index]);
-                index = new_index + 1;
-                let s = to_str(tape, ascii_only, start, allow_partial)?;
+                index = (new_index + 1).min(data.len());
+                let s = tape_to_str(tape, data, start, ascii_only, new_index == data.len())?;
                 // SAFETY: `ascii_only` tracks whether the decoded string contains only ASCII.
                 return Ok((unsafe { StringOutput::tape(s, ascii_only) }, index));
             }
@@ -211,7 +214,44 @@ pub(crate) enum StringChunk {
     Backslash,
 }
 
-fn to_str(bytes: &[u8], ascii_only: bool, start: usize, allow_partial: bool) -> JsonResult<&str> {
+/// Like [`to_str`], for a tape holding the decoded string that starts at `data[start]`.
+fn tape_to_str<'t>(
+    tape: &'t [u8],
+    data: &[u8],
+    start: usize,
+    ascii_only: bool,
+    truncated: bool,
+) -> Result<&'t str, JsonError> {
+    to_str(tape, ascii_only, start, truncated).map_err(|mut error| {
+        if error.error_type == JsonErrorType::InvalidUnicodeCodePoint {
+            // Escapes shorten the tape, so its offsets are not input offsets. They also decode to valid UTF-8, so
+            // the invalid bytes were copied from the input: find them there.
+            error.index = start + from_utf8(&data[start..]).map_or_else(|e| e.valid_up_to(), str::len);
+        }
+        error
+    })
+}
+
+/// Check that the bytes of a decoded string are UTF-8 and return them as a `str`.
+///
+/// # Arguments
+///
+/// - `bytes`: The decoded string, without its quotes.
+/// - `ascii_only`: Whether `bytes` is known to be ASCII, in which case it is not checked.
+/// - `start`: The index in the JSON data the string's contents start at, used to position an error.
+/// - `truncated`: Whether the string was cut short by the end of the input instead of being closed
+///   by a quote. This is narrower than partial strings being allowed: only a truncated string can
+///   end inside a character, so only then is an incomplete UTF-8 sequence at its end dropped
+///   rather than reported. Callers that got to the end of the string through
+///   [`StringChunk::StringEnd`] pass `index == data.len()`, since the scan only reports `StringEnd`
+///   there when partial strings are allowed and no closing quote was found. When the
+///   input ends inside an escape this is `false`: the bytes stop at the backslash, so an incomplete
+///   sequence before it is already invalid.
+///
+/// # Returns
+///
+/// The string, or an `InvalidUnicodeCodePoint` error at the first byte that is not valid UTF-8.
+fn to_str(bytes: &[u8], ascii_only: bool, start: usize, truncated: bool) -> Result<&str, JsonError> {
     if ascii_only {
         // safety: in this case we've already confirmed that all characters are ascii, we can safely
         // transmute from bytes to str
@@ -219,8 +259,8 @@ fn to_str(bytes: &[u8], ascii_only: bool, start: usize, allow_partial: bool) -> 
     } else {
         match from_utf8(bytes) {
             Ok(s) => Ok(s),
-            Err(e) if allow_partial && e.error_len().is_none() => {
-                // In partial mode, we handle incomplete (not invalid) UTF-8 sequences
+            Err(e) if truncated && e.error_len().is_none() => {
+                // In a truncated string, we handle incomplete (not invalid) UTF-8 sequences
                 // by truncating to the last valid UTF-8 boundary
                 // (`error_len()` is `None` for incomplete sequences)
                 let valid_up_to = e.valid_up_to();
@@ -233,7 +273,7 @@ fn to_str(bytes: &[u8], ascii_only: bool, start: usize, allow_partial: bool) -> 
 }
 
 /// Taken approximately from https://github.com/serde-rs/json/blob/v1.0.107/src/read.rs#L872-L945
-fn parse_escape(data: &[u8], index: usize) -> JsonResult<(char, usize)> {
+fn parse_escape(data: &[u8], index: usize) -> Result<(char, usize), JsonError> {
     let (n, index) = parse_u4(data, index)?;
     match n {
         0xDC00..=0xDFFF => json_err!(LoneLeadingSurrogateInHexEscape, index),
@@ -264,7 +304,7 @@ fn parse_escape(data: &[u8], index: usize) -> JsonResult<(char, usize)> {
     }
 }
 
-fn parse_u4(data: &[u8], mut index: usize) -> JsonResult<(u16, usize)> {
+fn parse_u4(data: &[u8], mut index: usize) -> Result<(u16, usize), JsonError> {
     let mut n = 0;
     let u4 = data
         .get(index + 1..index + 5)
@@ -299,7 +339,7 @@ where
         mut index: usize,
         _tape: &'t mut Tape,
         allow_partial: bool,
-    ) -> JsonResult<(Self::Output, usize)> {
+    ) -> Result<(Self::Output, usize), JsonError> {
         index += 1;
         let start = index;
 
@@ -307,7 +347,7 @@ where
             index = match decode_string_chunk(data, index, true, allow_partial)? {
                 (StringChunk::StringEnd, _, index) => {
                     let r = start..index;
-                    return Ok((r, index + 1));
+                    return Ok((r, (index + 1).min(data.len())));
                 }
                 (StringChunk::Backslash, _, index) => index,
             };
@@ -316,16 +356,164 @@ where
                 match next_inner {
                     // these escapes are easy to validate
                     b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => (),
-                    b'u' => {
-                        let (_, new_index) = parse_escape(data, index)?;
-                        index = new_index;
-                    }
+                    b'u' => match parse_escape(data, index) {
+                        Ok((_, new_index)) => index = new_index,
+                        // input ends inside the `\u` escape, keep the span before the backslash
+                        Err(e) if allow_partial && e.error_type == JsonErrorType::EofWhileParsingString => {
+                            return Ok((start..index - 1, e.index));
+                        }
+                        Err(e) => return Err(e),
+                    },
                     _ => return json_err!(InvalidEscape, index),
                 }
                 index += 1;
+            } else if allow_partial {
+                // input ends right after the backslash, keep the span before it
+                return Ok((start..index - 1, index));
             } else {
                 return json_err!(EofWhileParsingString, index);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// String bodies built from the pieces the decoder treats differently, long enough to cross
+    /// the 16-byte SIMD chunks: ASCII runs, multi-byte characters, escapes, raw bytes that may
+    /// not be UTF-8, and quotes.
+    fn string_soup() -> impl Strategy<Value = Vec<u8>> {
+        let piece = prop_oneof![
+            8 => r"[ -!#-\[\]-~]{0,20}".prop_map(String::into_bytes),
+            3 => prop::sample::select(vec!["é", "€", "😀", "\u{7f}"]).prop_map(|s| s.as_bytes().to_vec()),
+            3 => prop::sample::select(vec![
+                "\\n", "\\\"", "\\\\", "\\/", "\\u0041", "\\u00e9", "\\u20ac", "\\ud83d\\ude00", "\\ud83d", "\\ude00",
+                "\\u12", "\\x", "\\",
+            ])
+            .prop_map(|s| s.as_bytes().to_vec()),
+            2 => prop::collection::vec(0x80u8.., 1..4),
+            1 => prop::collection::vec(any::<u8>(), 1..3),
+            2 => Just(b"\"".to_vec()),
+        ];
+        prop::collection::vec(piece, 0..12).prop_map(|pieces| {
+            let mut data = vec![b'"'];
+            data.extend(pieces.into_iter().flatten());
+            data
+        })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(if cfg!(miri) { 8 } else { 8192 }))]
+
+        /// What the `unsafe` users of [`StringOutput`] rely on: the output is UTF-8, it is ASCII
+        /// whenever it says so, and a closed string is the one serde_json reads.
+        #[test]
+        fn output_upholds_its_invariants(data in string_soup(), allow_partial in any::<bool>()) {
+            check_output(&data, allow_partial)?;
+        }
+    }
+
+    fn check_output(data: &[u8], allow_partial: bool) -> Result<(), TestCaseError> {
+        let mut tape = Tape::default();
+        if let Ok((output, end)) = StringDecoder::decode(data, 0, &mut tape, allow_partial) {
+            let s = output.as_str();
+            prop_assert!(from_utf8(s.as_bytes()).is_ok());
+            prop_assert!(!output.ascii_only() || s.is_ascii());
+            prop_assert!(end <= data.len());
+            if end < data.len() || !allow_partial {
+                let expected: String = serde_json::from_slice(&data[..end]).unwrap();
+                prop_assert_eq!(s, expected);
+            } else if let Ok(expected) = serde_json::from_slice::<String>(&data[..end]) {
+                prop_assert_eq!(s, expected);
+            }
+        }
+        Ok(())
+    }
+
+    /// Every kind of piece the decoder treats differently, at every offset within and just past
+    /// the 16-byte SIMD chunks, closed, cut short, and followed by more of the string.
+    #[test]
+    fn output_upholds_its_invariants_at_chunk_boundaries() {
+        let pieces: [&[u8]; 20] = [
+            b"",
+            "é".as_bytes(),
+            "€".as_bytes(),
+            "😀".as_bytes(),
+            b"\x7f",
+            b"\\n",
+            b"\\\"",
+            b"\\u0041",
+            b"\\u00e9",
+            b"\\ud83d\\ude00",
+            b"\\ud83d",
+            b"\\ude00",
+            b"\\u12",
+            b"\\x",
+            b"\\",
+            b"\xc3",
+            b"\xf0\x9f",
+            b"\xff",
+            b"\x01",
+            b"\"",
+        ];
+        // under Miri, the offsets around the first chunk boundary and the second
+        let pads: Vec<usize> = if cfg!(miri) {
+            (0..=17).chain(30..=33).collect()
+        } else {
+            (0..=33).collect()
+        };
+        for pad in pads {
+            for piece in pieces {
+                for tail in [&b""[..], b"\"", b"tail\"", b"a longer tail of plain text\""] {
+                    let mut data = vec![b'"'];
+                    data.extend(std::iter::repeat_n(b'a', pad));
+                    data.extend(piece);
+                    data.extend(tail);
+                    for allow_partial in [false, true] {
+                        check_output(&data, allow_partial).unwrap_or_else(|e| {
+                            panic!("{:?} partial={allow_partial}: {e}", data.escape_ascii().to_string())
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    /// A backslash cannot complete a UTF-8 sequence, so one left incomplete before an escape is
+    /// invalid whatever input might follow, even when the input ends inside that escape.
+    #[test]
+    fn incomplete_utf8_before_a_partial_escape_is_invalid() {
+        let mut tape = Tape::default();
+        for data in [
+            &b"\"admin\xf0\x9f\\"[..],
+            b"\"admin\xf0\x9f\\u00",
+            b"\"\\nadmin\xf0\x9f\\",
+        ] {
+            let e = StringDecoder::decode(data, 0, &mut tape, true).unwrap_err();
+            assert_eq!(e.error_type, JsonErrorType::InvalidUnicodeCodePoint, "{data:?}");
+        }
+        for (data, expected) in [(&b"\"admin\\"[..], "admin"), (b"\"adm\xc3\xa9n\\u00", "adm\u{e9}n")] {
+            let (output, end) = StringDecoder::decode(data, 0, &mut tape, true).unwrap();
+            assert_eq!(output.as_str(), expected);
+            assert_eq!(end, data.len());
+        }
+    }
+
+    /// Only a string cut short by the end of the input may lose an incomplete UTF-8 sequence; one
+    /// that is closed has to be valid as it stands.
+    #[test]
+    fn closed_string_keeps_its_utf8_check() {
+        let mut tape = Tape::default();
+        for data in [&b"\"admin\xf0\x9f\""[..], b"\"\\nadmin\xf0\x9f\""] {
+            let e = StringDecoder::decode(data, 0, &mut tape, true).unwrap_err();
+            assert_eq!(e.error_type, JsonErrorType::InvalidUnicodeCodePoint);
+        }
+        for (data, expected) in [(&b"\"admin\xf0\x9f"[..], "admin"), (b"\"\\nadmin\xf0\x9f", "\nadmin")] {
+            let (output, _) = StringDecoder::decode(data, 0, &mut tape, true).unwrap();
+            assert_eq!(output.as_str(), expected);
         }
     }
 }
