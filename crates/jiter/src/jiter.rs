@@ -35,7 +35,6 @@ impl<'j> Jiter<'j> {
     ///
     /// # Arguments
     /// - `data`: The JSON data to be parsed.
-    /// - `allow_inf_nan`: Whether to allow `NaN`, `Infinity` and `-Infinity` as numbers.
     pub fn new(data: &'j [u8]) -> Self {
         Self {
             data,
