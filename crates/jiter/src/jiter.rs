@@ -5,7 +5,8 @@ use crate::string_decoder::{StringDecoder, StringDecoderRange, Tape};
 use crate::value::{JsonValue, take_value_borrowed, take_value_owned, take_value_skip};
 use crate::{JsonError, JsonErrorType, PartialMode};
 
-/// A `Result` whose error is a [`JiterError`]. Kept for callers, this crate writes the type out.
+/// A `Result` whose error is a [`JiterError`]. Kept for callers, this crate writes the type out to allow
+/// better mutation testing, see AGENTS.md.
 pub type JiterResult<T> = Result<T, JiterError>;
 
 /// A JSON iterator.

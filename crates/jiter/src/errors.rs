@@ -111,7 +111,8 @@ impl std::fmt::Display for JsonErrorType {
     }
 }
 
-/// A `Result` whose error is a [`JsonError`]. Kept for callers, this crate writes the type out.
+/// A `Result` whose error is a [`JsonError`]. Kept for callers, this crate writes the type out to allow
+/// better mutation testing, see AGENTS.md.
 pub type JsonResult<T> = Result<T, JsonError>;
 
 /// Represents an error from parsing JSON
