@@ -20,13 +20,22 @@ use serde::{Serialize, Serializer};
 use jiter::JsonValue;
 
 /// serde_json is the local comparison baseline; CodSpeed tracks jiter's own history, so the serde
-/// benchmarks are left out of it. See `main.rs` for why this is a runtime check.
+/// benchmarks are left out of it, as are the payloads given to [`bench_reuse_local`]. See `main.rs`
+/// for why this is a runtime check.
 fn skip_under_codspeed() -> bool {
     std::env::var_os("CODSPEED_ENV").is_some()
 }
 
 /// Benchmark serializing `value` into a new `Vec` on every iteration.
 fn bench_to_vec<T: Serialize>(c: &mut Criterion, payload: &str, value: &T) {
+    assert_eq!(
+        jiter::serde::to_vec(value).unwrap(),
+        serde_json::to_vec(value).unwrap(),
+        "{payload}: jiter and serde_json differ"
+    );
+    c.bench_function(&format!("ser_{payload}_jiter"), |bench| {
+        bench.iter(|| black_box(jiter::serde::to_vec(black_box(value)).unwrap()));
+    });
     if !skip_under_codspeed() {
         c.bench_function(&format!("ser_{payload}_serde"), |bench| {
             bench.iter(|| black_box(serde_json::to_vec(black_box(value)).unwrap()));
@@ -36,15 +45,38 @@ fn bench_to_vec<T: Serialize>(c: &mut Criterion, payload: &str, value: &T) {
 
 /// Benchmark serializing `value` into a buffer which keeps its capacity between iterations.
 fn bench_reuse<T: Serialize>(c: &mut Criterion, payload: &str, value: &T) {
+    assert_eq!(
+        jiter::serde::to_vec(value).unwrap(),
+        serde_json::to_vec(value).unwrap(),
+        "{payload}: jiter and serde_json differ"
+    );
+    let mut buf = Vec::new();
+    c.bench_function(&format!("ser_{payload}_jiter"), |bench| {
+        bench.iter(|| {
+            buf.clear();
+            jiter::serde::write_to_vec(&mut buf, black_box(value)).unwrap();
+            black_box(&buf[..]);
+            black_box(buf.len())
+        });
+    });
     if !skip_under_codspeed() {
         let mut buf = Vec::new();
         c.bench_function(&format!("ser_{payload}_serde"), |bench| {
             bench.iter(|| {
                 buf.clear();
                 serde_json::to_writer(&mut buf, black_box(value)).unwrap();
+                black_box(&buf[..]);
                 black_box(buf.len())
             });
         });
+    }
+}
+
+/// As [`bench_reuse`], for a payload that takes the same path through the serializer as another
+/// one. It is measured locally and left out of CodSpeed.
+fn bench_reuse_local<T: Serialize>(c: &mut Criterion, payload: &str, value: &T) {
+    if !skip_under_codspeed() {
+        bench_reuse(c, payload, value);
     }
 }
 
@@ -97,7 +129,19 @@ fn document<T: Serialize + DeserializeOwned + PartialEq>(c: &mut Criterion, name
     bench_to_vec(c, &format!("{name}_struct"), &typed);
 
     let value = JsonValue::parse(&json_data, false).unwrap();
-    bench_to_vec(c, &format!("{name}_value"), &SerdeJsonValue(&value));
+    assert_eq!(
+        value.to_json(),
+        serde_json::to_vec(&SerdeJsonValue(&value)).unwrap(),
+        "{name}: jiter and serde_json differ"
+    );
+    c.bench_function(&format!("ser_{name}_value_jiter"), |bench| {
+        bench.iter(|| black_box(black_box(&value).to_json()));
+    });
+    if !skip_under_codspeed() {
+        c.bench_function(&format!("ser_{name}_value_serde"), |bench| {
+            bench.iter(|| black_box(serde_json::to_vec(black_box(&SerdeJsonValue(&value))).unwrap()));
+        });
+    }
 }
 
 fn documents(c: &mut Criterion) {
@@ -205,7 +249,7 @@ fn micro_ints(c: &mut Criterion) {
     bench_reuse(c, "micro_ints_small", &small);
 
     let u32s: Vec<u32> = (0..10_000).map(|_| rng.next() as u32).collect();
-    bench_reuse(c, "micro_ints_u32", &u32s);
+    bench_reuse_local(c, "micro_ints_u32", &u32s);
 
     let large: Vec<u64> = (0..5_000).map(|_| rng.range(10u64.pow(18), u64::MAX)).collect();
     bench_reuse(c, "micro_ints_large", &large);
@@ -216,7 +260,7 @@ fn micro_ints(c: &mut Criterion) {
         .into_iter()
         .map(|i| if rng.next() & 1 == 0 { i as i64 } else { -(i as i64) })
         .collect();
-    bench_reuse(c, "micro_ints_negative", &negative);
+    bench_reuse_local(c, "micro_ints_negative", &negative);
 }
 
 fn micro_floats(c: &mut Criterion) {
@@ -234,10 +278,10 @@ fn micro_floats(c: &mut Criterion) {
         .map(|_| f64::from_bits(rng.next()))
         .filter(|f| f.is_finite())
         .collect();
-    bench_reuse(c, "micro_floats_exponent", &exponent);
+    bench_reuse_local(c, "micro_floats_exponent", &exponent);
 
     let f32s: Vec<f32> = (0..10_000).map(|_| (rng.unit() * 1000.0) as f32).collect();
-    bench_reuse(c, "micro_floats_f32", &f32s);
+    bench_reuse_local(c, "micro_floats_f32", &f32s);
 }
 
 fn micro_strings(c: &mut Criterion) {
@@ -268,7 +312,7 @@ fn micro_strings(c: &mut Criterion) {
             rng.text(ASCII_WORDS, len)
         })
         .collect();
-    bench_reuse(c, "micro_strings_multiline", &vec![lines.join("\n")]);
+    bench_reuse_local(c, "micro_strings_multiline", &vec![lines.join("\n")]);
 
     let escapes_sparse: Vec<String> = (0..1_000)
         .map(|_| {
@@ -295,7 +339,7 @@ fn micro_strings(c: &mut Criterion) {
             rng.text(NON_ASCII_WORDS, len)
         })
         .collect();
-    bench_reuse(c, "micro_strings_non_ascii", &non_ascii);
+    bench_reuse_local(c, "micro_strings_non_ascii", &non_ascii);
 }
 
 #[derive(Serialize)]
@@ -347,9 +391,9 @@ enum Shape {
 fn micro_structure(c: &mut Criterion) {
     let mut rng = Rng(4);
     let bools: Vec<bool> = (0..20_000).map(|_| rng.next() & 1 == 0).collect();
-    bench_reuse(c, "micro_bools", &bools);
+    bench_reuse_local(c, "micro_bools", &bools);
 
-    bench_reuse(c, "micro_nulls", &vec![(); 20_000]);
+    bench_reuse_local(c, "micro_nulls", &vec![(); 20_000]);
 
     let nested: Vec<Vec<Vec<u8>>> = (0..2_000)
         .map(|_| {
@@ -367,7 +411,7 @@ fn micro_structure(c: &mut Criterion) {
             visible: rng.next() & 1 == 0,
         })
         .collect();
-    bench_reuse(c, "micro_struct_points", &points);
+    bench_reuse_local(c, "micro_struct_points", &points);
 
     let records: Vec<Record> = (0..2_000)
         .map(|i| Record {
@@ -408,7 +452,7 @@ fn micro_structure(c: &mut Criterion) {
             }
         })
         .collect();
-    bench_reuse(c, "micro_struct_flags", &flags);
+    bench_reuse_local(c, "micro_struct_flags", &flags);
 
     let string_keys: Vec<BTreeMap<String, u32>> = (0..1_000)
         .map(|_| {

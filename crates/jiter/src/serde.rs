@@ -39,8 +39,21 @@
 //! let person: Person = jiter::serde::from_str(r#"{"name": "John", "age": 43}"#).unwrap();
 //! assert_eq!(person, Person { name: "John", age: 43 });
 //! ```
+//!
+//! ## Serializing
+//!
+//! [`to_vec`], [`to_string`] and [`write_to_vec`] serialize any [`Serialize`](::serde::Serialize)
+//! type as compact JSON, with the same output as `serde_json`. They are built on
+//! [`JsonWriter`](crate::JsonWriter), which is itself a [`Serializer`](::serde::Serializer).
+//!
+//! `serde_json`'s `RawValue`, and its `Number` under the `arbitrary_precision` feature, rely on
+//! a private arrangement with `serde_json`'s own serializer and are not written as it writes them.
 
 use std::fmt::{self, Display};
+
+mod ser;
+
+pub use ser::{to_string, to_vec, write_to_vec};
 
 use serde::de::{self, Deserializer as _, EnumAccess, IntoDeserializer, MapAccess, SeqAccess, VariantAccess, Visitor};
 use serde::forward_to_deserialize_any;

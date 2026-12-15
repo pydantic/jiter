@@ -87,6 +87,27 @@ assert_eq!(jiter.next_key().unwrap(), None);
 jiter.finish().unwrap();
 ```
 
+## Serialization
+
+`JsonValue::to_json` writes a value back as compact JSON, and `JsonWriter` writes JSON one value at a time:
+
+```rust
+use jiter::JsonWriter;
+
+let mut json = Vec::new();
+let mut writer = JsonWriter::new(&mut json);
+writer.start_object();
+writer.write_key("name");
+writer.write_str("John Doe");
+writer.write_key("age");
+writer.write_u64(43);
+writer.end_object();
+writer.finish();
+assert_eq!(json, br#"{"name":"John Doe","age":43}"#);
+```
+
+With the `serde` feature, `jiter::serde::to_vec` and `jiter::serde::to_string` serialize any type which implements `Serialize`, with the same output as `serde_json`. That does not hold for two of `serde_json`'s own types, `RawValue` and, under its `arbitrary_precision` feature, `Number`.
+
 ## Benchmarks
 
 _There are lies, damned lies and benchmarks._

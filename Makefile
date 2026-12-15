@@ -74,7 +74,7 @@ python-bench:
 .PHONY: bench
 bench:
 	python3 crates/jiter/benches/prepare_documents.py
-	cargo bench -p jiter -F python
+	cargo bench -p jiter -F python,serde
 
 .PHONY: bench-table-display
 bench-table-display:
@@ -93,6 +93,10 @@ fuzz:
 .PHONY: fuzz-skip
 fuzz-skip:
 	cargo +nightly fuzz run --fuzz-dir crates/fuzz compare_skip --release
+
+.PHONY: fuzz-serialize
+fuzz-serialize:
+	cargo +nightly fuzz run --fuzz-dir crates/fuzz serialize --release
 
 .PHONY: mutants
 mutants:  ## mutate the whole of the jiter crate, pass extra arguments as ARGS="-f crates/jiter/src/value.rs"
