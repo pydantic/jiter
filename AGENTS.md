@@ -191,7 +191,7 @@ write one. Two things are there for that:
   it a Python object to return from a function whose type is a `Bound`.
 
 CI runs `make mutants-diff` on every pull request against its base branch, in the `mutants` job.
-The survivors and the timeouts are listed in the job's summary and `mutants.out/` is uploaded as
+The timeouts and the survivors that no comment accounts for are listed in the job's summary and `mutants.out/` is uploaded as
 an artifact. The job fails when a mutant times out, or survives with no comment to account for
 it. It is not required to merge.
 

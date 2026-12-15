@@ -264,8 +264,10 @@ fn decode_bigint(
         let (mut value, mut index) = if let Some(magnitude) = magnitude {
             (BigInt::from(magnitude), end)
         } else {
-            // mutants-equivalent: `- with +`, `- with /`, `+ with *` a first chunk of any length gives the same value
-            let first_chunk_len = (end - digit_start - 1) % 16 + 1;
+            // mutants-equivalent: `- with +` a first chunk of any length gives the same value
+            let digits = end - digit_start;
+            // mutants-equivalent: `- with +`, `- with /`, `+ with *` as for the line above
+            let first_chunk_len = (digits - 1) % 16 + 1;
             let first_chunk_end = digit_start + first_chunk_len;
             let first_chunk = data[digit_start..first_chunk_end]
                 .iter()

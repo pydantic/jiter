@@ -14,8 +14,8 @@
 #   MUTANTS_ARCH      the architecture being built, `uname -m` by default
 #
 # A survivor is left out of the result where a `mutants-equivalent` comment on its line names it,
-# see `scripts/mutants_equivalent.py`. The exit status is 2 if any other mutant survived, otherwise
-# 3 if one timed out, and the survivors that are left are listed in `unexplained.txt`.
+# see `scripts/mutants_equivalent.py`. The exit status is 3 if a mutant timed out, otherwise 2 if
+# any other mutant survived, and the survivors that are left are listed in `unexplained.txt`.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -24,7 +24,7 @@ jobs=${MUTANTS_JOBS:-4}
 
 # Run cargo-mutants with the arguments given, then judge its survivors.
 run() {
-  local status=0 out=. previous='' arg
+  local status=0 out=${CARGO_MUTANTS_OUTPUT:-.} previous='' arg
   for arg in "$@"; do
     case "$arg" in
       --list | --list-files) exec cargo mutants "$@" ;;

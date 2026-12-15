@@ -18,8 +18,8 @@ comment accounts for to `unexplained.txt` there, and prints a summary. Paths in 
 relative to the current directory.
 
 The exit status is the one cargo-mutants would give without the survivors that are accounted
-for: 2 if a survivor is left, otherwise 3 if a mutant timed out, otherwise 0. A comment that is
-malformed exits with 1.
+for: 3 if a mutant timed out, otherwise 2 if a survivor is left, otherwise 0. A comment or a
+result file that cannot be read exits with 1.
 """
 
 from __future__ import annotations
@@ -42,10 +42,10 @@ def main(argv: list[str]) -> int:
         result = judge(
             read_mutants(out_dir / 'missed.txt'), read_mutants(out_dir / 'caught.txt')
         )
-    except MarkerError as e:
+        timeouts = read_mutants(out_dir / 'timeout.txt')
+    except ReadError as e:
         print(f'error: {e}', file=sys.stderr)
         return 1
-    timeouts = read_mutants(out_dir / 'timeout.txt')
     (out_dir / 'unexplained.txt').write_text(
         ''.join(f'{m}\n' for m in result.unexplained)
     )
@@ -62,12 +62,11 @@ def main(argv: list[str]) -> int:
     if result.unexplained:
         print(f'{count(result.unexplained, "survivor")} not accounted for:')
         print(''.join(f'  {m}\n' for m in result.unexplained), end='')
-        return 2
     if timeouts:
         print(f'{count(timeouts, "mutant")} timed out:')
         print(''.join(f'  {m}\n' for m in timeouts), end='')
         return 3
-    return 0
+    return 2 if result.unexplained else 0
 
 
 @dataclass(frozen=True)
@@ -93,8 +92,8 @@ class Result:
     """Mutants that were caught although a comment names them, and names no survivor on the line."""
 
 
-class MarkerError(Exception):
-    """A `mutants-equivalent` comment that cannot be read."""
+class ReadError(Exception):
+    """A `mutants-equivalent` comment or a line of a result file that cannot be read."""
 
 
 def judge(missed: list[Mutant], caught: list[Mutant]) -> Result:
@@ -132,9 +131,11 @@ def read_mutants(path: Path) -> list[Mutant]:
     if not path.exists():
         return []
     mutants = []
-    for text in path.read_text().splitlines():
-        if m := re.fullmatch(r'(.+?):(\d+):(\d+): (.*)', text):
-            mutants.append(Mutant(m[1], int(m[2]), int(m[3]), m[4]))
+    for number, text in enumerate(path.read_text().splitlines(), 1):
+        m = re.fullmatch(r'(.+?):(\d+):(\d+): (.*)', text)
+        if not m:
+            raise ReadError(f'{path}:{number}: not a mutant: {text!r}')
+        mutants.append(Mutant(m[1], int(m[2]), int(m[3]), m[4]))
     return mutants
 
 
@@ -185,11 +186,11 @@ def marker_names(path: str, line: int, comment: str) -> list[str]:
     comment = comment.removeprefix(MARKER)
     names = re.findall(r'`([^`]+)`', comment)
     if not names:
-        raise MarkerError(
+        raise ReadError(
             f'{path}:{line}: the `{MARKER}` comment names no mutation in backticks'
         )
     if not re.sub(r'`[^`]+`', '', comment).strip(' ,.:;'):
-        raise MarkerError(f'{path}:{line}: the `{MARKER}` comment gives no reason')
+        raise ReadError(f'{path}:{line}: the `{MARKER}` comment gives no reason')
     return names
 
 
