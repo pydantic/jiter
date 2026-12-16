@@ -77,6 +77,7 @@ cargo check --no-default-features -p jiter        # without num-bigint
 make python-dev             # build the extension into the uv environment
 make python-test            # python-dev, then pytest
 make lint-python format-md  # ruff and mdformat
+make test-scripts           # pytest over scripts/
 ```
 
 Clippy runs with the pedantic group denied (see `[lints.clippy]` in `crates/jiter/Cargo.toml`).
@@ -107,6 +108,9 @@ On an Apple Silicon Mac the x86-64 code can be tested under Rosetta with
 
 - The Python package is tested with pytest in `crates/jiter-python/tests`. `cargo test` does not
   run it.
+
+- `scripts/test_mutants.py` tests the scripts that run the mutation testing, with
+  `make test-scripts`.
 
 ## Fuzzing
 
@@ -162,7 +166,7 @@ make mutants                                        # the whole crate, most of a
 make mutants-python                                 # the code behind the Python package, by pytest
 ```
 
-Settings are in `.cargo/mutants.toml`. The recipes call `scripts/mutants.sh`, which adds the
+Settings are in `.cargo/mutants.toml`. The recipes call `scripts/mutants.py`, which adds the
 package, the corpus path and the exclusion of the code not compiled on this architecture; its
 header lists the environment variables it reads. Results go to `mutants.out/`, with the survivors
 in `missed.txt` and the timeouts in `timeout.txt`. Those of them that no comment accounts for (see
@@ -206,7 +210,7 @@ Limits of what a run shows:
 
 - The vector code for the other architecture and most of the scalar fallback are not compiled, so
   they are not covered. Run again on the other architecture, or on an Apple Silicon Mac with
-  `MUTANTS_ARCH=x86_64 scripts/mutants.sh -f crates/jiter/src/simd/x86_64.rs --cargo-arg=--target=x86_64-apple-darwin`.
+  `MUTANTS_ARCH=x86_64 scripts/mutants.py -f crates/jiter/src/simd/x86_64.rs --cargo-arg=--target=x86_64-apple-darwin`.
 - The scalar fallback is only compiled where there is no vector code. To mutate it, switch the
   vector code off in a scratch copy of the tree, by changing each `target_arch = "aarch64"` and
   `target_arch = "x86_64"` under `crates/jiter/src` to a name that never matches, and run
@@ -245,11 +249,25 @@ index += 1;
   mutant that later survives or hangs on the same line is still reported.
 - The rest of the comment is the reason, which is required. Keep it to a few words.
 
-`scripts/mutants_equivalent.py` reads the comments after a run and leaves the mutants they name
-out of `unexplained.txt`, `unexplained-timeout.txt` and the exit status. It also lists the mutants
-that were caught although a `mutants-equivalent` comment names them. That happens where a mutant
-is only equivalent on some targets, as with the vector code, and otherwise means the comment
-should go.
+`scripts/mutants.py` reads the comments with `scripts/mutants_equivalent.py`, and
+`MUTANTS_COMMENTS` says what it does with the mutants they name:
+
+- `skip` leaves them out of the run, so they are not built or tested. That is the default for
+  `make mutants-diff`, and so for CI: those mutants are the slowest, since a survivor runs every
+  test and a hang runs until the time limit.
+- `check` runs them, then leaves them out of `unexplained.txt`, `unexplained-timeout.txt` and the
+  exit status. It also lists the mutants that were caught although a `mutants-equivalent` comment
+  names them. That happens where a mutant is only equivalent on some targets, as with the vector
+  code, and otherwise means the comment should go. It is the default for `make mutants` and
+  `make mutants-python`.
+
+Nothing checks a comment under `skip`, so after writing one, run its mutants with
+`MUTANTS_COMMENTS=check` to confirm that they survive or hang as it says:
+
+```bash
+MUTANTS_COMMENTS=check make mutants-diff
+make mutants ARGS="-F 'in take_value_skip'"         # `check` is the default without --diff
+```
 
 ## Conventions
 

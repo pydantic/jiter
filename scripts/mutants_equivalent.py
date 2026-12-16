@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Take the mutants that a comment accounts for out of a cargo-mutants result.
+"""Take the mutants that a comment accounts for out of a cargo-mutants run, or out of its result.
+
+`scripts/mutants.py` does both through this module. Run as a script it judges a result again,
+for after a comment was added or changed.
 
 Two kinds of mutant are no gap in the tests, and the line one lands on says so in a comment,
 which names the mutation and gives the reason:
@@ -43,7 +46,19 @@ def main(argv: list[str]) -> int:
     if len(argv) != 2:
         print(__doc__, file=sys.stderr)
         return 1
-    out_dir = Path(argv[1])
+    return judge_run(Path(argv[1]))
+
+
+def judge_run(out_dir: Path) -> int:
+    """Write the mutants of a run that no comment accounts for to `unexplained.txt` and
+    `unexplained-timeout.txt`, and print a summary.
+
+    Args:
+        out_dir: the `mutants.out` directory of the run.
+
+    Returns:
+        The exit status the run has without the mutants that are accounted for.
+    """
     try:
         missed = read_mutants(out_dir / 'missed.txt')
         caught = read_mutants(out_dir / 'caught.txt')
@@ -127,6 +142,37 @@ def judge(mutants: list[Mutant], marker: str) -> Judged:
             mutant
         )
     return judged
+
+
+def exclusions(sources: list[str]) -> list[str]:
+    """A regex for each mutation that a comment names, matching cargo-mutants' name for the mutant.
+
+    Args:
+        sources: Rust files, and directories to look for them in.
+    """
+    paths: list[Path] = []
+    for source in map(Path, sources):
+        if not source.exists():
+            raise ReadError(f'{source}: no such file or directory')
+        paths += sorted(source.rglob('*.rs')) if source.is_dir() else [source]
+    regexes = []
+    for path in map(Path.as_posix, paths):
+        for line, text in enumerate(source_lines(path), 1):
+            # a mutant is never on a line that is only a comment
+            if text.lstrip().startswith('//'):
+                continue
+            for marker in (EQUIVALENT, TIMEOUT):
+                regexes += [
+                    f'^{regex_escape(path)}:{line}:\\d+: .*{regex_escape(name)}'
+                    for name in names_at(path, line, marker)
+                ]
+    return regexes
+
+
+def regex_escape(text: str) -> str:
+    """Escape the characters that the regex syntax of Rust, which cargo-mutants uses, gives a
+    meaning to."""
+    return re.sub(r'[\\.+*?()|\[\]{}^$]', r'\\\g<0>', text)
 
 
 def read_mutants(path: Path) -> list[Mutant]:

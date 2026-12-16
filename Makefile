@@ -100,15 +100,19 @@ fuzz-serialize:
 
 .PHONY: mutants
 mutants:  ## mutate the whole of the jiter crate, pass extra arguments as ARGS="-f crates/jiter/src/value.rs"
-	scripts/mutants.sh $(ARGS)
+	scripts/mutants.py $(ARGS)
 
 .PHONY: mutants-diff
 mutants-diff:  ## mutate only the lines this branch changes against origin/main
-	scripts/mutants.sh --diff $(ARGS)
+	scripts/mutants.py --diff $(ARGS)
 
 .PHONY: mutants-python
 mutants-python:  ## mutate the code behind the Python package, judged by pytest
-	scripts/mutants.sh --python $(ARGS)
+	scripts/mutants.py --python $(ARGS)
+
+.PHONY: test-scripts
+test-scripts: .uv  ## test the scripts
+	uv run --no-project --with pytest pytest scripts
 
 .PHONY: all
 all: format lint test test-python
