@@ -1,6 +1,7 @@
 //! Serialization benchmarks, see the "Serialization" section of `README.md` in this directory.
 //!
-//! Every benchmark is named `ser_<payload>_<implementation>`. The payloads come in two groups:
+//! Every benchmark is named `ser_<payload>_<implementation>`, or `ser_<payload>_string_<implementation>`
+//! where the JSON is returned as a `String`. The payloads come in two groups:
 //!
 //! * the nativejson-benchmark documents, serialized from typed structs (`ser_twitter_struct_*`)
 //!   and from a parsed [`JsonValue`] (`ser_twitter_value_*`), each into a fresh `Vec`
@@ -39,6 +40,23 @@ fn bench_to_vec<T: Serialize>(c: &mut Criterion, payload: &str, value: &T) {
     if !skip_under_codspeed() {
         c.bench_function(&format!("ser_{payload}_serde"), |bench| {
             bench.iter(|| black_box(serde_json::to_vec(black_box(value)).unwrap()));
+        });
+    }
+}
+
+/// As [`bench_to_vec`], for JSON returned as a `String`.
+fn bench_to_string<T: Serialize>(c: &mut Criterion, payload: &str, value: &T) {
+    assert_eq!(
+        jiter::serde::to_string(value).unwrap(),
+        serde_json::to_string(value).unwrap(),
+        "{payload}: jiter and serde_json differ"
+    );
+    c.bench_function(&format!("ser_{payload}_string_jiter"), |bench| {
+        bench.iter(|| black_box(jiter::serde::to_string(black_box(value)).unwrap()));
+    });
+    if !skip_under_codspeed() {
+        c.bench_function(&format!("ser_{payload}_string_serde"), |bench| {
+            bench.iter(|| black_box(serde_json::to_string(black_box(value)).unwrap()));
         });
     }
 }
@@ -127,6 +145,10 @@ fn document<T: Serialize + DeserializeOwned + PartialEq>(c: &mut Criterion, name
     let round_trip: T = serde_json::from_slice(&serde_json::to_vec(&typed).unwrap()).unwrap();
     assert!(typed == round_trip, "{name}: typed model does not round trip");
     bench_to_vec(c, &format!("{name}_struct"), &typed);
+    // CodSpeed measures this for twitter alone, the document with text that is not ASCII
+    if name == "twitter" || !skip_under_codspeed() {
+        bench_to_string(c, &format!("{name}_struct"), &typed);
+    }
 
     let value = JsonValue::parse(&json_data, false).unwrap();
     assert_eq!(

@@ -56,9 +56,9 @@ pin moves every `json_cases_*` number at once, independently of anything jiter d
 cargo bench -p jiter -F serde --bench serialize
 ```
 
-Every benchmark is named `ser_<payload>_<implementation>`, and the payloads come in two groups.
+Every benchmark is named `ser_<payload>_<implementation>`, or `ser_<payload>_string_<implementation>` where the JSON is returned as a `String`, and the payloads come in two groups.
 
-The first is the three [nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark) documents in `data/`, the same ones [json-benchmark](https://github.com/serde-rs/json-benchmark), sonic-rs and simd-json report serialization numbers for. Each is serialized twice into a new `Vec`: from the typed structs in `payloads.rs` (`ser_twitter_struct_*`), and from a parsed `JsonValue` (`ser_twitter_value_*`). `twitter` is mostly strings, a good share of them non-ASCII, `citm_catalog` is mostly object keys and small integers, and `canada` is almost nothing but floats.
+The first is the three [nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark) documents in `data/`, the same ones [json-benchmark](https://github.com/serde-rs/json-benchmark), sonic-rs and simd-json report serialization numbers for. Each is serialized twice into a new `Vec`: from the typed structs in `payloads.rs` (`ser_twitter_struct_*`), and from a parsed `JsonValue` (`ser_twitter_value_*`). `twitter` is mostly strings, a good share of them non-ASCII, `citm_catalog` is mostly object keys and small integers, and `canada` is almost nothing but floats. The structs are also serialized to a `String` with `jiter::serde::to_string`, which CodSpeed measures for `twitter` alone, the document with text that is not ASCII.
 
 The second is `ser_micro_*`, synthetic payloads that each stress one part of a serializer, so that a change in a document benchmark can be traced to its cause:
 
