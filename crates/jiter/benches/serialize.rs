@@ -22,8 +22,8 @@ use serde::{Serialize, Serializer};
 use jiter::JsonValue;
 
 /// serde_json is the local comparison baseline; CodSpeed tracks jiter's own history, so the serde
-/// benchmarks are left out of it, as are the payloads given to [`bench_reuse_local`]. See `main.rs`
-/// for why this is a runtime check.
+/// benchmarks are left out of it, as are the payloads given to [`bench_reuse_local`] and
+/// [`bench_reuse_pretty_local`]. See `main.rs` for why this is a runtime check.
 fn skip_under_codspeed() -> bool {
     std::env::var_os("CODSPEED_ENV").is_some()
 }
@@ -145,6 +145,14 @@ fn bench_reuse_local<T: Serialize>(c: &mut Criterion, payload: &str, value: &T) 
     }
 }
 
+/// As [`bench_reuse_pretty`], for a payload whose indentation is written the same way as that of
+/// another one. It is measured locally and left out of CodSpeed.
+fn bench_reuse_pretty_local<T: Serialize>(c: &mut Criterion, payload: &str, value: &T) {
+    if !skip_under_codspeed() {
+        bench_reuse_pretty(c, payload, value);
+    }
+}
+
 /// Serializes a [`JsonValue`] through serde, so that serde_json can be measured on the same DOM
 /// as jiter. `serde_json::Value` would not do: this crate's dev-dependency on serde_json turns on
 /// `arbitrary_precision`, under which a `Value` holds its numbers as text and never formats them.
@@ -185,18 +193,28 @@ fn read_document(name: &str) -> Vec<u8> {
 
 /// Benchmark one of the nativejson-benchmark documents, both as the typed struct `T` and as a
 /// [`JsonValue`].
-fn document<T: Serialize + DeserializeOwned + PartialEq>(c: &mut Criterion, name: &str) {
+///
+/// # Arguments
+///
+/// - `c`: where the benchmarks are registered
+/// - `name`: the name of the document
+/// - `pretty_under_codspeed`: whether CodSpeed measures the document as indented JSON, which is
+///   always measured locally
+fn document<T: Serialize + DeserializeOwned + PartialEq>(c: &mut Criterion, name: &str, pretty_under_codspeed: bool) {
     let json_data = read_document(name);
 
     let typed: T = serde_json::from_slice(&json_data).unwrap();
     let round_trip: T = serde_json::from_slice(&serde_json::to_vec(&typed).unwrap()).unwrap();
     assert!(typed == round_trip, "{name}: typed model does not round trip");
+    let pretty = pretty_under_codspeed || !skip_under_codspeed();
     bench_to_vec(c, &format!("{name}_struct"), &typed);
     // CodSpeed measures this for twitter alone, the document with text that is not ASCII
     if name == "twitter" || !skip_under_codspeed() {
         bench_to_string(c, &format!("{name}_struct"), &typed);
     }
-    bench_to_vec_pretty(c, &format!("{name}_struct"), &typed);
+    if pretty {
+        bench_to_vec_pretty(c, &format!("{name}_struct"), &typed);
+    }
 
     let value = JsonValue::parse(&json_data, false).unwrap();
     assert_eq!(
@@ -213,6 +231,9 @@ fn document<T: Serialize + DeserializeOwned + PartialEq>(c: &mut Criterion, name
         });
     }
 
+    if !pretty {
+        return;
+    }
     assert_eq!(
         value.to_json_pretty(2),
         serde_json::to_vec_pretty(&SerdeJsonValue(&value)).unwrap(),
@@ -229,9 +250,9 @@ fn document<T: Serialize + DeserializeOwned + PartialEq>(c: &mut Criterion, name
 }
 
 fn documents(c: &mut Criterion) {
-    document::<payloads::twitter::Twitter>(c, "twitter");
-    document::<payloads::citm_catalog::CitmCatalog>(c, "citm_catalog");
-    document::<payloads::canada::Canada>(c, "canada");
+    document::<payloads::twitter::Twitter>(c, "twitter", true);
+    document::<payloads::citm_catalog::CitmCatalog>(c, "citm_catalog", true);
+    document::<payloads::canada::Canada>(c, "canada", false);
 }
 
 /// A small deterministic generator (SplitMix64), the payloads must be the same on every run.
@@ -355,7 +376,7 @@ fn micro_floats(c: &mut Criterion) {
 
     let short: Vec<f64> = (0..10_000).map(|_| rng.range(0, 100_000) as f64 / 100.0).collect();
     bench_reuse(c, "micro_floats_short", &short);
-    bench_reuse_pretty(c, "micro_floats_short", &short);
+    bench_reuse_pretty_local(c, "micro_floats_short", &short);
 
     let full: Vec<f64> = (0..5_000).map(|_| rng.unit() * 360.0 - 180.0).collect();
     bench_reuse(c, "micro_floats_full", &full);
@@ -379,7 +400,7 @@ fn micro_strings(c: &mut Criterion) {
         })
         .collect();
     bench_reuse(c, "micro_strings_short", &short);
-    bench_reuse_pretty(c, "micro_strings_short", &short);
+    bench_reuse_pretty_local(c, "micro_strings_short", &short);
 
     let medium: Vec<String> = (0..3_000)
         .map(|_| {
@@ -479,9 +500,7 @@ fn micro_structure(c: &mut Criterion) {
     let mut rng = Rng(4);
     let bools: Vec<bool> = (0..20_000).map(|_| rng.next() & 1 == 0).collect();
     bench_reuse_local(c, "micro_bools", &bools);
-    if !skip_under_codspeed() {
-        bench_reuse_pretty(c, "micro_bools", &bools);
-    }
+    bench_reuse_pretty_local(c, "micro_bools", &bools);
 
     bench_reuse_local(c, "micro_nulls", &vec![(); 20_000]);
 
@@ -557,7 +576,7 @@ fn micro_structure(c: &mut Criterion) {
         })
         .collect();
     bench_reuse(c, "micro_map_string_keys", &string_keys);
-    bench_reuse_pretty(c, "micro_map_string_keys", &string_keys);
+    bench_reuse_pretty_local(c, "micro_map_string_keys", &string_keys);
 
     let int_keys: BTreeMap<u32, u32> = (0..5_000)
         .map(|_| (rng.next() as u32, rng.next() as u32 % 1000))
@@ -576,7 +595,7 @@ fn micro_structure(c: &mut Criterion) {
         })
         .collect();
     bench_reuse(c, "micro_enums", &shapes);
-    bench_reuse_pretty(c, "micro_enums", &shapes);
+    bench_reuse_pretty_local(c, "micro_enums", &shapes);
 }
 
 criterion_group!(
