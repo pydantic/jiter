@@ -11,6 +11,10 @@
 /// [`new`](JsonWriter::new) gives a writer of compact JSON, [`pretty`](JsonWriter::pretty) one
 /// of indented JSON.
 ///
+/// A writer writes a few bytes ahead of the JSON. A `Vec` with spare capacity for the JSON and
+/// [`ROOM`](JsonBuffer::ROOM) bytes more is not reallocated, one with capacity for the JSON
+/// alone is.
+///
 /// ```
 /// use jiter::JsonWriter;
 ///
@@ -474,7 +478,17 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
     #[inline(always)]
     fn string(&mut self, src: &[u8], end: u8) {
         let len = src.len();
-        let dst = self.spare(len + 3);
+        let after = self.pos + len + 3;
+        // mutants-equivalent: `> with >=` grows a byte before it has to
+        if after > self.buf.len() {
+            // mutants-equivalent: `> with ==`, `> with <`, `> with >=` either writes the same string
+            if len > B::MAX_STEP {
+                self.pos = string_long(self.buf, self.pos, src, end);
+                return;
+            }
+            grow(self.buf, after);
+        }
+        let dst = &mut self.buf[self.pos..after];
         dst[0] = b'"';
         let (body, after) = dst[1..].split_at_mut(len);
         if let Some(unescaped) = copy_unescaped(body, src) {
@@ -654,12 +668,27 @@ pub trait JsonBuffer: std::ops::DerefMut<Target = [u8]> {
     /// The room a new writer is given, which is more than a number takes.
     const ROOM: usize = 64;
 
+    /// The most the buffer is made longer by at a time, beyond what a write needs. Up to this
+    /// the length doubles.
+    ///
+    /// New bytes are zeroed and then written, and a step that fits in the cache is written while
+    /// it is still there. With a limit [`extend_zeroed`](Self::extend_zeroed) is called for each
+    /// step, so it has to allocate ahead of the length it is given, as `Vec::resize` does.
+    const MAX_STEP: usize = usize::MAX;
+
     /// Make the buffer `len` bytes long with zeros in the bytes that are new. `len` is more than
     /// its length. Panics or aborts if the memory cannot be allocated.
     fn extend_zeroed(&mut self, len: usize);
 
     /// Make the buffer `len` bytes long, which is no more than its length.
     fn truncate(&mut self, len: usize);
+
+    /// The length the buffer can be given without allocating, if it is known. The buffer is not
+    /// made longer than this while what is written fits.
+    fn capacity(&self) -> usize {
+        // mutants-equivalent: `with 0`, `with 1` only when the buffer allocates
+        self.len()
+    }
 
     /// Make the buffer longer by [`ROOM`](Self::ROOM) zeros or more. Every writer calls this
     /// when it is created, so that one which writes a single number or a short string never has
@@ -671,6 +700,9 @@ pub trait JsonBuffer: std::ops::DerefMut<Target = [u8]> {
 }
 
 impl JsonBuffer for Vec<u8> {
+    // mutants-equivalent: `* with +` only how fast the vec grows
+    const MAX_STEP: usize = 8 * 1024;
+
     fn extend_zeroed(&mut self, len: usize) {
         // mutants-timeout: `extend_zeroed with ()` `put` never finds room
         self.resize(len, 0);
@@ -678,6 +710,10 @@ impl JsonBuffer for Vec<u8> {
 
     fn truncate(&mut self, len: usize) {
         Vec::truncate(self, len);
+    }
+
+    fn capacity(&self) -> usize {
+        Vec::capacity(self)
     }
 
     #[inline]
@@ -758,9 +794,14 @@ fn newline_deep<B: JsonBuffer>(buf: &mut B, pos: usize, len: usize) -> usize {
 #[cold]
 #[inline(never)]
 fn grow<B: JsonBuffer>(buf: &mut B, len: usize) {
-    // mutants-equivalent: `* with +`, `* with /` only how fast the buffer grows
     // mutants-timeout: `grow with ()` `put` never finds room
-    let len = len.max(buf.len() * 2).max(B::MIN_LEN);
+    let current = buf.len();
+    // mutants-equivalent: `+ with -` only how fast the buffer grows
+    // mutants-timeout: `+ with *` the buffer is made thousands of times too long
+    let ahead = len.max(current + current.min(B::MAX_STEP)).max(B::MIN_LEN);
+    let capacity = buf.capacity();
+    // an allocation that holds what is written is not left for the sake of the bytes ahead
+    let len = if len <= capacity { ahead.min(capacity) } else { ahead };
     buf.extend_zeroed(len);
 }
 
@@ -830,6 +871,36 @@ fn copy_unescaped(dst: &mut [u8], src: &[u8]) -> Option<usize> {
     }
 }
 
+/// Write the string `src` to `buf` at `pos`, a step of the buffer at a time, so that the buffer
+/// is not made longer by the whole of a long string and then written from its start.
+///
+/// Returns the position after the string, its closing quote and `end`.
+#[cold]
+#[inline(never)]
+fn string_long<B: JsonBuffer>(buf: &mut B, pos: usize, src: &[u8], end: u8) -> usize {
+    let mut copied = 0;
+    for piece in src.chunks(B::MAX_STEP) {
+        let start = pos + 1 + copied;
+        // with the closing quote and `end`, which follow the last piece
+        // mutants-timeout: `+ with *` the buffer is made thousands of times too long
+        let after = start + piece.len() + 2;
+        // mutants-equivalent: `> with >=` grows a byte before it has to
+        if after > buf.len() {
+            grow(buf, after);
+        }
+        if let Some(unescaped) = copy_unescaped(&mut buf[start..start + piece.len()], piece) {
+            buf[pos] = b'"';
+            return string_escaped(buf, pos, src, copied + unescaped, end);
+        }
+        copied += piece.len();
+    }
+    let close = pos + 1 + copied;
+    buf[pos] = b'"';
+    buf[close] = b'"';
+    buf[close + 1] = end;
+    close + 2
+}
+
 /// Finish writing the string `src` to `buf`, of which the opening quote, at `pos`, and the first
 /// `start` bytes have been written.
 ///
@@ -843,11 +914,10 @@ fn string_escaped<B: JsonBuffer>(buf: &mut B, pos: usize, src: &[u8], start: usi
     let mut pos = pos + 1 + start;
     let (chunks, rest) = src[start..].as_chunks::<8>();
     for chunk in chunks {
-        // mutants-equivalent: `< with <=`, `+ with *` grows sooner than it has to
-        // mutants-timeout: `< with >` the buffer doubles for every chunk
+        // mutants-equivalent: `< with <=` grows sooner than it has to
+        // mutants-timeout: `< with >` the buffer is made longer for every chunk
         if buf.len() < pos + CHUNK_MAX {
-            // mutants-equivalent: `+ with -`, `+ with *` `grow` at least doubles the buffer
-            grow(buf, pos + CHUNK_MAX + src.len());
+            grow(buf, pos + CHUNK_MAX);
         }
         let dst = &mut buf[pos..pos + CHUNK_MAX];
         if escape_mask(word(chunk)) == 0 {

@@ -500,6 +500,10 @@ fn micro_strings(c: &mut Criterion) {
         })
         .collect();
     bench_reuse_local(c, "micro_strings_non_ascii", &non_ascii);
+
+    // strings far longer than the buffer is, which is new and has to be made longer for each
+    let huge: Vec<String> = (0..8).map(|_| rng.text(ASCII_WORDS, 100_000)).collect();
+    bench_to_vec(c, "micro_strings_huge", &huge);
 }
 
 #[derive(Serialize)]
