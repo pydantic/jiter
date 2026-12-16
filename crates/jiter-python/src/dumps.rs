@@ -320,7 +320,11 @@ impl State<'_, '_> {
             }
         } else if let Some(text) = temporal_or_uuid_text(key)? {
             writer.write_key(&text);
-        } else if members < MAX_DEPTH && key.is_instance(enum_type(py)?)? {
+        } else if key.is_instance(enum_type(py)?)? {
+            if members == MAX_DEPTH {
+                let msg = format!("a dict key is an enum member more than {MAX_DEPTH} enums deep");
+                return Err(PyRecursionError::new_err(msg));
+            }
             let member = key.getattr(pyo3::intern!(py, "value"))?;
             self.write_key(&member, writer, members + 1)?;
         } else {
@@ -478,11 +482,13 @@ fn push_time(text: &mut String, time: &Bound<'_, PyAny>, datetime: Option<&Bound
     if offset.is_none() {
         return Ok(());
     }
-    // the offset is a `timedelta` of less than a day, rounded here to a whole second
+    // the offset is a `timedelta` of less than a day, rounded here to a whole second with a half
+    // going away from zero
     let days: i64 = offset.getattr(pyo3::intern!(py, "days"))?.extract()?;
     let seconds: i64 = offset.getattr(pyo3::intern!(py, "seconds"))?.extract()?;
     let microseconds: i64 = offset.getattr(pyo3::intern!(py, "microseconds"))?.extract()?;
-    let seconds = days * 86_400 + seconds + i64::from(microseconds >= 500_000);
+    let total = (days * 86_400 + seconds) * 1_000_000 + microseconds;
+    let seconds = total.signum() * ((total.abs() + 500_000) / 1_000_000);
     if seconds == 0 {
         text.push('Z');
     } else {

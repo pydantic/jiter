@@ -865,6 +865,23 @@ class Midnight(datetime):
             datetime(2024, 1, 2, tzinfo=timezone(timedelta(minutes=30, seconds=29))),
             b'"2024-01-02T00:00:00+00:30"',
         ),
+        # an offset is rounded to a whole second, then its seconds are dropped
+        (
+            datetime(2024, 1, 2, tzinfo=timezone(timedelta(minutes=59, seconds=59.5))),
+            b'"2024-01-02T00:00:00+01:00"',
+        ),
+        (
+            datetime(2024, 1, 2, tzinfo=timezone(timedelta(seconds=0.4))),
+            b'"2024-01-02T00:00:00Z"',
+        ),
+        (
+            datetime(2024, 1, 2, tzinfo=timezone(-timedelta(seconds=0.5))),
+            b'"2024-01-02T00:00:00-00:00"',
+        ),
+        (
+            datetime(2024, 1, 2, tzinfo=timezone(-timedelta(minutes=1, seconds=30))),
+            b'"2024-01-02T00:00:00-00:01"',
+        ),
         (datetime(2024, 1, 2, tzinfo=NoOffset()), b'"2024-01-02T00:00:00"'),
         (datetime(1, 1, 1), b'"0001-01-01T00:00:00"'),  # noqa: DTZ001
         (Midnight(2024, 1, 2), b'"2024-01-02T00:00:00"'),
@@ -908,6 +925,20 @@ def test_to_json_other_types_as_keys():
     )
     with pytest.raises(TypeError, match='^keys must be .* or Enum, not tuple$'):
         jiter.to_json({Color.SHADES: 1})
+
+
+def test_to_json_enum_key_depth():
+    def chain(length: int) -> Any:
+        member: Any = 'a'
+        for _ in range(length):
+            member = enum.Enum('Link', {'A': member}).A  # type: ignore[attr-defined]
+        return member
+
+    assert jiter.to_json({chain(200): 1}) == b'{"a":1}'
+    with pytest.raises(
+        RecursionError, match='^a dict key is an enum member more than 200 enums deep$'
+    ):
+        jiter.to_json({chain(201): 1})
 
 
 @dataclass

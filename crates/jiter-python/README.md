@@ -49,7 +49,12 @@ loads = from_json
 
 
 def to_json(
-    value: Any, /, *, indent: int | None = None, allow_inf_nan: bool = True
+    value: Any,
+    /,
+    *,
+    indent: int | None = None,
+    allow_inf_nan: bool = True,
+    fallback: Callable[[Any], Any] | None = None,
 ) -> bytes:
     """
     Serialize a Python object to JSON bytes.
@@ -57,7 +62,17 @@ def to_json(
     `None`, `bool`, `int`, `float`, `str`, `list`, `tuple` and `dict` are supported, along with their subclasses.
     `Decimal` and `LosslessFloat` are written as JSON numbers with every digit kept.
     A non-finite `Decimal` or `LosslessFloat` is treated as a non-finite float.
-    Dict keys may be `str`, `int`, `float`, `bool` or `None`, and are written as strings.
+
+    These are written as `pydantic_core.to_json` writes them:
+
+    * `datetime`, `date` and `time` as ISO 8601 strings, such as `"2024-01-02T03:04:05.000006+01:00"`.
+      Microseconds are left out when they are zero, and an offset of zero from UTC is `Z`.
+    * `UUID` as a string of lower case hex with hyphens.
+    * An `Enum` member as its `value`.
+    * An instance of a dataclass as an object of its fields.
+
+    Dict keys may be `str`, `int`, `float`, `bool`, `None`, `datetime`, `date`, `time`, `UUID` or an `Enum`
+    member whose value is one of those, and are written as strings.
 
     Arguments:
         value: The object to serialize
@@ -65,16 +80,19 @@ def to_json(
             with no whitespace.
         allow_inf_nan: Whether to write non-finite floats as `NaN`, `Infinity` and `-Infinity`, which
             `from_json` reads by default. If False they raise `ValueError`. Defaults to True.
+        fallback: Called with a value whose type is not supported. What it returns is written in place of
+            the value, and may itself hold values that need `fallback`. It is not called for dict keys.
 
     Returns:
         The JSON document, encoded as UTF-8. Non-ASCII characters are not escaped.
 
     Raises:
-        TypeError: if a value or dict key has an unsupported type
+        TypeError: if a value has an unsupported type and there is no `fallback`, or a dict key has one
         ValueError: if a float or `Decimal` is non-finite and `allow_inf_nan` is False, or if a `Decimal` is
             a NaN other than `Decimal('NaN')`, such as `Decimal('sNaN')` or `Decimal('-NaN')`
         UnicodeEncodeError: if a `str` value or dict key contains a lone surrogate
-        RecursionError: if containers are nested more than 200 deep, which includes circular references
+        RecursionError: if containers are nested more than 200 deep, which includes circular references and a
+            `fallback` that never returns a supported type
         RuntimeError: if a dict changes size or keys while it is being serialized
         OverflowError: if `indent` is negative
         MemoryError: if `indent` is too large to allocate
