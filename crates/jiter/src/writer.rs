@@ -240,6 +240,7 @@ impl<'a, F: JsonFormat> JsonWriter<'a, F> {
         if integral {
             self.integral_float(integer);
         } else if let Some(scaled) = short_decimal(value) {
+            // mutants-equivalent: `< with <=` `short_decimal` takes neither zero
             self.decimal(value < 0.0, scaled);
         } else {
             self.float(value, value.is_finite(), b',');
@@ -500,6 +501,7 @@ impl<'a, F: JsonFormat> JsonWriter<'a, F> {
             // at most seven digits, `short_decimal` takes nothing as large as 10^7
             up_to_eight_digits(integer)
         };
+        // mutants-equivalent: `| with ^` the bytes above the digits are zero
         let word = word | (u64::from(b'.') << (integer_len * 8));
         dst[sign..sign + 8].copy_from_slice(&word.to_le_bytes());
         let point = sign + integer_len;
@@ -614,11 +616,16 @@ mod sealed {
     clippy::needless_bitwise_bool
 )]
 fn short_decimal(value: f64) -> Option<u64> {
+    // mutants-equivalent: `with None` the general algorithm writes the same digits
     let size = value.abs();
+    // mutants-equivalent: `* with +`, `* with /`, `+ with *`, `+ with -` another number either fails
+    // the test below or is the same decimal
     let scaled = (size * DECIMAL_SCALE as f64 + 0.5) as u64;
     // the division is exact arithmetic rounded once, as parsing the decimal is
+    // mutants-equivalent: `/ with %`, `/ with *` gives a whole number, which `size` is not
     let exact = scaled as f64 / DECIMAL_SCALE as f64 == size;
     // one test rather than three, whether a float is a short decimal is not always predictable
+    // mutants-equivalent: `< with ==`, `< with <=` 10^7 is written as an integral float
     (exact & (size >= 1e-5) & (size < 1e7)).then_some(scaled)
 }
 
@@ -819,8 +826,10 @@ fn word(bytes: &[u8; 8]) -> u64 {
 #[inline(always)]
 fn four_digits(n: u32) -> u32 {
     let hundreds = (n * 5243) >> 19;
+    // mutants-equivalent: `| with ^` the two sides share no bits
     let twos = hundreds | ((n - hundreds * 100) << 16);
     let tens = ((twos * 103) >> 10) & 0x000f_000f;
+    // mutants-equivalent: `| with ^` the two sides share no bits
     tens | ((twos - tens * 10) << 8)
 }
 
