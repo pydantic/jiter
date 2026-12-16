@@ -6,12 +6,15 @@ import math
 import struct
 import sys
 import threading
+import uuid
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import InitVar, dataclass, field
+from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
 from decimal import Decimal
 from math import inf
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import jiter
 import pytest
@@ -769,7 +772,11 @@ def test_to_json_inf_nan_disallowed(value: Any, repr_: str):
         (object(), TypeError, 'Object of type object is not JSON serializable'),
         ([1, {2, 3}], TypeError, 'Object of type set is not JSON serializable'),
         ({'a': b'x'}, TypeError, 'Object of type bytes is not JSON serializable'),
-        ({(1,): 1}, TypeError, 'keys must be str, int, float, bool or None, not tuple'),
+        (
+            {(1,): 1},
+            TypeError,
+            'keys must be str, int, float, bool, None, datetime, date, time, UUID or Enum, not tuple',
+        ),
         (Decimal('sNaN'), ValueError, '"sNaN" is not a JSON number'),
         (Decimal('-NaN'), ValueError, '"-NaN" is not a JSON number'),
         ({'\ud800': 1}, UnicodeEncodeError, 'surrogates not allowed'),
@@ -815,3 +822,197 @@ def test_to_json_recursion():
     circular.append(circular)
     with pytest.raises(RecursionError, match='nested more than 200 deep'):
         jiter.to_json(circular)
+
+
+class Color(enum.Enum):
+    RED = 'red'
+    DEPTH = 3
+    SHADES = ('light', 'dark')
+
+
+class Size(enum.IntEnum):
+    SMALL = 1
+
+
+class Nested(enum.Enum):
+    COLOR = Color.RED
+
+
+class NoOffset(tzinfo):
+    def utcoffset(self, dt: datetime | None) -> timedelta | None:
+        return None
+
+
+class Midnight(datetime):
+    pass
+
+
+@pytest.mark.parametrize(
+    'value,expected',
+    [
+        (datetime(2024, 1, 2, 3, 4, 5), b'"2024-01-02T03:04:05"'),  # noqa: DTZ001
+        (datetime(2024, 1, 2, 3, 4, 5, 123), b'"2024-01-02T03:04:05.000123"'),  # noqa: DTZ001
+        (datetime(2024, 1, 2, 3, 4, 5, tzinfo=UTC), b'"2024-01-02T03:04:05Z"'),
+        (
+            datetime(2024, 1, 2, 3, 4, 5, 600_000, tzinfo=timezone(timedelta(hours=1))),
+            b'"2024-01-02T03:04:05.600000+01:00"',
+        ),
+        (
+            datetime(2024, 1, 2, tzinfo=timezone(-timedelta(hours=5, minutes=30))),
+            b'"2024-01-02T00:00:00-05:30"',
+        ),
+        (
+            datetime(2024, 1, 2, tzinfo=timezone(timedelta(minutes=30, seconds=29))),
+            b'"2024-01-02T00:00:00+00:30"',
+        ),
+        (datetime(2024, 1, 2, tzinfo=NoOffset()), b'"2024-01-02T00:00:00"'),
+        (datetime(1, 1, 1), b'"0001-01-01T00:00:00"'),  # noqa: DTZ001
+        (Midnight(2024, 1, 2), b'"2024-01-02T00:00:00"'),
+        (date(2024, 12, 31), b'"2024-12-31"'),
+        (date(1, 2, 3), b'"0001-02-03"'),
+        (time(23, 59), b'"23:59:00"'),
+        (time(1, 2, 3, 4), b'"01:02:03.000004"'),
+        (time(1, 2, 3, tzinfo=UTC), b'"01:02:03Z"'),
+        (time(1, 2, 3, tzinfo=timezone(-timedelta(hours=8))), b'"01:02:03-08:00"'),
+        (uuid.UUID(int=5), b'"00000000-0000-0000-0000-000000000005"'),
+        (
+            uuid.UUID('12345678-9ABC-def0-1234-56789abcdef0'),
+            b'"12345678-9abc-def0-1234-56789abcdef0"',
+        ),
+        (Color.RED, b'"red"'),
+        (Color.DEPTH, b'3'),
+        (Color.SHADES, b'["light","dark"]'),
+        (Size.SMALL, b'1'),
+        (Nested.COLOR, b'"red"'),
+        ([Color.RED, date(2024, 1, 2)], b'["red","2024-01-02"]'),
+    ],
+)
+def test_to_json_other_types(value: Any, expected: bytes):
+    assert jiter.to_json(value) == expected
+
+
+def test_to_json_other_types_as_keys():
+    value = {
+        date(2020, 1, 1): 1,
+        datetime(2020, 1, 1, tzinfo=UTC): 2,
+        time(1): 3,
+        uuid.UUID(int=1): 4,
+        Color.RED: 5,
+        Color.DEPTH: 6,
+        Size.SMALL: 7,
+        Nested.COLOR: 8,
+    }
+    assert jiter.to_json(value) == (
+        b'{"2020-01-01":1,"2020-01-01T00:00:00Z":2,"01:00:00":3,'
+        b'"00000000-0000-0000-0000-000000000001":4,"red":5,"3":6,"1":7,"red":8}'
+    )
+    with pytest.raises(TypeError, match='^keys must be .* or Enum, not tuple$'):
+        jiter.to_json({Color.SHADES: 1})
+
+
+@dataclass
+class Point:
+    x: int
+    y: float
+    count: ClassVar[int] = 0
+    scale: InitVar[int] = 1
+    tags: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Line:
+    start: Point
+    end: Point
+    color: Color = Color.RED
+
+
+@dataclass
+class Rows(list):  # type: ignore[type-arg]
+    name: str = 'rows'
+
+
+def test_to_json_dataclass():
+    assert jiter.to_json(Point(1, 2.5, tags=['a'])) == b'{"x":1,"y":2.5,"tags":["a"]}'
+    line = Line(Point(0, 0.5), Point(1, 1.5))
+    assert jiter.to_json(line) == (
+        b'{"start":{"x":0,"y":0.5,"tags":[]},"end":{"x":1,"y":1.5,"tags":[]},"color":"red"}'
+    )
+    assert jiter.to_json([Point(1, 2.5)], indent=2) == (
+        b'[\n  {\n    "x": 1,\n    "y": 2.5,\n    "tags": []\n  }\n]'
+    )
+    # fields come before the type a dataclass inherits from
+    rows = Rows()
+    rows.append(1)
+    assert jiter.to_json(rows) == b'{"name":"rows"}'
+
+
+def test_to_json_dataclass_class_not_instance():
+    with pytest.raises(
+        TypeError, match='^Object of type type is not JSON serializable$'
+    ):
+        jiter.to_json(Point)
+    with pytest.raises(
+        TypeError, match='^Object of type EnumType is not JSON serializable$'
+    ):
+        jiter.to_json(Color)
+
+
+def test_to_json_dataclass_missing_field():
+    point = Point(1, 2.5)
+    del point.y
+    with pytest.raises(AttributeError, match="'Point' object has no attribute 'y'"):
+        jiter.to_json(point)
+
+
+def test_to_json_dataclass_circular():
+    @dataclass
+    class Node:
+        next: Any = None
+
+    node = Node()
+    node.next = node
+    with pytest.raises(RecursionError, match='nested more than 200 deep'):
+        jiter.to_json(node)
+
+
+def test_to_json_fallback():
+    def fallback(value: Any) -> Any:
+        if isinstance(value, set):
+            return sorted(value)
+        elif isinstance(value, bytes):
+            return value.decode()
+        elif isinstance(value, complex):
+            return Point(int(value.real), value.imag)
+        raise TypeError(f'cannot serialize {type(value).__name__}')
+
+    assert (
+        jiter.to_json({'a': {2, 1}, 'b': b'x'}, fallback=fallback)
+        == b'{"a":[1,2],"b":"x"}'
+    )
+    assert jiter.to_json([1 + 2j], fallback=fallback) == b'[{"x":1,"y":2.0,"tags":[]}]'
+    assert jiter.dumps(b'x', fallback=fallback) == b'"x"'
+    with pytest.raises(TypeError, match='^cannot serialize object$'):
+        jiter.to_json([object()], fallback=fallback)
+    # supported types do not reach it
+    assert jiter.to_json([1, 'a', Color.RED, date(2024, 1, 2)], fallback=fallback) == (
+        b'[1,"a","red","2024-01-02"]'
+    )
+
+
+def test_to_json_fallback_not_used_for_keys():
+    with pytest.raises(TypeError, match='^keys must be .*, not bytes$'):
+        jiter.to_json({b'x': 1}, fallback=lambda value: value.decode())
+
+
+def test_to_json_fallback_never_supported():
+    with pytest.raises(RecursionError, match='nested more than 200 deep'):
+        jiter.to_json(object(), fallback=lambda value: value)
+
+
+def test_to_json_fallback_none():
+    with pytest.raises(
+        TypeError, match='^Object of type set is not JSON serializable$'
+    ):
+        jiter.to_json({1}, fallback=None)
+    with pytest.raises(TypeError, match="'int' object is not callable"):
+        jiter.to_json({1}, fallback=1)

@@ -60,14 +60,15 @@ mod jiter_python {
             .map_err(|e| map_json_error(json_data, &e))
     }
 
-    #[pyfunction(signature = (value, /, *, indent=None, allow_inf_nan=true))]
+    #[pyfunction(signature = (value, /, *, indent=None, allow_inf_nan=true, fallback=None))]
     pub fn to_json<'py>(
         py: Python<'py>,
         value: &Bound<'py, PyAny>,
         indent: Option<usize>,
         allow_inf_nan: bool,
+        fallback: Option<&Bound<'py, PyAny>>,
     ) -> Result<Bound<'py, PyBytes>, PyErr> {
-        crate::dumps::to_json(py, value, indent, allow_inf_nan)
+        crate::dumps::to_json(py, value, indent, allow_inf_nan, fallback)
     }
 
     #[pyfunction]

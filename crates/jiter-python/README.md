@@ -139,6 +139,49 @@ parsed_data = jiter.from_json(json_data, float_mode='lossless-float')
 print(jiter.to_json(parsed_data))  # Output: b'[1.000000000000000000000000000001]'
 ```
 
+`datetime`, `date`, `time`, `UUID`, `Enum` members and dataclasses are written as `pydantic_core.to_json` writes
+them, and `fallback=` is called with a value of any other type, to give one to write in its place:
+
+```python
+import dataclasses
+import datetime
+import enum
+import uuid
+
+import jiter
+
+
+class Status(enum.Enum):
+    ACTIVE = 'active'
+
+
+@dataclasses.dataclass
+class User:
+    id: uuid.UUID
+    status: Status
+    created: datetime.datetime
+    groups: set[str]
+
+
+user = User(
+    id=uuid.UUID(int=1),
+    status=Status.ACTIVE,
+    created=datetime.datetime(2024, 1, 2, 3, 4, 5, tzinfo=datetime.timezone.utc),
+    groups={'admin'},
+)
+print(jiter.to_json(user, indent=2, fallback=sorted).decode())
+"""
+{
+  "id": "00000000-0000-0000-0000-000000000001",
+  "status": "active",
+  "created": "2024-01-02T03:04:05Z",
+  "groups": [
+    "admin"
+  ]
+}
+"""
+```
+
 ### Handling Partial JSON
 
 Incomplete JSON objects can be parsed using the `partial_mode=` parameter.
