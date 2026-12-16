@@ -36,6 +36,11 @@ classifiers = [
 ]
 dynamic = ["version"]
 
+[project.urls]
+Homepage = "https://pydantic.dev/docs/jiter/"
+Documentation = "https://pydantic.dev/docs/jiter/"
+Source = "https://github.com/pydantic/jiter"
+
 [tool.maturin]
 module-name = "jiter"
 bindings = "pyo3"
