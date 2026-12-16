@@ -1,11 +1,14 @@
-use std::fmt::Write;
+use std::rc::Rc;
 
 use pyo3::PyTypeInfo;
 use pyo3::exceptions::{PyMemoryError, PyRecursionError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::sync::critical_section::with_critical_section;
-use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
+use pyo3::types::{
+    PyBool, PyBytes, PyDate, PyDateAccess, PyDateTime, PyDelta, PyDeltaAccess, PyDict, PyFloat, PyInt, PyList,
+    PyString, PyTime, PyTimeAccess, PyTuple, PyType, PyTzInfoAccess,
+};
 
 use jiter::{JsonFormat, JsonWriter, LosslessFloat};
 
@@ -36,6 +39,7 @@ pub fn to_json<'py>(
         allow_inf_nan,
         fallback,
         depth: 0,
+        classes: Vec::new(),
     };
     let mut buf = BytesBuffer::new(py)?;
     if let Some(indent) = indent {
@@ -58,9 +62,30 @@ struct State<'a, 'py> {
     allow_inf_nan: bool,
     fallback: Option<&'a Bound<'py, PyAny>>,
     depth: usize,
+    /// The classes seen so far whose instances are not of a type looked for by its pointer.
+    classes: Vec<Class<'py>>,
 }
 
-impl State<'_, '_> {
+/// What is known about a class once one instance of it has been written.
+struct Class<'py> {
+    /// Kept so that the pointer it is found by is not that of another class.
+    class: Bound<'py, PyType>,
+    kind: Kind<'py>,
+}
+
+#[derive(Clone)]
+enum Kind<'py> {
+    Dataclass {
+        /// The names of the fields that `dataclasses.fields` gives.
+        fields: Rc<[Bound<'py, PyString>]>,
+        /// Whether instances have a `__dict__`, which one with `__slots__` does not.
+        has_dict: bool,
+    },
+    Enum,
+    Other,
+}
+
+impl<'py> State<'_, 'py> {
     fn enter(&mut self) -> Result<(), PyErr> {
         if self.depth == MAX_DEPTH {
             return Err(PyRecursionError::new_err(format!(
@@ -122,7 +147,7 @@ impl State<'_, '_> {
         }
     }
 
-    fn write<F: JsonFormat>(&mut self, value: &Bound<'_, PyAny>, writer: &mut Writer<'_, '_, F>) -> Result<(), PyErr> {
+    fn write<F: JsonFormat>(&mut self, value: &Bound<'py, PyAny>, writer: &mut Writer<'_, '_, F>) -> Result<(), PyErr> {
         let py = value.py();
         let ob_type = value.get_type_ptr();
         if ob_type == PyString::type_object_raw(py) {
@@ -174,28 +199,35 @@ impl State<'_, '_> {
     #[inline(never)]
     fn write_other<F: JsonFormat>(
         &mut self,
-        value: &Bound<'_, PyAny>,
+        value: &Bound<'py, PyAny>,
         writer: &mut Writer<'_, '_, F>,
     ) -> Result<(), PyErr> {
         let py = value.py();
-        let ob_type = value.get_type_ptr();
-        let exactly = |ty: &Bound<'_, PyType>| ob_type == ty.as_type_ptr();
-        if exactly(decimal_type(py)?) {
-            self.write_number(&decimal_str(value)?, writer)?;
-        } else if exactly(datetime_type(py)?) {
-            writer.write_str(&datetime_text(value)?);
-        } else if exactly(date_type(py)?) {
-            writer.write_str(&date_text(value)?);
-        } else if exactly(time_type(py)?) {
-            writer.write_str(&time_text(value)?);
-        } else if exactly(uuid_type(py)?) {
-            writer.write_str(&uuid_text(value)?);
-        } else if let Some(fields) = dataclass_fields(value)? {
-            self.write_dataclass(value, &fields, writer)?;
-        } else if value.is_instance(enum_type(py)?)? {
-            let member = value.getattr(pyo3::intern!(py, "value"))?;
-            self.write_in_place_of(&member, writer)?;
-        } else if let Ok(s) = value.cast::<PyString>() {
+        if value.get_type_ptr() == decimal_type(py)?.as_type_ptr() {
+            self.write_number(value.str()?.to_str()?, writer)?;
+        } else if let Some(text) = exact_text(value)? {
+            writer.write_str(text.as_str());
+        } else {
+            match self.kind(value)? {
+                Kind::Dataclass { fields, has_dict } => self.write_dataclass(value, &fields, has_dict, writer)?,
+                Kind::Enum => {
+                    let member = enum_value(value)?;
+                    self.write_in_place_of(&member, writer)?;
+                }
+                Kind::Other => self.write_subclass(value, writer)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Write an instance of a subclass of a supported type, or what `fallback` gives for `value`.
+    fn write_subclass<F: JsonFormat>(
+        &mut self,
+        value: &Bound<'py, PyAny>,
+        writer: &mut Writer<'_, '_, F>,
+    ) -> Result<(), PyErr> {
+        let py = value.py();
+        if let Ok(s) = value.cast::<PyString>() {
             writer.write_str(s.to_str()?);
         } else if let Ok(int) = value.cast::<PyInt>() {
             self.write_int(int, writer)?;
@@ -213,9 +245,9 @@ impl State<'_, '_> {
             let number = text.to_str()?.trim_matches([' ', '\t', '\n', '\r']);
             self.write_number(number, writer)?;
         } else if value.is_instance(decimal_type(py)?)? {
-            self.write_number(&decimal_str(value)?, writer)?;
-        } else if let Some(text) = temporal_or_uuid_text(value)? {
-            writer.write_str(&text);
+            self.write_number(decimal_str(value)?.to_str()?, writer)?;
+        } else if let Some(text) = subclass_text(value)? {
+            writer.write_str(text.as_str());
         } else if let Some(fallback) = self.fallback {
             let replacement = fallback.call1((value,))?;
             self.write_in_place_of(&replacement, writer)?;
@@ -232,7 +264,7 @@ impl State<'_, '_> {
     /// `RecursionError`.
     fn write_in_place_of<F: JsonFormat>(
         &mut self,
-        value: &Bound<'_, PyAny>,
+        value: &Bound<'py, PyAny>,
         writer: &mut Writer<'_, '_, F>,
     ) -> Result<(), PyErr> {
         self.enter()?;
@@ -241,24 +273,73 @@ impl State<'_, '_> {
         Ok(())
     }
 
-    /// Write a dataclass as an object of its fields, which are those `dataclasses.fields` gives.
+    /// Whether the class of `value` is a dataclass, an enum or neither, which is found once for a
+    /// class in a call of `to_json`.
+    fn kind(&mut self, value: &Bound<'py, PyAny>) -> Result<Kind<'py>, PyErr> {
+        let pointer = value.get_type_ptr();
+        if let Some(known) = self.classes.iter().find(|known| known.class.as_type_ptr() == pointer) {
+            return Ok(known.kind.clone());
+        }
+        let py = value.py();
+        let class = value.get_type();
+        let kind = if let Some(fields) = class.getattr_opt(pyo3::intern!(py, "__dataclass_fields__"))? {
+            let marker = field_marker(py)?;
+            let mut names = Vec::new();
+            for (name, field) in fields.cast_into::<PyDict>()? {
+                if field.getattr(pyo3::intern!(py, "_field_type"))?.is(marker) {
+                    names.push(name.cast_into::<PyString>()?);
+                }
+            }
+            Kind::Dataclass {
+                fields: Rc::from(names),
+                has_dict: value.hasattr(pyo3::intern!(py, "__dict__"))?,
+            }
+        } else if value.is_instance(enum_type(py)?)? {
+            Kind::Enum
+        } else {
+            Kind::Other
+        };
+        self.classes.push(Class {
+            class,
+            kind: kind.clone(),
+        });
+        Ok(kind)
+    }
+
+    /// Write an instance of a dataclass as an object of its fields.
+    ///
+    /// # Arguments
+    ///
+    /// * `value` - the instance
+    /// * `fields` - the names of its fields
+    /// * `has_dict` - whether to look for a field in the instance's `__dict__` first, which is
+    ///   quicker than finding it through the class
+    /// * `writer` - where to write it
     fn write_dataclass<F: JsonFormat>(
         &mut self,
-        value: &Bound<'_, PyAny>,
-        fields: &Bound<'_, PyDict>,
+        value: &Bound<'py, PyAny>,
+        fields: &[Bound<'py, PyString>],
+        has_dict: bool,
         writer: &mut Writer<'_, '_, F>,
     ) -> Result<(), PyErr> {
         let py = value.py();
-        let marker = field_marker(py)?;
-        // reading a field can run code, which must not find the dict of fields being iterated
-        let fields: Vec<_> = fields.iter().collect();
+        let dict = if has_dict {
+            let dict = value.getattr(pyo3::intern!(py, "__dict__"))?;
+            dict.cast_into_exact::<PyDict>().ok()
+        } else {
+            None
+        };
         self.enter()?;
         writer.start_object();
-        for (name, field) in fields {
-            if field.getattr(pyo3::intern!(py, "_field_type"))?.is(marker) {
-                let name = name.cast::<PyString>()?;
-                writer.write_key(name.to_str()?);
-                self.write(&value.getattr(name)?, writer)?;
+        for name in fields {
+            writer.write_key(name.to_str()?);
+            let field = match &dict {
+                Some(dict) => dict.get_item(name)?,
+                None => None,
+            };
+            match field {
+                Some(field) => self.write(&field, writer)?,
+                None => self.write(&value.getattr(name)?, writer)?,
             }
         }
         writer.end_object();
@@ -271,11 +352,11 @@ impl State<'_, '_> {
             writer.write_i64(i);
             Ok(())
         } else {
-            self.write_number(&int_repr(int)?, writer)
+            self.write_number(int_repr(int)?.to_str()?, writer)
         }
     }
 
-    fn write_seq<'py, F: JsonFormat>(
+    fn write_seq<F: JsonFormat>(
         &mut self,
         items: impl Iterator<Item = Bound<'py, PyAny>>,
         writer: &mut Writer<'_, '_, F>,
@@ -296,12 +377,12 @@ impl State<'_, '_> {
     ///
     /// * `key` - the key
     /// * `writer` - where to write it
-    /// * `members` - how many enums in a row `key` is the member of
+    /// * `depth` - how many enum members and values that `fallback` returned led to `key`
     fn write_key<F: JsonFormat>(
         &self,
         key: &Bound<'_, PyAny>,
         writer: &mut Writer<'_, '_, F>,
-        members: usize,
+        depth: usize,
     ) -> Result<(), PyErr> {
         let py = key.py();
         if let Ok(s) = key.cast::<PyString>() {
@@ -314,7 +395,7 @@ impl State<'_, '_> {
             if let Ok(i) = int.extract::<i64>() {
                 writer.write_key_i64(i);
             } else {
-                writer.write_key(&int_repr(int)?);
+                writer.write_key(int_repr(int)?.to_str()?);
             }
         } else if let Ok(float) = key.cast::<PyFloat>() {
             let float = float.value();
@@ -323,28 +404,34 @@ impl State<'_, '_> {
             } else {
                 writer.write_key(self.inf_nan(float)?);
             }
-        } else if let Some(text) = temporal_or_uuid_text(key)? {
-            writer.write_key(&text);
-        } else if key.is_instance(enum_type(py)?)? {
-            if members == MAX_DEPTH {
-                let msg = format!("a dict key is an enum member more than {MAX_DEPTH} enums deep");
+        } else if let Some(text) = exact_text(key)? {
+            writer.write_key(text.as_str());
+        } else if let Some(text) = subclass_text(key)? {
+            writer.write_key(text.as_str());
+        } else {
+            let in_its_place = if key.is_instance(enum_type(py)?)? {
+                enum_value(key)?
+            } else if let Some(fallback) = self.fallback {
+                fallback.call1((key,))?
+            } else {
+                let type_name = key.get_type().name()?;
+                let msg = format!(
+                    "keys must be str, int, float, bool, None, datetime, date, time, UUID or Enum, not {type_name}"
+                );
+                return Err(PyTypeError::new_err(msg));
+            };
+            if depth == MAX_DEPTH {
+                let msg = format!("a dict key is more than {MAX_DEPTH} enum members or `fallback` results deep");
                 return Err(PyRecursionError::new_err(msg));
             }
-            let member = key.getattr(pyo3::intern!(py, "value"))?;
-            self.write_key(&member, writer, members + 1)?;
-        } else {
-            let type_name = key.get_type().name()?;
-            let msg = format!(
-                "keys must be str, int, float, bool, None, datetime, date, time, UUID or Enum, not {type_name}"
-            );
-            return Err(PyTypeError::new_err(msg));
+            self.write_key(&in_its_place, writer, depth + 1)?;
         }
         Ok(())
     }
 
     fn write_dict<F: JsonFormat>(
         &mut self,
-        dict: &Bound<'_, PyDict>,
+        dict: &Bound<'py, PyDict>,
         writer: &mut Writer<'_, '_, F>,
     ) -> Result<(), PyErr> {
         self.enter()?;
@@ -408,134 +495,239 @@ fn is_json_number(text: &[u8]) -> bool {
 }
 
 /// `int.__repr__(value)`, which a subclass overriding `__repr__` or `__str__` does not change.
-fn int_repr(int: &Bound<'_, PyInt>) -> Result<String, PyErr> {
-    int.py()
+fn int_repr<'py>(int: &Bound<'py, PyInt>) -> Result<Bound<'py, PyString>, PyErr> {
+    let repr = int
+        .py()
         .get_type::<PyInt>()
-        .call_method1(pyo3::intern!(int.py(), "__repr__"), (int,))?
-        .extract()
+        .call_method1(pyo3::intern!(int.py(), "__repr__"), (int,))?;
+    Ok(repr.cast_into::<PyString>()?)
 }
 
 /// `Decimal.__str__(value)`, which a subclass overriding `__str__` does not change.
-fn decimal_str(value: &Bound<'_, PyAny>) -> Result<String, PyErr> {
+fn decimal_str<'py>(value: &Bound<'py, PyAny>) -> Result<Bound<'py, PyString>, PyErr> {
     let py = value.py();
-    decimal_type(py)?
-        .call_method1(pyo3::intern!(py, "__str__"), (value,))?
-        .extract()
+    let str = decimal_type(py)?.call_method1(pyo3::intern!(py, "__str__"), (value,))?;
+    Ok(str.cast_into::<PyString>()?)
 }
 
-/// The text of a `datetime`, `date`, `time` or `UUID`, or of an instance of a subclass of one.
-fn temporal_or_uuid_text(value: &Bound<'_, PyAny>) -> Result<Option<String>, PyErr> {
-    let py = value.py();
-    // a `datetime` is a `date` too
-    let text = if value.is_instance(datetime_type(py)?)? {
-        datetime_text(value)?
-    } else if value.is_instance(date_type(py)?)? {
-        date_text(value)?
-    } else if value.is_instance(time_type(py)?)? {
-        time_text(value)?
-    } else if value.is_instance(uuid_type(py)?)? {
-        uuid_text(value)?
+/// The text of a value whose type is exactly `datetime`, `date`, `time` or `UUID`, read from the
+/// fields of the object.
+fn exact_text(value: &Bound<'_, PyAny>) -> Result<Option<Text>, PyErr> {
+    let mut text = Text::new();
+    if let Ok(datetime) = value.cast_exact::<PyDateTime>() {
+        text.date(
+            datetime.get_year().unsigned_abs(),
+            datetime.get_month(),
+            datetime.get_day(),
+        );
+        text.push(b'T');
+        text.time(
+            datetime.get_hour(),
+            datetime.get_minute(),
+            datetime.get_second(),
+            datetime.get_microsecond(),
+        );
+        if let Some(tzinfo) = datetime.get_tzinfo() {
+            text.offset(&tzinfo, Some(value))?;
+        }
+    } else if let Ok(date) = value.cast_exact::<PyDate>() {
+        text.date(date.get_year().unsigned_abs(), date.get_month(), date.get_day());
+    } else if let Ok(time) = value.cast_exact::<PyTime>() {
+        text.time(
+            time.get_hour(),
+            time.get_minute(),
+            time.get_second(),
+            time.get_microsecond(),
+        );
+        if let Some(tzinfo) = time.get_tzinfo() {
+            text.offset(&tzinfo, None)?;
+        }
+    } else if value.get_type_ptr() == uuid_type(value.py())?.as_type_ptr() {
+        text.uuid(value)?;
     } else {
         return Ok(None);
-    };
+    }
     Ok(Some(text))
 }
 
-/// A `datetime` as `pydantic_core` writes it: ISO 8601, see [`push_time`] for the time.
-fn datetime_text(datetime: &Bound<'_, PyAny>) -> Result<String, PyErr> {
-    let mut text = date_text(datetime)?;
-    text.push('T');
-    push_time(&mut text, datetime, Some(datetime))?;
-    Ok(text)
-}
-
-/// A `date` as `YYYY-MM-DD`.
-fn date_text(date: &Bound<'_, PyAny>) -> Result<String, PyErr> {
-    let py = date.py();
-    let year: u32 = date.getattr(pyo3::intern!(py, "year"))?.extract()?;
-    let month: u8 = date.getattr(pyo3::intern!(py, "month"))?.extract()?;
-    let day: u8 = date.getattr(pyo3::intern!(py, "day"))?.extract()?;
-    Ok(format!("{year:04}-{month:02}-{day:02}"))
-}
-
-fn time_text(time: &Bound<'_, PyAny>) -> Result<String, PyErr> {
-    let mut text = String::new();
-    push_time(&mut text, time, None)?;
-    Ok(text)
-}
-
-/// Add a time to `text` as `HH:MM:SS`, with six digits of microseconds if there are any, then
-/// `Z` for an offset of zero from UTC, `+HH:MM` or `-HH:MM` for another and nothing for none.
-///
-/// # Arguments
-///
-/// * `text` - what to add to
-/// * `time` - a `time` or a `datetime`
-/// * `datetime` - what to ask the time zone for its offset at: `time` if it is a `datetime`
-fn push_time(text: &mut String, time: &Bound<'_, PyAny>, datetime: Option<&Bound<'_, PyAny>>) -> Result<(), PyErr> {
-    let py = time.py();
-    let hour: u8 = time.getattr(pyo3::intern!(py, "hour"))?.extract()?;
-    let minute: u8 = time.getattr(pyo3::intern!(py, "minute"))?.extract()?;
-    let second: u8 = time.getattr(pyo3::intern!(py, "second"))?.extract()?;
-    let microsecond: u32 = time.getattr(pyo3::intern!(py, "microsecond"))?.extract()?;
-    // writing to a `String` does not fail
-    let _ = write!(text, "{hour:02}:{minute:02}:{second:02}");
-    if microsecond != 0 {
-        let _ = write!(text, ".{microsecond:06}");
-    }
-    let tzinfo = time.getattr(pyo3::intern!(py, "tzinfo"))?;
-    if tzinfo.is_none() {
-        return Ok(());
-    }
-    let offset = tzinfo.call_method1(pyo3::intern!(py, "utcoffset"), (datetime,))?;
-    if offset.is_none() {
-        return Ok(());
-    }
-    // the offset is rounded to a whole second, with a half going away from zero. `datetime` only
-    // takes one of less than a day, but a `tzinfo` asked directly can return any `timedelta`
-    let days: i64 = offset.getattr(pyo3::intern!(py, "days"))?.extract()?;
-    let seconds: i64 = offset.getattr(pyo3::intern!(py, "seconds"))?.extract()?;
-    let microseconds: i64 = offset.getattr(pyo3::intern!(py, "microseconds"))?.extract()?;
-    // a `timedelta` has its sign in `days`, and `seconds` and `microseconds` are not negative
-    let whole = days.saturating_mul(86_400).saturating_add(seconds);
-    let half = if whole < 0 { 500_001 } else { 500_000 };
-    let seconds = whole
-        .saturating_add(i64::from(microseconds >= half))
-        .clamp(i64::from(i32::MIN), i64::from(i32::MAX));
-    if seconds == 0 {
-        text.push('Z');
+/// The text of an instance of a subclass of `datetime`, `date`, `time` or `UUID`, read from its
+/// attributes, which the subclass may have replaced.
+#[cold]
+fn subclass_text(value: &Bound<'_, PyAny>) -> Result<Option<Text>, PyErr> {
+    let py = value.py();
+    let mut text = Text::new();
+    // a `datetime` is a `date` too
+    let (date, time) = if value.is_instance_of::<PyDateTime>() {
+        (true, true)
+    } else if value.is_instance_of::<PyDate>() {
+        (true, false)
+    } else if value.is_instance_of::<PyTime>() {
+        (false, true)
+    } else if value.is_instance(uuid_type(py)?)? {
+        text.uuid(value)?;
+        return Ok(Some(text));
     } else {
-        let sign = if seconds < 0 { '-' } else { '+' };
-        let minutes = seconds.unsigned_abs() / 60;
-        let _ = write!(text, "{sign}{:02}:{:02}", minutes / 60, minutes % 60);
-    }
-    Ok(())
-}
-
-/// A `UUID` as lower case hex in groups of 8, 4, 4, 4 and 12 digits.
-fn uuid_text(uuid: &Bound<'_, PyAny>) -> Result<String, PyErr> {
-    let int: u128 = uuid.getattr(pyo3::intern!(uuid.py(), "int"))?.extract()?;
-    let hex = format!("{int:032x}");
-    Ok(format!(
-        "{}-{}-{}-{}-{}",
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..]
-    ))
-}
-
-/// The `__dataclass_fields__` of an instance of a dataclass, `None` for anything else.
-fn dataclass_fields<'py>(value: &Bound<'py, PyAny>) -> Result<Option<Bound<'py, PyDict>>, PyErr> {
-    let Some(fields) = value.getattr_opt(pyo3::intern!(value.py(), "__dataclass_fields__"))? else {
         return Ok(None);
     };
-    // the class has the attribute as well
-    if value.is_instance_of::<PyType>() {
-        return Ok(None);
+    if date {
+        text.date(
+            u32::from(value.getattr(pyo3::intern!(py, "year"))?.extract::<u16>()?),
+            value.getattr(pyo3::intern!(py, "month"))?.extract()?,
+            value.getattr(pyo3::intern!(py, "day"))?.extract()?,
+        );
     }
-    Ok(Some(fields.cast_into::<PyDict>()?))
+    if date && time {
+        text.push(b'T');
+    }
+    if time {
+        text.time(
+            value.getattr(pyo3::intern!(py, "hour"))?.extract()?,
+            value.getattr(pyo3::intern!(py, "minute"))?.extract()?,
+            value.getattr(pyo3::intern!(py, "second"))?.extract()?,
+            value.getattr(pyo3::intern!(py, "microsecond"))?.extract()?,
+        );
+        let tzinfo = value.getattr(pyo3::intern!(py, "tzinfo"))?;
+        if !tzinfo.is_none() {
+            text.offset(&tzinfo, date.then_some(value))?;
+        }
+    }
+    Ok(Some(text))
+}
+
+/// The text of a `datetime`, `date`, `time` or `UUID`, built without allocating.
+struct Text {
+    bytes: [u8; Text::CAPACITY],
+    len: usize,
+}
+
+impl Text {
+    /// More than the longest there is: a `datetime` of a subclass, whose year can have five
+    /// digits and whose other parts three, with ten digits of microseconds and an offset of six
+    /// digits of hours.
+    const CAPACITY: usize = 64;
+
+    fn new() -> Self {
+        Self {
+            bytes: [0; Self::CAPACITY],
+            len: 0,
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        // only ASCII is pushed
+        std::str::from_utf8(&self.bytes[..self.len]).expect("ASCII")
+    }
+
+    fn push(&mut self, byte: u8) {
+        self.bytes[self.len] = byte;
+        self.len += 1;
+    }
+
+    /// Add `number` in decimal, with zeros before it to make at least `width` digits.
+    fn number(&mut self, number: u32, width: usize) {
+        let mut digits = [b'0'; 10];
+        let mut rest = number;
+        let mut count = 0;
+        while rest > 0 || count < width {
+            count += 1;
+            digits[10 - count] = b'0' + (rest % 10) as u8;
+            rest /= 10;
+        }
+        for &digit in &digits[10 - count..] {
+            self.push(digit);
+        }
+    }
+
+    /// Add a date as `YYYY-MM-DD`.
+    fn date(&mut self, year: u32, month: u8, day: u8) {
+        self.number(year, 4);
+        self.push(b'-');
+        self.number(u32::from(month), 2);
+        self.push(b'-');
+        self.number(u32::from(day), 2);
+    }
+
+    /// Add a time as `HH:MM:SS`, with six digits of microseconds if there are any.
+    fn time(&mut self, hour: u8, minute: u8, second: u8, microsecond: u32) {
+        self.number(u32::from(hour), 2);
+        self.push(b':');
+        self.number(u32::from(minute), 2);
+        self.push(b':');
+        self.number(u32::from(second), 2);
+        if microsecond != 0 {
+            self.push(b'.');
+            self.number(microsecond, 6);
+        }
+    }
+
+    /// Add the offset from UTC that a time zone gives: `Z` for zero, `+HH:MM` or `-HH:MM` for
+    /// another and nothing if it gives none.
+    ///
+    /// # Arguments
+    ///
+    /// * `tzinfo` - the time zone
+    /// * `datetime` - what to ask it for its offset at, `None` for a `time`
+    fn offset(&mut self, tzinfo: &Bound<'_, PyAny>, datetime: Option<&Bound<'_, PyAny>>) -> Result<(), PyErr> {
+        let py = tzinfo.py();
+        let offset = tzinfo.call_method1(pyo3::intern!(py, "utcoffset"), (datetime,))?;
+        if offset.is_none() {
+            return Ok(());
+        }
+        let (days, seconds, microseconds) = if let Ok(delta) = offset.cast_exact::<PyDelta>() {
+            (
+                i64::from(delta.get_days()),
+                i64::from(delta.get_seconds()),
+                i64::from(delta.get_microseconds()),
+            )
+        } else {
+            (
+                offset.getattr(pyo3::intern!(py, "days"))?.extract()?,
+                offset.getattr(pyo3::intern!(py, "seconds"))?.extract()?,
+                offset.getattr(pyo3::intern!(py, "microseconds"))?.extract()?,
+            )
+        };
+        // the offset is rounded to a whole second, with a half going away from zero. `datetime`
+        // only takes one of less than a day, but a `tzinfo` asked directly can return any
+        // `timedelta`, which has its sign in `days` and `seconds` and `microseconds` not negative
+        let whole = days.saturating_mul(86_400).saturating_add(seconds);
+        let half = if whole < 0 { 500_001 } else { 500_000 };
+        let seconds = whole
+            .saturating_add(i64::from(microseconds >= half))
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX));
+        if seconds == 0 {
+            self.push(b'Z');
+        } else {
+            self.push(if seconds < 0 { b'-' } else { b'+' });
+            // an `i32` of seconds is less than 2^32 minutes
+            let minutes = u32::try_from(seconds.unsigned_abs() / 60).unwrap_or(u32::MAX);
+            self.number(minutes / 60, 2);
+            self.push(b':');
+            self.number(minutes % 60, 2);
+        }
+        Ok(())
+    }
+
+    /// Add a `UUID` as lower case hex in groups of 8, 4, 4, 4 and 12 digits.
+    fn uuid(&mut self, uuid: &Bound<'_, PyAny>) -> Result<(), PyErr> {
+        let int: u128 = uuid.getattr(pyo3::intern!(uuid.py(), "int"))?.extract()?;
+        for (index, byte) in int.to_be_bytes().into_iter().enumerate() {
+            if matches!(index, 4 | 6 | 8 | 10) {
+                self.push(b'-');
+            }
+            self.push(b"0123456789abcdef"[usize::from(byte >> 4)]);
+            self.push(b"0123456789abcdef"[usize::from(byte & 15)]);
+        }
+        Ok(())
+    }
+}
+
+/// The value of an enum member. `value` is a property which returns `_value_`, where it is kept.
+fn enum_value<'py>(member: &Bound<'py, PyAny>) -> Result<Bound<'py, PyAny>, PyErr> {
+    let py = member.py();
+    match member.getattr_opt(pyo3::intern!(py, "_value_"))? {
+        Some(value) => Ok(value),
+        None => member.getattr(pyo3::intern!(py, "value")),
+    }
 }
 
 /// `dataclasses._FIELD`, which marks the fields that `dataclasses.fields` gives, not a `ClassVar`
@@ -543,21 +735,6 @@ fn dataclass_fields<'py>(value: &Bound<'py, PyAny>) -> Result<Option<Bound<'py, 
 fn field_marker(py: Python<'_>) -> Result<&Bound<'_, PyAny>, PyErr> {
     static FIELD_MARKER: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
     FIELD_MARKER.import(py, "dataclasses", "_FIELD")
-}
-
-fn datetime_type(py: Python<'_>) -> Result<&Bound<'_, PyType>, PyErr> {
-    static DATETIME_TYPE: PyOnceLock<Py<PyType>> = PyOnceLock::new();
-    DATETIME_TYPE.import(py, "datetime", "datetime")
-}
-
-fn date_type(py: Python<'_>) -> Result<&Bound<'_, PyType>, PyErr> {
-    static DATE_TYPE: PyOnceLock<Py<PyType>> = PyOnceLock::new();
-    DATE_TYPE.import(py, "datetime", "date")
-}
-
-fn time_type(py: Python<'_>) -> Result<&Bound<'_, PyType>, PyErr> {
-    static TIME_TYPE: PyOnceLock<Py<PyType>> = PyOnceLock::new();
-    TIME_TYPE.import(py, "datetime", "time")
 }
 
 fn uuid_type(py: Python<'_>) -> Result<&Bound<'_, PyType>, PyErr> {

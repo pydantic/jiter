@@ -951,7 +951,8 @@ def test_to_json_enum_key_depth():
 
     assert jiter.to_json({chain(200): 1}) == b'{"a":1}'
     with pytest.raises(
-        RecursionError, match='^a dict key is an enum member more than 200 enums deep$'
+        RecursionError,
+        match='^a dict key is more than 200 enum members or `fallback` results deep$',
     ):
         jiter.to_json({chain(201): 1})
 
@@ -1045,9 +1046,16 @@ def test_to_json_fallback():
     )
 
 
-def test_to_json_fallback_not_used_for_keys():
+def test_to_json_fallback_for_keys():
+    assert jiter.to_json({b'x': 1}, fallback=lambda value: value.decode()) == b'{"x":1}'
+    assert jiter.to_json({b'x': 1}, fallback=lambda value: Color.DEPTH) == b'{"3":1}'
     with pytest.raises(TypeError, match='^keys must be .*, not bytes$'):
-        jiter.to_json({b'x': 1}, fallback=lambda value: value.decode())
+        jiter.to_json({b'x': 1})
+    with pytest.raises(
+        RecursionError,
+        match='^a dict key is more than 200 enum members or `fallback` results deep$',
+    ):
+        jiter.to_json({b'x': 1}, fallback=lambda value: value)
 
 
 def test_to_json_fallback_never_supported():

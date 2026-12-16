@@ -70,14 +70,14 @@ def to_json(
             with no whitespace.
         allow_inf_nan: Whether to write non-finite floats as `NaN`, `Infinity` and `-Infinity`, which
             `from_json` reads by default. If False they raise `ValueError`. Defaults to True.
-        fallback: Called with a value whose type is not supported. What it returns is written in place of
-            the value, and may itself hold values that need `fallback`. It is not called for dict keys.
+        fallback: Called with a value or dict key whose type is not supported. What it returns is written in
+            its place, and may itself hold values that need `fallback`.
 
     Returns:
         The JSON document, encoded as UTF-8. Non-ASCII characters are not escaped.
 
     Raises:
-        TypeError: if a value has an unsupported type and there is no `fallback`, or a dict key has one
+        TypeError: if a value or dict key has an unsupported type and there is no `fallback`
         ValueError: if a float or `Decimal` is non-finite and `allow_inf_nan` is False, or if a `Decimal` is
             a NaN other than `Decimal('NaN')`, such as `Decimal('sNaN')` or `Decimal('-NaN')`
         UnicodeEncodeError: if a `str` value or dict key contains a lone surrogate
