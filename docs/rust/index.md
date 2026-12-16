@@ -20,8 +20,9 @@ Without `num-bigint`, an integer outside the range of an `i64` is an error.
 
 ## Which interface
 
-All the interfaces take the whole document as a `&[u8]`, and `jiter::serde::from_str` also takes a `&str`.
-None of them reads from a stream.
+The three interfaces for reading take the whole document as a `&[u8]`, and `jiter::serde::from_str` also takes a
+`&str`.
+None of them reads from a stream, and the writer does not write to one.
 
 - You know the types you want, and they implement `Deserialize`: use [`jiter::serde`](serde.md).
 - You don't know the shape of the document: parse it into a [`JsonValue`](json-value.md).

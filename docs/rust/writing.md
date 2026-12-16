@@ -172,13 +172,14 @@ A function which takes either is generic over [`JsonFormat`](api/writer.md#jsonf
 
 A writer keeps a few bytes of the `Vec` ahead of the JSON it has written, and `finish` cuts the `Vec` back to the
 JSON.
-So a `Vec` is only left alone, with no reallocation, if its spare capacity holds the JSON and
-[`JsonBuffer::ROOM`](api/writer.md#jsonbuffer) bytes more, which is 64.
+A `Vec` whose spare capacity holds the JSON and [`JsonBuffer::ROOM`](api/writer.md#jsonbuffer) bytes more, which is
+64, is not reallocated.
+One with less than `ROOM` bytes of spare capacity is reallocated when the writer is created.
 
 ```rust
 use jiter::{JsonBuffer, JsonWriter};
 
-let mut json = Vec::with_capacity(8 + <Vec<u8> as JsonBuffer>::ROOM);
+let mut json = Vec::with_capacity(b"[1,2]".len() + <Vec<u8> as JsonBuffer>::ROOM);
 let allocation = json.as_ptr();
 
 let mut writer = JsonWriter::new(&mut json);
@@ -275,15 +276,20 @@ assert_eq!(buffer.extended, 1);
 
 The trait's other items have defaults, and set how the buffer grows:
 
-- `MIN_LEN`, 1024 by default, is the least length the buffer is given the first time it has to be longer.
+- `MIN_LEN`, 1024 by default, is the least length the buffer is made when it has to be longer.
+  A `Vec<u8>` which has to be reallocated is given at least that much more capacity.
 - `MAX_STEP` is the most it is made longer by at a time, beyond what a write needs.
   Up to that the length doubles.
   It has no limit by default, and is 8 kB for a `Vec<u8>`.
   With a limit, `extend_zeroed` is called once for each step, so it has to allocate ahead of the length it is given, as
   `Vec::resize` does.
 - `capacity` returns the length the buffer can be given without allocating.
-  The writer does not make the buffer longer than that while the JSON fits.
+  While it writes, the writer does not make the buffer longer than that if the JSON fits.
   The default returns the buffer's length.
+- `make_room` is called when a writer is created, and makes the buffer longer by `ROOM` bytes or more, so that a
+  writer of one number or a short string does not have to make it longer again.
+  The default makes the buffer at least `MIN_LEN` long whatever `capacity` returns, so a buffer with a `capacity` of
+  its own should have a `make_room` of its own, as `Vec<u8>` has.
 
 ## Matching `serde_json`
 

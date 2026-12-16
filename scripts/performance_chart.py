@@ -4,7 +4,8 @@ The times are the ones in the summary table at the top of `docs/performance/inde
 Benchmarks in `README.md`, so change all three together, then run this script.
 
 Each bar is how many times faster jiter is than the library it is compared with, on one document.
-The SVG uses mid-grey text and gridlines only, so it reads on both light and dark backgrounds.
+The SVG has one grey for its text and gridlines, the one the chart in Monty's docs uses. It is visible on both
+light and dark backgrounds, with less contrast on either than the page's own text has.
 """
 
 from __future__ import annotations

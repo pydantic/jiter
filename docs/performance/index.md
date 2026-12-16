@@ -171,8 +171,9 @@ The last column is against plain `json.dumps(value)`.
   [reuse its allocations](../rust/json-value.md#parsing-many-documents) from one document to the next.
 - The writer copies a string into the output sixteen bytes at a time, and stops only at a character which needs an
   escape.
-- A float with at most eight digits after the point is written without the general shortest-digits algorithm, which
-  is kept for the floats that need it.
+- A float which is a whole number, or which has at most eight digits after the point and is between 10^-5 and 10^7
+  in size, is written without the general shortest-digits algorithm.
+  Other floats are written with that algorithm.
 - In Python, `dict`, `list` and `str` objects are built directly from the input with no tree in between, and short
   strings come from [a cache](../python/string-cache.md).
 
