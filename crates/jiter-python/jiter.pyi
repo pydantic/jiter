@@ -101,10 +101,10 @@ def cache_clear() -> None:
 
 def cache_usage() -> int:
     """
-    get the size of the string cache.
+    Get the number of strings in the string cache. A cache in use by a parse on another thread is not counted.
 
     Returns:
-        Size of the string cache in bytes.
+        The number of strings cached.
     """
 
 class LosslessFloat:

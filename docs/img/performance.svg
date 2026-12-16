@@ -1,0 +1,98 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='760' height='522' viewBox='0 0 760 522' role='img' aria-labelledby='title'>
+<title id='title'>How many times faster jiter is than serde_json and than Python's json module</title>
+<text x='405.0' y='18' text-anchor='middle' fill='#8a8f98' font-size='15' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>How many times faster jiter is</text>
+<text x='128' y='62.6' fill='#8a8f98' font-size='13' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>Rust, reading: JsonValue against serde_json::Value</text>
+<line x1='120.0' y1='70.0' x2='120.0' y2='146.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='171.8' y1='70.0' x2='171.8' y2='146.0' stroke='#8a8f98' stroke-opacity='0.7'/>
+<line x1='223.6' y1='70.0' x2='223.6' y2='146.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='275.5' y1='70.0' x2='275.5' y2='146.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='327.3' y1='70.0' x2='327.3' y2='146.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='379.1' y1='70.0' x2='379.1' y2='146.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='430.9' y1='70.0' x2='430.9' y2='146.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='482.7' y1='70.0' x2='482.7' y2='146.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='534.5' y1='70.0' x2='534.5' y2='146.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='586.4' y1='70.0' x2='586.4' y2='146.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='638.2' y1='70.0' x2='638.2' y2='146.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='690.0' y1='70.0' x2='690.0' y2='146.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<text x='110' y='87.3' text-anchor='end' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>twitter</text>
+<path d='M120,74 H290.9 A4.0,4.0 0 0 1 294.9,78.0 V88.0 A4.0,4.0 0 0 1 290.9,92 H120 Z' fill='#e520e9'/>
+<text x='302.9' y='87.3' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>3.4x</text>
+<text x='110' y='111.3' text-anchor='end' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>citm_catalog</text>
+<path d='M120,98 H241.9 A4.0,4.0 0 0 1 245.9,102.0 V112.0 A4.0,4.0 0 0 1 241.9,116 H120 Z' fill='#e520e9'/>
+<text x='253.9' y='111.3' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>2.4x</text>
+<text x='110' y='135.3' text-anchor='end' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>canada</text>
+<path d='M120,122 H303.8 A4.0,4.0 0 0 1 307.8,126.0 V136.0 A4.0,4.0 0 0 1 303.8,140 H120 Z' fill='#e520e9'/>
+<text x='315.8' y='135.3' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>3.6x</text>
+<text x='128' y='174.6' fill='#8a8f98' font-size='13' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>Rust, writing: jiter::serde::to_vec against serde_json::to_vec</text>
+<line x1='120.0' y1='182.0' x2='120.0' y2='258.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='171.8' y1='182.0' x2='171.8' y2='258.0' stroke='#8a8f98' stroke-opacity='0.7'/>
+<line x1='223.6' y1='182.0' x2='223.6' y2='258.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='275.5' y1='182.0' x2='275.5' y2='258.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='327.3' y1='182.0' x2='327.3' y2='258.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='379.1' y1='182.0' x2='379.1' y2='258.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='430.9' y1='182.0' x2='430.9' y2='258.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='482.7' y1='182.0' x2='482.7' y2='258.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='534.5' y1='182.0' x2='534.5' y2='258.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='586.4' y1='182.0' x2='586.4' y2='258.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='638.2' y1='182.0' x2='638.2' y2='258.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='690.0' y1='182.0' x2='690.0' y2='258.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<text x='110' y='199.3' text-anchor='end' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>twitter</text>
+<path d='M120,186 H279.2 A4.0,4.0 0 0 1 283.2,190.0 V200.0 A4.0,4.0 0 0 1 279.2,204 H120 Z' fill='#e520e9'/>
+<text x='291.2' y='199.3' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>3.1x</text>
+<text x='110' y='223.3' text-anchor='end' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>citm_catalog</text>
+<path d='M120,210 H237.4 A4.0,4.0 0 0 1 241.4,214.0 V224.0 A4.0,4.0 0 0 1 237.4,228 H120 Z' fill='#e520e9'/>
+<text x='249.4' y='223.3' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>2.3x</text>
+<text x='110' y='247.3' text-anchor='end' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>canada</text>
+<path d='M120,234 H175.8 A4.0,4.0 0 0 1 179.8,238.0 V248.0 A4.0,4.0 0 0 1 175.8,252 H120 Z' fill='#e520e9'/>
+<text x='187.8' y='247.3' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>1.2x</text>
+<text x='128' y='286.6' fill='#8a8f98' font-size='13' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>Python, reading: jiter.from_json against json.loads</text>
+<line x1='120.0' y1='294.0' x2='120.0' y2='370.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='171.8' y1='294.0' x2='171.8' y2='370.0' stroke='#8a8f98' stroke-opacity='0.7'/>
+<line x1='223.6' y1='294.0' x2='223.6' y2='370.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='275.5' y1='294.0' x2='275.5' y2='370.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='327.3' y1='294.0' x2='327.3' y2='370.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='379.1' y1='294.0' x2='379.1' y2='370.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='430.9' y1='294.0' x2='430.9' y2='370.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='482.7' y1='294.0' x2='482.7' y2='370.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='534.5' y1='294.0' x2='534.5' y2='370.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='586.4' y1='294.0' x2='586.4' y2='370.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='638.2' y1='294.0' x2='638.2' y2='370.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='690.0' y1='294.0' x2='690.0' y2='370.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<text x='110' y='311.3' text-anchor='end' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>twitter</text>
+<path d='M120,298 H244.8 A4.0,4.0 0 0 1 248.8,302.0 V312.0 A4.0,4.0 0 0 1 244.8,316 H120 Z' fill='#e520e9'/>
+<text x='256.8' y='311.3' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>2.5x</text>
+<text x='110' y='335.3' text-anchor='end' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>citm_catalog</text>
+<path d='M120,322 H234.6 A4.0,4.0 0 0 1 238.6,326.0 V336.0 A4.0,4.0 0 0 1 234.6,340 H120 Z' fill='#e520e9'/>
+<text x='246.6' y='335.3' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>2.3x</text>
+<text x='110' y='359.3' text-anchor='end' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>canada</text>
+<path d='M120,346 H363.6 A4.0,4.0 0 0 1 367.6,350.0 V360.0 A4.0,4.0 0 0 1 363.6,364 H120 Z' fill='#e520e9'/>
+<text x='375.6' y='359.3' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>4.8x</text>
+<text x='128' y='398.6' fill='#8a8f98' font-size='13' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>Python, writing: jiter.to_json against json.dumps</text>
+<line x1='120.0' y1='406.0' x2='120.0' y2='482.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='171.8' y1='406.0' x2='171.8' y2='482.0' stroke='#8a8f98' stroke-opacity='0.7'/>
+<line x1='223.6' y1='406.0' x2='223.6' y2='482.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='275.5' y1='406.0' x2='275.5' y2='482.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='327.3' y1='406.0' x2='327.3' y2='482.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='379.1' y1='406.0' x2='379.1' y2='482.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='430.9' y1='406.0' x2='430.9' y2='482.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='482.7' y1='406.0' x2='482.7' y2='482.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='534.5' y1='406.0' x2='534.5' y2='482.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='586.4' y1='406.0' x2='586.4' y2='482.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='638.2' y1='406.0' x2='638.2' y2='482.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<line x1='690.0' y1='406.0' x2='690.0' y2='482.0' stroke='#8a8f98' stroke-opacity='0.3'/>
+<text x='110' y='423.3' text-anchor='end' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>twitter</text>
+<path d='M120,410 H212.1 A4.0,4.0 0 0 1 216.1,414.0 V424.0 A4.0,4.0 0 0 1 212.1,428 H120 Z' fill='#e520e9'/>
+<text x='224.1' y='423.3' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>1.9x</text>
+<text x='110' y='447.3' text-anchor='end' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>citm_catalog</text>
+<path d='M120,434 H217.0 A4.0,4.0 0 0 1 221.0,438.0 V448.0 A4.0,4.0 0 0 1 217.0,452 H120 Z' fill='#e520e9'/>
+<text x='229.0' y='447.3' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>2.0x</text>
+<text x='110' y='471.3' text-anchor='end' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>canada</text>
+<path d='M120,458 H656.0 A4.0,4.0 0 0 1 660.0,462.0 V472.0 A4.0,4.0 0 0 1 656.0,476 H120 Z' fill='#e520e9'/>
+<text x='668.0' y='471.3' fill='#8a8f98' font-size='13' font-family='ui-sans-serif, system-ui, sans-serif'>10.4x</text>
+<text x='171.8' y='502.0' text-anchor='middle' fill='#8a8f98' font-size='12' font-family='ui-sans-serif, system-ui, sans-serif'>1x, the same speed</text>
+<text x='275.5' y='502.0' text-anchor='middle' fill='#8a8f98' font-size='12' font-family='ui-sans-serif, system-ui, sans-serif'>3x</text>
+<text x='379.1' y='502.0' text-anchor='middle' fill='#8a8f98' font-size='12' font-family='ui-sans-serif, system-ui, sans-serif'>5x</text>
+<text x='482.7' y='502.0' text-anchor='middle' fill='#8a8f98' font-size='12' font-family='ui-sans-serif, system-ui, sans-serif'>7x</text>
+<text x='586.4' y='502.0' text-anchor='middle' fill='#8a8f98' font-size='12' font-family='ui-sans-serif, system-ui, sans-serif'>9x</text>
+<text x='690.0' y='502.0' text-anchor='middle' fill='#8a8f98' font-size='12' font-family='ui-sans-serif, system-ui, sans-serif'>11x</text>
+</svg>

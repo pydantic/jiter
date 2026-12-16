@@ -78,6 +78,8 @@ make python-dev             # build the extension into the uv environment
 make python-test            # python-dev, then pytest
 make lint-python format-md  # ruff and mdformat
 make test-scripts           # pytest over scripts/
+make test-docs              # the examples in docs/, Python then Rust
+make docs                   # generate the Rust API reference and build docs/ with mkdocs --strict
 ```
 
 Clippy runs with the pedantic group denied (see `[lints.clippy]` in `crates/jiter/Cargo.toml`).
@@ -107,10 +109,56 @@ On an Apple Silicon Mac the x86-64 code can be tested under Rosetta with
   seconds on a loaded machine.
 
 - The Python package is tested with pytest in `crates/jiter-python/tests`. `cargo test` does not
-  run it.
+  run it. `test_docs.py` there runs the Python examples in `docs/`, see
+  [Documentation](#documentation).
 
 - `scripts/test_mutants.py` tests the scripts that run the mutation testing, with
   `make test-scripts`.
+
+## Documentation
+
+`docs/` is published at <https://pydantic.dev/docs/jiter/> by
+[pydantic/unified-docs](https://github.com/pydantic/unified-docs), which reads the navigation from
+`mkdocs.yml`. `make docs` builds the same pages locally with mkdocs, as a check on links and
+anchors, and `make docs-dev` previews them in a sibling checkout of unified-docs.
+
+- The guides and examples are written by hand. A change to the public API of the crate or of the
+  Python package needs the page that describes it changed too.
+
+- The summary table at the top of `docs/performance/index.md` is also under Benchmarks in `README.md`,
+  and `scripts/performance_chart.py` draws `docs/img/performance.svg` from the same times. Change all
+  three together. The other tables are only on that page: `make bench-table` prints the one of
+  parsing times, the ones for writing JSON come from `cargo bench -p jiter -F serde --bench serialize`,
+  and the Python ones from `crates/jiter-python/bench.py --mode both jiter jiter-cache json json-compact`.
+
+- `pip/uv-add jiter` in a `bash` block is shorthand which the site expands into a pair of tabs, one
+  with `pip install jiter` and one with `uv add jiter`. mkdocs shows it as written.
+
+- Every Python example is run by `crates/jiter-python/tests/test_docs.py`, which also checks the
+  output written after a `print` as `#> ...`. An example marked `test="skip"` is not run. `pytest --update-examples` rewrites those lines.
+
+- Every Rust example is a doctest, included by the `docs` module at the end of `lib.rs`. A page
+  with Rust examples has to be listed there, with the feature its examples need.
+
+- `docs/python/api.md` is filled in from the docstrings in `crates/jiter-python/jiter.pyi`.
+  `make generate-api-docs` copies the stub to `docs/_stubs/jiter/__init__.pyi`, which is not
+  committed, because griffe finds a package but not a stub on its own.
+
+- `docs/rust/api/` is generated from the crate's doc comments by
+  [`rustdoc-markdown`](https://github.com/pydantic/rustdoc-markdown) and is not committed.
+  `rustdoc-markdown.toml` says which items go on which page, and generation fails for a public
+  item that no page lists. To run it:
+
+  ```bash
+  # the commit CI uses is `RUSTDOC_MARKDOWN_REV` in .github/workflows/ci.yml
+  cargo install --locked --git https://github.com/pydantic/rustdoc-markdown --rev <commit>
+  rustup toolchain install "$(rustdoc-markdown --toolchain)" --profile minimal
+  make generate-api-docs
+  ```
+
+CI builds the docs in the `docs` job. On `main` the `publish-docs` job pushes `mkdocs.yml` and
+`docs/`, with the generated pages and the copy of the stub, to the `docs-source` branch, which is what the site
+is built from, and asks unified-docs to rebuild.
 
 ## Fuzzing
 
@@ -295,5 +343,5 @@ make mutants ARGS="-F 'in take_value_skip'"         # `check` is the default wit
   repository, and no new alias for a `Result` should be added (see
   [Mutation testing](#mutation-testing)).
 - A change in behaviour is checked against `serde_json` in the test where an equivalent exists.
-- Markdown is formatted with `mdformat` (`make format-md`), which covers this file, the README and
-  everything under `crates`.
+- Markdown is formatted with `mdformat` (`make format-md`), which covers this file, the README,
+  `docs` apart from the API pages, and everything under `crates`.

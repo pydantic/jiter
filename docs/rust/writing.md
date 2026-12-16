@@ -1,0 +1,298 @@
+# Writing JSON
+
+[`JsonWriter`](api/writer.md#jsonwriter) appends JSON to a `Vec<u8>`, one value at a time.
+It is the mirror of [`Jiter`](iterator.md): you make the calls in the order of the document, and nothing is built in
+between.
+
+```rust
+use jiter::JsonWriter;
+
+let mut json = Vec::new();
+let mut writer = JsonWriter::new(&mut json);
+writer.start_object();
+writer.write_key("name");
+writer.write_str("John Doe");
+writer.write_key("age");
+writer.write_u64(43);
+writer.write_key("phones");
+writer.start_array();
+writer.write_str("+44 1234567");
+writer.write_str("+44 2345678");
+writer.end_array();
+writer.end_object();
+writer.finish();
+
+assert_eq!(json, br#"{"name":"John Doe","age":43,"phones":["+44 1234567","+44 2345678"]}"#);
+```
+
+To serialize a type which implements serde's `Serialize`, use [`jiter::serde::to_vec`](serde.md#serializing).
+To serialize a [`JsonValue`](json-value.md#writing-a-value-back), use `JsonValue::to_json` or `to_json_pretty`.
+
+## The rules
+
+- Call `write_key` before each value of an object, and put the items of an array between `start_array` and
+  `end_array`.
+  The writer adds the commas and colons.
+- Call `finish` when the value is complete.
+  Until then the contents of the `Vec` are not specified.
+- The writer does not check that the calls describe a valid document.
+  A value in an object with no key before it, or an `end_array` with no `start_array`, gives malformed JSON and no
+  error.
+
+`JsonWriter::new` appends, so anything already in the `Vec` is kept in front of the JSON.
+
+## Values
+
+| Method                                               | Writes                               |
+| ---------------------------------------------------- | ------------------------------------ |
+| `write_null`                                         | `null`                               |
+| `write_bool`                                         | `true` or `false`                    |
+| `write_i64`, `write_u64`, `write_i128`, `write_u128` | an integer                           |
+| `write_f64`, `write_f32`                             | a float                              |
+| `write_str`                                          | a string, with quotes and escapes    |
+| `write_raw`                                          | text which is already JSON, as it is |
+
+A float is written as the shortest decimal which parses back to the same value.
+
+`NaN` and the infinities are not JSON, and `write_f64` and `write_f32` write them as `null`.
+
+```rust
+use jiter::JsonWriter;
+
+let mut json = Vec::new();
+let mut writer = JsonWriter::new(&mut json);
+writer.start_array();
+writer.write_f64(0.1 + 0.2);
+writer.write_f64(1e21);
+writer.write_f64(f64::NAN);
+writer.write_str("tab\t \"quoted\" é");
+writer.end_array();
+writer.finish();
+
+assert_eq!(String::from_utf8(json).unwrap(), r#"[0.30000000000000004,1e+21,null,"tab\t \"quoted\" é"]"#);
+```
+
+Strings are escaped as `serde_json` escapes them: quotes, backslashes and control characters, and nothing else.
+Characters outside ASCII are written as UTF-8, not as `\u` escapes.
+
+### Raw JSON
+
+`write_raw` copies text into the output without looking at it, for JSON you already have as text.
+It has to be one complete JSON value.
+
+```rust
+use jiter::JsonWriter;
+
+let cached = r#"{"id":7,"tags":["a","b"]}"#;
+
+let mut json = Vec::new();
+let mut writer = JsonWriter::new(&mut json);
+writer.start_object();
+writer.write_key("count");
+writer.write_u64(1);
+writer.write_key("item");
+writer.write_raw(cached);
+writer.end_object();
+writer.finish();
+
+assert_eq!(json, br#"{"count":1,"item":{"id":7,"tags":["a","b"]}}"#);
+```
+
+### Integer keys
+
+JSON object keys are strings.
+`write_key_u64` and `write_key_i64` write an integer as a key, in quotes, without making a `String` of it first.
+
+```rust
+use jiter::JsonWriter;
+
+let mut json = Vec::new();
+let mut writer = JsonWriter::new(&mut json);
+writer.start_object();
+writer.write_key_u64(404);
+writer.write_str("not found");
+writer.end_object();
+writer.finish();
+
+assert_eq!(json, br#"{"404":"not found"}"#);
+```
+
+## Empty containers
+
+`end_array` and `end_object` find out for themselves whether anything was written since the matching start.
+`end_array_of(empty)` and `end_object_of(empty)` take that from you instead, which saves the check when you already
+know, for example from the length of the collection you are writing.
+Passing the wrong value gives malformed JSON.
+
+## Indented output
+
+`JsonWriter::new` writes compact JSON, with no whitespace anywhere.
+`JsonWriter::pretty(buf, indent)` writes each array item and object member on a line of its own, indented by `indent`
+spaces for each level of nesting, with a space after the colon of a key.
+The calls are the same.
+
+```rust
+use jiter::JsonWriter;
+
+let mut json = Vec::new();
+let mut writer = JsonWriter::pretty(&mut json, 2);
+writer.start_object();
+writer.write_key("name");
+writer.write_str("jiter");
+writer.write_key("versions");
+writer.start_array();
+writer.write_u64(1);
+writer.write_f64(2.5);
+writer.end_array();
+writer.write_key("tags");
+writer.start_array();
+writer.end_array();
+writer.end_object();
+writer.finish();
+
+let expected = r#"{
+  "name": "jiter",
+  "versions": [
+    1,
+    2.5
+  ],
+  "tags": []
+}"#;
+assert_eq!(String::from_utf8(json).unwrap(), expected);
+```
+
+Empty arrays and objects are written as `[]` and `{}`.
+`write_raw` copies its text as it is, so the whitespace inside it is not changed.
+
+The two kinds of writer are different types: `JsonWriter<'a>` is the compact one, and `pretty` returns a
+`JsonWriter<'a, PrettyFormat>`.
+A function which takes either is generic over [`JsonFormat`](api/writer.md#jsonformat).
+
+## Buffers
+
+A writer keeps a few bytes of the `Vec` ahead of the JSON it has written, and `finish` cuts the `Vec` back to the
+JSON.
+A `Vec` whose spare capacity holds the JSON and [`JsonBuffer::ROOM`](api/writer.md#jsonbuffer) bytes more, which is
+64, is not reallocated.
+One with less than `ROOM` bytes of spare capacity is reallocated when the writer is created.
+
+```rust
+use jiter::{JsonBuffer, JsonWriter};
+
+let mut json = Vec::with_capacity(b"[1,2]".len() + <Vec<u8> as JsonBuffer>::ROOM);
+let allocation = json.as_ptr();
+
+let mut writer = JsonWriter::new(&mut json);
+writer.start_array();
+writer.write_u64(1);
+writer.write_u64(2);
+writer.end_array();
+writer.finish();
+
+assert_eq!(json, b"[1,2]");
+assert_eq!(json.as_ptr(), allocation);
+```
+
+To write many documents, clear one `Vec` between them and write into it again.
+It keeps its capacity, so after the first few documents nothing is allocated.
+
+```rust
+use jiter::JsonWriter;
+
+let mut json = Vec::new();
+let mut lengths = Vec::new();
+for id in [1, 22, 333] {
+    json.clear();
+    let mut writer = JsonWriter::new(&mut json);
+    writer.start_object();
+    writer.write_key("id");
+    writer.write_u64(id);
+    writer.end_object();
+    writer.finish();
+    lengths.push(json.len());
+}
+
+assert_eq!(json, br#"{"id":333}"#);
+assert_eq!(lengths, [8, 9, 10]);
+```
+
+### Other buffers
+
+A writer can append to any type which implements [`JsonBuffer`](api/writer.md#jsonbuffer), not only a `Vec<u8>`.
+The trait is for a buffer whose bytes are all initialized and which can be made longer, so that JSON can be written
+where it is wanted without a copy.
+The Python package uses it to write straight into the `bytes` object that `to_json` returns.
+
+An implementation dereferences to its bytes, and has two methods:
+
+- `extend_zeroed(len)` makes the buffer `len` bytes long, with zeros in the new bytes.
+- `truncate(len)` makes it shorter.
+
+```rust
+use std::ops::{Deref, DerefMut};
+
+use jiter::{JsonBuffer, JsonWriter};
+
+/// Counts how many times the writer made it longer.
+#[derive(Default)]
+struct Counted {
+    bytes: Vec<u8>,
+    extended: usize,
+}
+
+impl Deref for Counted {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl DerefMut for Counted {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        &mut self.bytes
+    }
+}
+
+impl JsonBuffer for Counted {
+    fn extend_zeroed(&mut self, len: usize) {
+        self.extended += 1;
+        self.bytes.resize(len, 0);
+    }
+
+    fn truncate(&mut self, len: usize) {
+        self.bytes.truncate(len);
+    }
+}
+
+let mut buffer = Counted::default();
+let mut writer = JsonWriter::new(&mut buffer);
+writer.write_str("hello");
+writer.finish();
+
+assert_eq!(buffer.bytes, br#""hello""#);
+assert_eq!(buffer.extended, 1);
+```
+
+The trait's other items have defaults, and set how the buffer grows:
+
+- `MIN_LEN`, 1024 by default, is the least length the buffer is made when it has to be longer.
+  A `Vec<u8>` which has to be reallocated is given at least that much more capacity.
+- `MAX_STEP` is the most it is made longer by at a time, beyond what a write needs.
+  Up to that the length doubles.
+  It has no limit by default, and is 8 kB for a `Vec<u8>`.
+  With a limit, `extend_zeroed` is called once for each step, so it has to allocate ahead of the length it is given, as
+  `Vec::resize` does.
+- `capacity` returns the length the buffer can be given without allocating.
+  While it writes, the writer does not make the buffer longer than that if the JSON fits.
+  The default returns the buffer's length.
+- `make_room` is called when a writer is created, and makes the buffer longer by `ROOM` bytes or more, so that a
+  writer of one number or a short string does not have to make it longer again.
+  The default makes the buffer at least `MIN_LEN` long whatever `capacity` returns, so a buffer with a `capacity` of
+  its own should have a `make_room` of its own, as `Vec<u8>` has.
+
+## Matching `serde_json`
+
+Compact output is the same, byte for byte, as `serde_json::to_vec` writes for the same values.
+Output indented by two spaces is the same as `serde_json::to_vec_pretty` writes.
+Two of `serde_json`'s own types are exceptions when written through [`jiter::serde`](serde.md#serializing).
