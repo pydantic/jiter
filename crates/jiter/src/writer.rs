@@ -370,6 +370,7 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
 
     fn with_format(buf: &'a mut B, format: F) -> Self {
         let pos = buf.len();
+        buf.make_room();
         Self {
             buf,
             pos,
@@ -650,12 +651,23 @@ pub trait JsonBuffer: std::ops::DerefMut<Target = [u8]> {
     /// The least length the buffer is made when it first has to be longer.
     const MIN_LEN: usize = 1024;
 
+    /// The room a new writer is given, which is more than a number takes.
+    const ROOM: usize = 64;
+
     /// Make the buffer `len` bytes long with zeros in the bytes that are new. `len` is more than
     /// its length. Panics or aborts if the memory cannot be allocated.
     fn extend_zeroed(&mut self, len: usize);
 
     /// Make the buffer `len` bytes long, which is no more than its length.
     fn truncate(&mut self, len: usize);
+
+    /// Make the buffer longer by [`ROOM`](Self::ROOM) zeros or more. Every writer calls this
+    /// when it is created, so that one which writes a single number or a short string never has
+    /// to make the buffer longer again.
+    fn make_room(&mut self) {
+        // mutants-equivalent: `make_room with ()`, `+ with *` the buffer grows when it is written to
+        self.extend_zeroed((self.len() + Self::ROOM).max(Self::MIN_LEN));
+    }
 }
 
 impl JsonBuffer for Vec<u8> {
@@ -666,6 +678,16 @@ impl JsonBuffer for Vec<u8> {
 
     fn truncate(&mut self, len: usize) {
         Vec::truncate(self, len);
+    }
+
+    #[inline]
+    fn make_room(&mut self) {
+        // mutants-equivalent: `make_room with ()`, `- with +`, `< with ==`, `< with >`, `< with <=` the vec grows when it is written to
+        if self.capacity() - self.len() < Self::ROOM {
+            self.reserve(Self::MIN_LEN);
+        }
+        // a length the compiler knows, which is a few stores where `resize` is a call
+        self.extend_from_slice(&[0; Self::ROOM]);
     }
 }
 

@@ -19,7 +19,7 @@ use serde::de::DeserializeOwned;
 use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Serialize, Serializer};
 
-use jiter::JsonValue;
+use jiter::{JsonValue, JsonWriter};
 
 /// serde_json is the local comparison baseline; CodSpeed tracks jiter's own history, so the serde
 /// benchmarks are left out of it, as are the payloads given to [`bench_reuse_local`] and
@@ -369,6 +369,51 @@ fn micro_ints(c: &mut Criterion) {
     bench_reuse_local(c, "micro_ints_negative", &negative);
 }
 
+/// One writer for each value, as a caller has which wants the text of each number or string by
+/// itself. What is measured is making and finishing a writer.
+fn micro_scalars(c: &mut Criterion) {
+    let mut rng = Rng(7);
+    let ints: Vec<i64> = (0..10_000).map(|_| rng.range(0, 100_000) as i64 - 1_000).collect();
+    let mut buf = Vec::new();
+    let mut expected = Vec::new();
+    for &int in &ints {
+        buf.clear();
+        expected.clear();
+        let mut writer = JsonWriter::new(&mut buf);
+        writer.write_i64(int);
+        writer.finish();
+        serde_json::to_writer(&mut expected, &int).unwrap();
+        assert_eq!(buf, expected);
+    }
+    c.bench_function("ser_micro_scalars_ints_jiter", |bench| {
+        bench.iter(|| {
+            let mut total = 0;
+            for &int in black_box(&ints) {
+                buf.clear();
+                let mut writer = JsonWriter::new(&mut buf);
+                writer.write_i64(int);
+                writer.finish();
+                total += black_box(&buf[..]).len();
+            }
+            total
+        });
+    });
+    if !skip_under_codspeed() {
+        let mut buf = Vec::new();
+        c.bench_function("ser_micro_scalars_ints_serde", |bench| {
+            bench.iter(|| {
+                let mut total = 0;
+                for &int in black_box(&ints) {
+                    buf.clear();
+                    serde_json::to_writer(&mut buf, &int).unwrap();
+                    total += black_box(&buf[..]).len();
+                }
+                total
+            });
+        });
+    }
+}
+
 fn micro_floats(c: &mut Criterion) {
     let mut rng = Rng(2);
     let integral: Vec<f64> = (0..10_000).map(|_| rng.range(0, 1000) as f64).collect();
@@ -609,6 +654,7 @@ criterion_group!(
     benches,
     documents,
     micro_ints,
+    micro_scalars,
     micro_floats,
     micro_strings,
     micro_structure

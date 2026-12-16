@@ -109,6 +109,29 @@ fn appends_to_the_vec() {
 }
 
 #[test]
+fn a_writer_for_each_value() {
+    let long = "x".repeat(200);
+    for spare in [0, 1, 63, 64, 65, 200, 2000] {
+        for before in [0, 5, 100] {
+            let mut json = Vec::with_capacity(before + spare);
+            json.resize(before, b' ');
+            let mut expected = json.clone();
+            for value in ["", "short", long.as_str()] {
+                let mut writer = JsonWriter::new(&mut json);
+                writer.write_str(value);
+                writer.finish();
+                let mut writer = JsonWriter::new(&mut json);
+                writer.write_i64(i64::MIN);
+                writer.finish();
+                JsonWriter::new(&mut json).finish();
+                expected.extend_from_slice(format!("\"{value}\"{}", i64::MIN).as_bytes());
+                assert_eq!(json, expected, "spare={spare} before={before}");
+            }
+        }
+    }
+}
+
+#[test]
 fn reuses_capacity() {
     let mut json = Vec::with_capacity(4096);
     let pointer = json.as_ptr();
