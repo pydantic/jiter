@@ -900,6 +900,12 @@ class HugeOffset(tzinfo):
         (time(1, 2, 3, tzinfo=UTC), b'"01:02:03Z"'),
         (time(1, 2, 3, tzinfo=timezone(-timedelta(hours=8))), b'"01:02:03-08:00"'),
         # `time` does not check the offset its time zone gives, so it can be any `timedelta`
+        # a time zone that is not `timezone.utc` is asked for its offset
+        (time(1, tzinfo=HugeOffset(timedelta(0))), b'"01:00:00Z"'),
+        (
+            datetime(2024, 1, 2, tzinfo=HugeOffset(timedelta(0))),
+            b'"2024-01-02T00:00:00Z"',
+        ),
         (time(1, tzinfo=HugeOffset(timedelta.max)), b'"01:00:00+596523:14"'),
         (time(1, tzinfo=HugeOffset(timedelta.min)), b'"01:00:00-596523:14"'),
         (

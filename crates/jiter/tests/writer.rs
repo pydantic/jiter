@@ -693,6 +693,31 @@ fn another_buffer() {
 }
 
 #[test]
+fn raw_ascii() {
+    let json = write(|w| {
+        w.start_array();
+        w.write_raw_ascii(br#""2024-01-02""#);
+        w.write_raw_ascii(b"1");
+        w.write_raw_ascii(br#"{"a": [1,  2]}"#);
+        w.end_array();
+    });
+    assert_eq!(json, r#"["2024-01-02",1,{"a": [1,  2]}]"#);
+    let pretty = write_pretty(2, |w| {
+        w.start_object();
+        w.write_key("a");
+        w.write_raw_ascii(br#""x""#);
+        w.end_object();
+    });
+    assert_eq!(pretty, "{\n  \"a\": \"x\"\n}");
+}
+
+#[test]
+#[should_panic(expected = "not ASCII")]
+fn raw_ascii_not_ascii() {
+    write(|w| w.write_raw_ascii("\"é\"".as_bytes()));
+}
+
+#[test]
 fn float_keys() {
     let json = write(|w| {
         w.start_object();

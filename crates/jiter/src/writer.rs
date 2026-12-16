@@ -195,6 +195,33 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
         self.after_value();
     }
 
+    /// Write `json` as it is, like [`write_raw`](Self::write_raw), from bytes that are ASCII and
+    /// so need no check that they are UTF-8 as a whole.
+    ///
+    /// # Panics
+    ///
+    /// If a byte of `json` is not ASCII.
+    pub fn write_raw_ascii(&mut self, json: &[u8]) {
+        // every byte together, which for a short value is quicker than looking for the first
+        let (chunks, rest) = json.as_chunks::<8>();
+        let chunks = chunks.iter().fold(0, |all, chunk| all | u64::from_le_bytes(*chunk));
+        let all = match json.last_chunk::<8>() {
+            // the last eight bytes, which take in those after the chunks
+            Some(last) => chunks | u64::from_le_bytes(*last),
+            None => rest.iter().fold(chunks, |all, &byte| all | u64::from(byte)),
+        };
+        assert!(
+            all & (ONES * 0x80) == 0,
+            "`write_raw_ascii` was given a byte that is not ASCII"
+        );
+        let len = json.len();
+        let dst = self.spare(len + 1);
+        dst[..len].copy_from_slice(json);
+        dst[len] = b',';
+        self.pos += len + 1;
+        self.after_value();
+    }
+
     #[inline(always)]
     pub fn write_u64(&mut self, value: u64) {
         self.integer(false, value, *b",\0\0\0", 1);

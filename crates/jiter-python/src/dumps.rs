@@ -73,11 +73,17 @@ struct Class<'py> {
     kind: Kind<'py>,
 }
 
+struct Field<'py> {
+    name: Bound<'py, PyString>,
+    /// The name as it is written for a key, read from `name` once.
+    key: Box<str>,
+}
+
 #[derive(Clone)]
 enum Kind<'py> {
     Dataclass {
-        /// The names of the fields that `dataclasses.fields` gives.
-        fields: Rc<[Bound<'py, PyString>]>,
+        /// The fields that `dataclasses.fields` gives.
+        fields: Rc<[Field<'py>]>,
         /// Whether instances have a `__dict__`, which one with `__slots__` does not.
         has_dict: bool,
     },
@@ -148,43 +154,40 @@ impl<'py> State<'_, 'py> {
     }
 
     fn write<F: JsonFormat>(&mut self, value: &Bound<'py, PyAny>, writer: &mut Writer<'_, '_, F>) -> Result<(), PyErr> {
-        let py = value.py();
-        let ob_type = value.get_type_ptr();
-        if ob_type == PyString::type_object_raw(py) {
-            // SAFETY: here and below, the object's type is exactly the one cast to
-            let s = unsafe { value.cast_unchecked::<PyString>() };
+        if value.is_exact_instance_of::<PyString>() {
+            let s = value.cast_exact::<PyString>()?;
             writer.write_str(s.to_str()?);
-        } else if ob_type == PyInt::type_object_raw(py) {
-            let int = unsafe { value.cast_unchecked::<PyInt>() };
+        } else if value.is_exact_instance_of::<PyInt>() {
+            let int = value.cast_exact::<PyInt>()?;
             self.write_int(int, writer)?;
-        } else if ob_type == PyFloat::type_object_raw(py) {
-            let float = unsafe { value.cast_unchecked::<PyFloat>() };
+        } else if value.is_exact_instance_of::<PyFloat>() {
+            let float = value.cast_exact::<PyFloat>()?;
             self.write_float(float.value(), writer)?;
-        } else if ob_type == PyBool::type_object_raw(py) {
-            let b = unsafe { value.cast_unchecked::<PyBool>() };
+        } else if value.is_exact_instance_of::<PyBool>() {
+            let b = value.cast_exact::<PyBool>()?;
             writer.write_bool(b.is_true());
         } else if value.is_none() {
             writer.write_null();
-        } else if ob_type == PyDict::type_object_raw(py) {
-            let dict = unsafe { value.cast_unchecked::<PyDict>() };
+        } else if value.is_exact_instance_of::<PyDict>() {
+            let dict = value.cast_exact::<PyDict>()?;
             if dict.is_empty() && self.depth < MAX_DEPTH {
                 writer.write_raw("{}");
             } else {
                 self.write_dict(dict, writer)?;
             }
-        } else if ob_type == PyList::type_object_raw(py) {
-            let list = unsafe { value.cast_unchecked::<PyList>() };
+        } else if value.is_exact_instance_of::<PyList>() {
+            let list = value.cast_exact::<PyList>()?;
             if list.is_empty() && self.depth < MAX_DEPTH {
                 writer.write_raw("[]");
             } else {
                 self.write_seq(list.iter(), writer)?;
             }
-        } else if ob_type == PyTuple::type_object_raw(py) {
-            let tuple = unsafe { value.cast_unchecked::<PyTuple>() };
+        } else if value.is_exact_instance_of::<PyTuple>() {
+            let tuple = value.cast_exact::<PyTuple>()?;
             if tuple.is_empty() && self.depth < MAX_DEPTH {
                 writer.write_raw("[]");
             } else {
-                self.write_seq(tuple.iter(), writer)?;
+                self.write_tuple(tuple, writer)?;
             }
         } else {
             self.write_other(value, writer)?;
@@ -204,11 +207,11 @@ impl<'py> State<'_, 'py> {
     ) -> Result<(), PyErr> {
         let py = value.py();
         let types = Types::get(py)?;
-        if value.get_type_ptr() == types.decimal {
+        if value.get_type_ptr() as usize == types.decimal {
             self.write_number(value.str()?.to_str()?, writer)?;
         } else if let Some(text) = exact_text(value, types)? {
             // nothing in it has to be escaped
-            writer.write_raw(text.quoted());
+            writer.write_raw_ascii(text.quoted());
         } else {
             match self.kind(value)? {
                 Kind::Dataclass { fields, has_dict } => self.write_dataclass(value, &fields, has_dict, writer)?,
@@ -236,7 +239,7 @@ impl<'py> State<'_, 'py> {
         } else if let Ok(list) = value.cast::<PyList>() {
             self.write_seq(list.iter(), writer)?;
         } else if let Ok(tuple) = value.cast::<PyTuple>() {
-            self.write_seq(tuple.iter(), writer)?;
+            self.write_tuple(tuple, writer)?;
         } else if let Ok(dict) = value.cast::<PyDict>() {
             self.write_dict(dict, writer)?;
         } else if let Ok(float) = value.cast::<PyFloat>() {
@@ -249,7 +252,7 @@ impl<'py> State<'_, 'py> {
         } else if value.is_instance(Types::get(py)?.decimal_type.bind(py))? {
             self.write_number(decimal_str(value)?.to_str()?, writer)?;
         } else if let Some(text) = subclass_text(value)? {
-            writer.write_raw(text.quoted());
+            writer.write_raw_ascii(text.quoted());
         } else if let Some(fallback) = self.fallback {
             let replacement = fallback.call1((value,))?;
             self.write_in_place_of(&replacement, writer)?;
@@ -289,7 +292,9 @@ impl<'py> State<'_, 'py> {
             let mut names = Vec::new();
             for (name, field) in fields.cast_into::<PyDict>()? {
                 if field.getattr(pyo3::intern!(py, "_field_type"))?.is(marker) {
-                    names.push(name.cast_into::<PyString>()?);
+                    let name = name.cast_into::<PyString>()?;
+                    let key = name.to_str()?.into();
+                    names.push(Field { name, key });
                 }
             }
             Kind::Dataclass {
@@ -320,7 +325,7 @@ impl<'py> State<'_, 'py> {
     fn write_dataclass<F: JsonFormat>(
         &mut self,
         value: &Bound<'py, PyAny>,
-        fields: &[Bound<'py, PyString>],
+        fields: &[Field<'py>],
         has_dict: bool,
         writer: &mut Writer<'_, '_, F>,
     ) -> Result<(), PyErr> {
@@ -333,15 +338,15 @@ impl<'py> State<'_, 'py> {
         };
         self.enter()?;
         writer.start_object();
-        for name in fields {
-            writer.write_key(name.to_str()?);
-            let field = match &dict {
-                Some(dict) => dict.get_item(name)?,
+        for field in fields {
+            writer.write_key(&field.key);
+            let in_dict = match &dict {
+                Some(dict) => dict.get_item(&field.name)?,
                 None => None,
             };
-            match field {
-                Some(field) => self.write(&field, writer)?,
-                None => self.write(&value.getattr(name)?, writer)?,
+            match in_dict {
+                Some(in_dict) => self.write(&in_dict, writer)?,
+                None => self.write(&value.getattr(&field.name)?, writer)?,
             }
         }
         writer.end_object();
@@ -366,6 +371,22 @@ impl<'py> State<'_, 'py> {
         self.enter()?;
         writer.start_array();
         for item in items {
+            self.write(&item, writer)?;
+        }
+        writer.end_array();
+        self.leave();
+        Ok(())
+    }
+
+    /// Write a tuple as an array. Its items cannot change, so they are borrowed from it.
+    fn write_tuple<F: JsonFormat>(
+        &mut self,
+        tuple: &Bound<'py, PyTuple>,
+        writer: &mut Writer<'_, '_, F>,
+    ) -> Result<(), PyErr> {
+        self.enter()?;
+        writer.start_array();
+        for item in tuple.iter_borrowed() {
             self.write(&item, writer)?;
         }
         writer.end_array();
@@ -450,7 +471,12 @@ impl<'py> State<'_, 'py> {
                     let msg = "dictionary keys changed during iteration";
                     return Err(PyRuntimeError::new_err(msg));
                 };
-                self.write_key(&key, writer, 0)?;
+                // most keys are a `str`
+                if key.is_exact_instance_of::<PyString>() {
+                    writer.write_key(key.cast_exact::<PyString>()?.to_str()?);
+                } else {
+                    self.write_key(&key, writer, 0)?;
+                }
                 self.write(&value, writer)?;
             }
             Ok(())
@@ -517,11 +543,10 @@ fn decimal_str<'py>(value: &Bound<'py, PyAny>) -> Result<Bound<'py, PyString>, P
 /// fields of the object.
 #[inline]
 fn exact_text(value: &Bound<'_, PyAny>, types: &Types) -> Result<Option<Text>, PyErr> {
-    let pointer = value.get_type_ptr();
+    let address = value.get_type_ptr() as usize;
     let mut text = Text::new();
-    if pointer == types.datetime {
-        // SAFETY: here and below, the object's type is exactly the one cast to
-        let datetime = unsafe { value.cast_unchecked::<PyDateTime>() };
+    if address == types.datetime {
+        let datetime = value.cast_exact::<PyDateTime>()?;
         text.date(
             datetime.get_year().unsigned_abs(),
             datetime.get_month(),
@@ -535,13 +560,13 @@ fn exact_text(value: &Bound<'_, PyAny>, types: &Types) -> Result<Option<Text>, P
             datetime.get_microsecond(),
         );
         if let Some(tzinfo) = datetime.get_tzinfo() {
-            text.offset(&tzinfo, Some(value))?;
+            text.offset(&tzinfo, Some(value), types)?;
         }
-    } else if pointer == types.date {
-        let date = unsafe { value.cast_unchecked::<PyDate>() };
+    } else if address == types.date {
+        let date = value.cast_exact::<PyDate>()?;
         text.date(date.get_year().unsigned_abs(), date.get_month(), date.get_day());
-    } else if pointer == types.time {
-        let time = unsafe { value.cast_unchecked::<PyTime>() };
+    } else if address == types.time {
+        let time = value.cast_exact::<PyTime>()?;
         text.time(
             time.get_hour(),
             time.get_minute(),
@@ -549,9 +574,9 @@ fn exact_text(value: &Bound<'_, PyAny>, types: &Types) -> Result<Option<Text>, P
             time.get_microsecond(),
         );
         if let Some(tzinfo) = time.get_tzinfo() {
-            text.offset(&tzinfo, None)?;
+            text.offset(&tzinfo, None, types)?;
         }
-    } else if pointer == types.uuid {
+    } else if address == types.uuid {
         text.uuid(value)?;
     } else {
         return Ok(None);
@@ -599,7 +624,7 @@ fn subclass_text(value: &Bound<'_, PyAny>) -> Result<Option<Text>, PyErr> {
         );
         let tzinfo = value.getattr(pyo3::intern!(py, "tzinfo"))?;
         if !tzinfo.is_none() {
-            text.offset(&tzinfo, date.then_some(value))?;
+            text.offset(&tzinfo, date.then_some(value), Types::get(py)?)?;
         }
     }
     text.close();
@@ -633,20 +658,14 @@ impl Text {
 
     /// The text with its quotes, which is a JSON value as none of it has to be escaped.
     #[inline]
-    fn quoted(&self) -> &str {
-        Self::ascii(&self.bytes[..self.len])
+    fn quoted(&self) -> &[u8] {
+        &self.bytes[..self.len]
     }
 
     #[inline]
     fn unquoted(&self) -> &str {
-        Self::ascii(&self.bytes[1..self.len - 1])
-    }
-
-    #[inline]
-    fn ascii(bytes: &[u8]) -> &str {
-        debug_assert!(bytes.is_ascii());
-        // SAFETY: every byte pushed is an ASCII digit, letter or punctuation
-        unsafe { std::str::from_utf8_unchecked(bytes) }
+        // every byte pushed is an ASCII digit, letter or punctuation
+        std::str::from_utf8(&self.bytes[1..self.len - 1]).expect("ASCII")
     }
 
     #[inline]
@@ -741,7 +760,17 @@ impl Text {
     ///
     /// * `tzinfo` - the time zone
     /// * `datetime` - what to ask it for its offset at, `None` for a `time`
-    fn offset(&mut self, tzinfo: &Bound<'_, PyAny>, datetime: Option<&Bound<'_, PyAny>>) -> Result<(), PyErr> {
+    /// * `types` - where `datetime.timezone.utc` is, which is not asked
+    fn offset(
+        &mut self,
+        tzinfo: &Bound<'_, PyAny>,
+        datetime: Option<&Bound<'_, PyAny>>,
+        types: &Types,
+    ) -> Result<(), PyErr> {
+        if tzinfo.as_ptr() as usize == types.utc {
+            self.push(b'Z');
+            return Ok(());
+        }
         let py = tzinfo.py();
         let offset = tzinfo.call_method1(pyo3::intern!(py, "utcoffset"), (datetime,))?;
         if offset.is_none() {
@@ -825,22 +854,21 @@ fn enum_type(py: Python<'_>) -> Result<&Bound<'_, PyType>, PyErr> {
     ENUM_TYPE.import(py, "enum", "Enum")
 }
 
-/// The types that are looked for by their pointer, which one comparison finds.
+/// The types that are looked for by their address, which one comparison finds.
 struct Types {
-    decimal: *mut pyo3::ffi::PyTypeObject,
-    datetime: *mut pyo3::ffi::PyTypeObject,
-    date: *mut pyo3::ffi::PyTypeObject,
-    time: *mut pyo3::ffi::PyTypeObject,
-    uuid: *mut pyo3::ffi::PyTypeObject,
-    /// Keep `decimal` and `uuid` alive, and are what a subclass is tested against.
+    decimal: usize,
+    datetime: usize,
+    date: usize,
+    time: usize,
+    uuid: usize,
+    /// `datetime.timezone.utc`, whose offset is zero without asking it.
+    utc: usize,
+    /// These keep `decimal`, `uuid` and `utc` alive, and the types are what a subclass is tested
+    /// against.
     decimal_type: Py<PyType>,
     uuid_type: Py<PyType>,
+    _utc: Py<PyAny>,
 }
-
-// SAFETY: the pointers are only compared, and are to types that live as long as the interpreter
-// or that `decimal_type` and `uuid_type` keep alive
-unsafe impl Send for Types {}
-unsafe impl Sync for Types {}
 
 impl Types {
     #[inline]
@@ -849,14 +877,17 @@ impl Types {
         TYPES.get_or_try_init(py, || {
             let decimal_type = py.import("decimal")?.getattr("Decimal")?.cast_into::<PyType>()?;
             let uuid_type = py.import("uuid")?.getattr("UUID")?.cast_into::<PyType>()?;
+            let utc = py.import("datetime")?.getattr("timezone")?.getattr("utc")?;
             Ok(Self {
-                decimal: decimal_type.as_type_ptr(),
-                datetime: PyDateTime::type_object_raw(py),
-                date: PyDate::type_object_raw(py),
-                time: PyTime::type_object_raw(py),
-                uuid: uuid_type.as_type_ptr(),
+                decimal: decimal_type.as_ptr() as usize,
+                datetime: PyDateTime::type_object_raw(py) as usize,
+                date: PyDate::type_object_raw(py) as usize,
+                time: PyTime::type_object_raw(py) as usize,
+                uuid: uuid_type.as_ptr() as usize,
+                utc: utc.as_ptr() as usize,
                 decimal_type: decimal_type.unbind(),
                 uuid_type: uuid_type.unbind(),
+                _utc: utc.unbind(),
             })
         })
     }
