@@ -66,7 +66,7 @@ mod jiter_python {
         value: &Bound<'py, PyAny>,
         indent: Option<usize>,
         allow_inf_nan: bool,
-    ) -> PyResult<Bound<'py, PyBytes>> {
+    ) -> Result<Bound<'py, PyBytes>, PyErr> {
         crate::dumps::to_json(py, value, indent, allow_inf_nan)
     }
 

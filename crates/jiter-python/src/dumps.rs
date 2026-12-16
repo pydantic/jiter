@@ -22,7 +22,7 @@ pub fn to_json<'py>(
     value: &Bound<'py, PyAny>,
     indent: Option<usize>,
     allow_inf_nan: bool,
-) -> PyResult<Bound<'py, PyBytes>> {
+) -> Result<Bound<'py, PyBytes>, PyErr> {
     let mut state = State {
         allow_inf_nan,
         depth: 0,
@@ -50,7 +50,7 @@ struct State {
 }
 
 impl State {
-    fn enter(&mut self) -> PyResult<()> {
+    fn enter(&mut self) -> Result<(), PyErr> {
         if self.depth == MAX_DEPTH {
             return Err(PyRecursionError::new_err(format!(
                 "containers nested more than {MAX_DEPTH} deep, or a circular reference"
@@ -65,7 +65,7 @@ impl State {
     }
 
     /// The JSON constant for a non-finite float, or the `ValueError` raised when they are not allowed.
-    fn inf_nan(&self, value: f64) -> PyResult<&'static str> {
+    fn inf_nan(&self, value: f64) -> Result<&'static str, PyErr> {
         if !self.allow_inf_nan {
             let repr = if value.is_nan() {
                 "nan".to_owned()
@@ -83,7 +83,7 @@ impl State {
         }
     }
 
-    fn write_float<F: JsonFormat>(&self, value: f64, writer: &mut JsonWriter<F>) -> PyResult<()> {
+    fn write_float<F: JsonFormat>(&self, value: f64, writer: &mut JsonWriter<F>) -> Result<(), PyErr> {
         if value.is_finite() {
             writer.write_f64(value);
         } else {
@@ -93,7 +93,7 @@ impl State {
     }
 
     /// Write the text of a number unchanged, so big ints and long decimals keep every digit.
-    fn write_number<F: JsonFormat>(&self, number: &str, writer: &mut JsonWriter<F>) -> PyResult<()> {
+    fn write_number<F: JsonFormat>(&self, number: &str, writer: &mut JsonWriter<F>) -> Result<(), PyErr> {
         if is_json_number(number.as_bytes()) {
             if number.contains('E') {
                 writer.write_raw(&number.replace('E', "e"));
@@ -111,7 +111,7 @@ impl State {
         }
     }
 
-    fn write<F: JsonFormat>(&mut self, value: &Bound<'_, PyAny>, writer: &mut JsonWriter<F>) -> PyResult<()> {
+    fn write<F: JsonFormat>(&mut self, value: &Bound<'_, PyAny>, writer: &mut JsonWriter<F>) -> Result<(), PyErr> {
         let py = value.py();
         let ob_type = value.get_type_ptr();
         if ob_type == PyString::type_object_raw(py) {
@@ -159,7 +159,11 @@ impl State {
     /// Write a value whose type is not exactly one of the JSON types: a subclass of one, a
     /// `LosslessFloat` or a `Decimal`.
     #[inline(never)]
-    fn write_other<F: JsonFormat>(&mut self, value: &Bound<'_, PyAny>, writer: &mut JsonWriter<F>) -> PyResult<()> {
+    fn write_other<F: JsonFormat>(
+        &mut self,
+        value: &Bound<'_, PyAny>,
+        writer: &mut JsonWriter<F>,
+    ) -> Result<(), PyErr> {
         if let Ok(s) = value.cast::<PyString>() {
             writer.write_str(s.to_str()?);
         } else if let Ok(int) = value.cast::<PyInt>() {
@@ -187,7 +191,7 @@ impl State {
         Ok(())
     }
 
-    fn write_int<F: JsonFormat>(&self, int: &Bound<'_, PyInt>, writer: &mut JsonWriter<F>) -> PyResult<()> {
+    fn write_int<F: JsonFormat>(&self, int: &Bound<'_, PyInt>, writer: &mut JsonWriter<F>) -> Result<(), PyErr> {
         if let Ok(i) = int.extract::<i64>() {
             writer.write_i64(i);
             Ok(())
@@ -200,7 +204,7 @@ impl State {
         &mut self,
         items: impl Iterator<Item = Bound<'py, PyAny>>,
         writer: &mut JsonWriter<F>,
-    ) -> PyResult<()> {
+    ) -> Result<(), PyErr> {
         self.enter()?;
         writer.start_array();
         for item in items {
@@ -211,7 +215,7 @@ impl State {
         Ok(())
     }
 
-    fn write_dict<F: JsonFormat>(&mut self, dict: &Bound<'_, PyDict>, writer: &mut JsonWriter<F>) -> PyResult<()> {
+    fn write_dict<F: JsonFormat>(&mut self, dict: &Bound<'_, PyDict>, writer: &mut JsonWriter<F>) -> Result<(), PyErr> {
         self.enter()?;
         writer.start_object();
         with_critical_section(dict, || {
@@ -296,7 +300,7 @@ fn is_json_number(text: &[u8]) -> bool {
 }
 
 /// `int.__repr__(value)`, which a subclass overriding `__repr__` or `__str__` does not change.
-fn int_repr(int: &Bound<'_, PyInt>) -> PyResult<String> {
+fn int_repr(int: &Bound<'_, PyInt>) -> Result<String, PyErr> {
     int.py()
         .get_type::<PyInt>()
         .call_method1(pyo3::intern!(int.py(), "__repr__"), (int,))?
@@ -304,14 +308,14 @@ fn int_repr(int: &Bound<'_, PyInt>) -> PyResult<String> {
 }
 
 /// `Decimal.__str__(value)`, which a subclass overriding `__str__` does not change.
-fn decimal_str(value: &Bound<'_, PyAny>) -> PyResult<String> {
+fn decimal_str(value: &Bound<'_, PyAny>) -> Result<String, PyErr> {
     let py = value.py();
     decimal_type(py)?
         .call_method1(pyo3::intern!(py, "__str__"), (value,))?
         .extract()
 }
 
-fn decimal_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+fn decimal_type(py: Python<'_>) -> Result<&Bound<'_, PyType>, PyErr> {
     static DECIMAL_TYPE: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     DECIMAL_TYPE.import(py, "decimal", "Decimal")
 }
