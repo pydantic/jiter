@@ -225,6 +225,75 @@ fn long_strings() {
 }
 
 #[test]
+fn strings_longer_than_a_step() {
+    // a `Vec` is made longer by at most 8192 bytes at a time, and a string longer than that is
+    // written a step at a time
+    for len in [8191, 8192, 8193, 8200, 16383, 16384, 16385, 24581, 70_000] {
+        let plain = "x".repeat(len);
+        check_str(&plain);
+        for at in [
+            0,
+            1,
+            15,
+            16,
+            8175,
+            8176,
+            8190,
+            8191,
+            8192,
+            8193,
+            16384,
+            len - 17,
+            len - 16,
+            len - 1,
+        ] {
+            if at < len {
+                let mut value = plain.clone();
+                value.replace_range(at..=at, "\n");
+                check_str(&value);
+            }
+        }
+        // into a `Vec` that has the room, with other output before it or not
+        for before in [0, 100, 9000] {
+            let mut json = Vec::with_capacity(before + len + 100);
+            json.resize(before, b' ');
+            let mut writer = JsonWriter::new(&mut json);
+            writer.write_str(&plain);
+            writer.finish();
+            assert_eq!(json.len(), before + len + 2);
+            assert_eq!(&json[before..], format!("\"{plain}\"").as_bytes());
+        }
+    }
+}
+
+#[test]
+fn capacity_for_the_json_is_enough() {
+    let long = "x".repeat(20_000);
+    for count in [0, 1, 10, 1000, 100_000] {
+        for text in ["", "short", "new\nline", long.as_str()] {
+            let write = |json: &mut Vec<u8>| {
+                let mut writer = JsonWriter::new(json);
+                writer.start_array();
+                for n in 0..count {
+                    writer.write_u64(n);
+                }
+                writer.write_str(text);
+                writer.end_array();
+                writer.finish();
+            };
+            let mut expected = Vec::new();
+            write(&mut expected);
+            // 64 bytes more than the JSON, which a writer needs for what it writes ahead
+            let mut json = Vec::with_capacity(expected.len() + 64);
+            let pointer = json.as_ptr();
+            write(&mut json);
+            assert_eq!(json, expected);
+            assert_eq!(json.as_ptr(), pointer, "count={count} text={}", text.len());
+        }
+    }
+}
+
+#[test]
 fn escaped_string_at_the_end_of_the_buffer() {
     // the buffer is first 1024 bytes, then twice that
     for before in 900..2100 {
