@@ -125,8 +125,9 @@ anchors, and `make docs-dev` previews them in a sibling checkout of unified-docs
 - The guides and examples are written by hand. A change to the public API of the crate or of the
   Python package needs the page that describes it changed too.
 
-- The table in `docs/performance/index.md` is a copy of the one under Benchmarks in `README.md`. Change
-  both together.
+- The parsing table in `docs/performance/index.md` is a copy of the one under Benchmarks in `README.md`.
+  Change both together. The table for writing JSON is only on that page, and comes from
+  `cargo bench -p jiter -F serde --bench serialize`.
 
 - `pip/uv-add jiter` in a `bash` block is shorthand which the site expands into a pair of tabs, one
   with `pip install jiter` and one with `uv add jiter`. mkdocs shows it as written.

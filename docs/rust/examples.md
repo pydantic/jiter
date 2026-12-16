@@ -160,6 +160,77 @@ assert_eq!(slowest, Some(Event { event: "search", user: "bob", ms: 250 }));
 A `&str` field fails for a string with an escape sequence in it.
 Use `Cow<str>` with `#[serde(borrow)]` where that can happen, see [borrowing strings](serde.md#borrowing-strings).
 
+## Write JSON lines with serde
+
+`write_to_vec` appends the JSON for a value to a `Vec<u8>`, so a file of JSON lines can be built in one buffer with
+no allocation for each record.
+
+```rust
+use serde::Serialize;
+
+#[derive(Serialize)]
+struct Event<'a> {
+    event: &'a str,
+    user: &'a str,
+    ms: u32,
+}
+
+let events = [
+    Event { event: "login", user: "alice", ms: 12 },
+    Event { event: "search", user: "bob", ms: 250 },
+];
+
+let mut lines = Vec::new();
+for event in &events {
+    jiter::serde::write_to_vec(&mut lines, event).unwrap();
+    lines.push(b'\n');
+}
+
+let expected = r#"{"event":"login","user":"alice","ms":12}
+{"event":"search","user":"bob","ms":250}
+"#;
+assert_eq!(String::from_utf8(lines).unwrap(), expected);
+```
+
+## Write a response without building it first
+
+[`JsonWriter`](writing.md) writes rows straight from an iterator, so a large response needs no `Vec` of structs and
+no `JsonValue` in memory.
+A part which is already JSON, here a cached summary, is copied in with `write_raw`.
+
+```rust
+use jiter::JsonWriter;
+
+fn write_page(json: &mut Vec<u8>, rows: impl Iterator<Item = (u64, f64)>, summary: &str) {
+    let mut writer = JsonWriter::new(json);
+    writer.start_object();
+    writer.write_key("rows");
+    writer.start_array();
+    for (id, score) in rows {
+        writer.start_object();
+        writer.write_key("id");
+        writer.write_u64(id);
+        writer.write_key("score");
+        writer.write_f64(score);
+        writer.end_object();
+    }
+    writer.end_array();
+    writer.write_key("summary");
+    writer.write_raw(summary);
+    writer.end_object();
+    writer.finish();
+}
+
+let mut json = Vec::new();
+let rows = (1..=2).map(|id| (id, id as f64 / 4.0));
+write_page(&mut json, rows, r#"{"mean":0.375}"#);
+
+assert_eq!(
+    String::from_utf8(json).unwrap(),
+    r#"{"rows":[{"id":1,"score":0.25},{"id":2,"score":0.5}],"summary":{"mean":0.375}}"#
+);
+```
+
 ## Read a document that is still arriving
 
 `PartialMode` lets `JsonValue` parse a document which stops early, for input that arrives in pieces.

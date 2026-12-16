@@ -122,6 +122,102 @@ except ValueError as e:
     #> invalid config: Detected duplicate key "timeout" at line 4 column 15
 ```
 
+## Write a file of JSON lines
+
+`to_json` returns `bytes` with no line break inside them, so each record is one write to a file opened in binary
+mode, followed by a newline.
+Dataclasses, dates and UUIDs are written without a `fallback`.
+
+```python
+import io
+from dataclasses import dataclass
+from datetime import date
+from uuid import UUID
+
+import jiter
+
+
+@dataclass
+class Event:
+    id: UUID
+    on: date
+    user: str
+
+
+events = [
+    Event(UUID(int=1), date(2026, 1, 5), 'alice'),
+    Event(UUID(int=2), date(2026, 1, 6), 'bob'),
+]
+
+# stands in for `open('events.jsonl', 'wb')`
+file = io.BytesIO()
+for event in events:
+    file.write(jiter.to_json(event))
+    file.write(b'\n')
+
+print(file.getvalue().decode())
+"""
+{"id":"00000000-0000-0000-0000-000000000001","on":"2026-01-05","user":"alice"}
+{"id":"00000000-0000-0000-0000-000000000002","on":"2026-01-06","user":"bob"}
+"""
+```
+
+## Serialize your own types
+
+`fallback` is called for each value `to_json` has no rule for, and returns something it can write.
+One function can handle every such type in an application.
+
+```python
+from ipaddress import IPv4Address
+from pathlib import PurePosixPath
+
+import jiter
+
+
+def fallback(value: object) -> object:
+    if isinstance(value, (set, frozenset)):
+        return sorted(value)
+    if isinstance(value, (IPv4Address, PurePosixPath)):
+        return str(value)
+    raise TypeError(f'cannot serialize {type(value).__name__}')
+
+
+server = {
+    'address': IPv4Address('10.0.0.7'),
+    'root': PurePosixPath('/srv/www'),
+    'roles': {'web', 'cache'},
+}
+print(jiter.to_json(server, fallback=fallback, indent=2).decode())
+"""
+{
+  "address": "10.0.0.7",
+  "root": "/srv/www",
+  "roles": [
+    "cache",
+    "web"
+  ]
+}
+"""
+```
+
+## Change one number and keep the rest exact
+
+Reading with `float_mode='lossless-float'` keeps each float as the bytes it was written with, and `to_json` writes
+those bytes back.
+A document can be edited without any number in it being rounded.
+
+```python
+import jiter
+
+json_data = b'{"rate":0.1000000000000000000001,"limit":10,"note":"unchanged"}'
+
+data = jiter.from_json(json_data, float_mode='lossless-float')
+data['limit'] = 20
+
+print(jiter.to_json(data))
+#> b'{"rate":0.1000000000000000000001,"limit":20,"note":"unchanged"}'
+```
+
 ## Parse an HTTP response body
 
 HTTP clients give the body of a response as `bytes`, so it can go to `from_json` without being decoded to `str`

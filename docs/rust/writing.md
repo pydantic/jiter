@@ -168,12 +168,122 @@ The two kinds of writer are different types: `JsonWriter<'a>` is the compact one
 `JsonWriter<'a, PrettyFormat>`.
 A function which takes either is generic over [`JsonFormat`](api/writer.md#jsonformat).
 
-## Other buffers
+## Buffers
+
+A writer keeps a few bytes of the `Vec` ahead of the JSON it has written, and `finish` cuts the `Vec` back to the
+JSON.
+So a `Vec` is only left alone, with no reallocation, if its spare capacity holds the JSON and
+[`JsonBuffer::ROOM`](api/writer.md#jsonbuffer) bytes more, which is 64.
+
+```rust
+use jiter::{JsonBuffer, JsonWriter};
+
+let mut json = Vec::with_capacity(8 + <Vec<u8> as JsonBuffer>::ROOM);
+let allocation = json.as_ptr();
+
+let mut writer = JsonWriter::new(&mut json);
+writer.start_array();
+writer.write_u64(1);
+writer.write_u64(2);
+writer.end_array();
+writer.finish();
+
+assert_eq!(json, b"[1,2]");
+assert_eq!(json.as_ptr(), allocation);
+```
+
+To write many documents, clear one `Vec` between them and write into it again.
+It keeps its capacity, so after the first few documents nothing is allocated.
+
+```rust
+use jiter::JsonWriter;
+
+let mut json = Vec::new();
+let mut lengths = Vec::new();
+for id in [1, 22, 333] {
+    json.clear();
+    let mut writer = JsonWriter::new(&mut json);
+    writer.start_object();
+    writer.write_key("id");
+    writer.write_u64(id);
+    writer.end_object();
+    writer.finish();
+    lengths.push(json.len());
+}
+
+assert_eq!(json, br#"{"id":333}"#);
+assert_eq!(lengths, [8, 9, 10]);
+```
+
+### Other buffers
 
 A writer can append to any type which implements [`JsonBuffer`](api/writer.md#jsonbuffer), not only a `Vec<u8>`.
 The trait is for a buffer whose bytes are all initialized and which can be made longer, so that JSON can be written
 where it is wanted without a copy.
 The Python package uses it to write straight into the `bytes` object that `to_json` returns.
+
+An implementation dereferences to its bytes, and has two methods:
+
+- `extend_zeroed(len)` makes the buffer `len` bytes long, with zeros in the new bytes.
+- `truncate(len)` makes it shorter.
+
+```rust
+use std::ops::{Deref, DerefMut};
+
+use jiter::{JsonBuffer, JsonWriter};
+
+/// Counts how many times the writer made it longer.
+#[derive(Default)]
+struct Counted {
+    bytes: Vec<u8>,
+    extended: usize,
+}
+
+impl Deref for Counted {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl DerefMut for Counted {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        &mut self.bytes
+    }
+}
+
+impl JsonBuffer for Counted {
+    fn extend_zeroed(&mut self, len: usize) {
+        self.extended += 1;
+        self.bytes.resize(len, 0);
+    }
+
+    fn truncate(&mut self, len: usize) {
+        self.bytes.truncate(len);
+    }
+}
+
+let mut buffer = Counted::default();
+let mut writer = JsonWriter::new(&mut buffer);
+writer.write_str("hello");
+writer.finish();
+
+assert_eq!(buffer.bytes, br#""hello""#);
+assert_eq!(buffer.extended, 1);
+```
+
+The trait's other items have defaults, and set how the buffer grows:
+
+- `MIN_LEN`, 1024 by default, is the least length the buffer is given the first time it has to be longer.
+- `MAX_STEP` is the most it is made longer by at a time, beyond what a write needs.
+  Up to that the length doubles.
+  It has no limit by default, and is 8 kB for a `Vec<u8>`.
+  With a limit, `extend_zeroed` is called once for each step, so it has to allocate ahead of the length it is given, as
+  `Vec::resize` does.
+- `capacity` returns the length the buffer can be given without allocating.
+  The writer does not make the buffer longer than that while the JSON fits.
+  The default returns the buffer's length.
 
 ## Matching `serde_json`
 

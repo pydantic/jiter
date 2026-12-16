@@ -1,12 +1,13 @@
 ---
 title: Performance
-description: "Benchmarks of jiter against serde_json, how they are measured and how to run them."
+description: "Benchmarks of jiter against serde_json for parsing and for writing JSON, how they are measured and how to run them."
 ---
 
 # Performance
 
 jiter's Rust benchmarks parse a set of documents with jiter and with [`serde_json`](https://docs.rs/serde_json), and
 report the time for each.
+A second set [writes JSON](#writing-json-in-rust) with both.
 They run on every commit with [CodSpeed](https://codspeed.io/pydantic/jiter), which records how jiter's own times
 change.
 
@@ -71,6 +72,42 @@ The `serde` column builds a `serde_json::Value`, which is slower than deserializ
 `serde_json::from_slice`, so it says nothing about [`jiter::serde`](../rust/serde.md) against `serde_json` for typed
 data.
 
+## Writing JSON in Rust
+
+Each row writes one of the three documents of
+[nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark) into a new `Vec<u8>`, with jiter and with
+`serde_json`:
+
+- **struct** rows serialize typed structs which derive `Serialize`, with
+  [`jiter::serde::to_vec`](../rust/serde.md#serializing) and `serde_json::to_vec`.
+- **value** rows write a parsed [`JsonValue`](../rust/json-value.md#writing-a-value-back), with `JsonValue::to_json`
+  and with `serde_json` serializing the same `JsonValue`.
+- **indented** rows write the JSON indented by two spaces, with `to_vec_pretty` and `to_json_pretty`.
+
+Each benchmark checks first that the two give the same bytes.
+`twitter` is mostly strings, many of them not ASCII, `citm_catalog` is mostly integers and object keys, and `canada`
+is nearly all floats.
+
+| benchmark        | `jiter` | `serde_json` | `serde_json`/`jiter` |
+| ---------------- | ------: | -----------: | -------------------: |
+| **twitter**      |         |              |                      |
+| struct           |  88.8µs |      283.5µs |                 3.2x |
+| struct, indented | 121.5µs |      444.5µs |                 3.7x |
+| value            |  99.4µs |      311.6µs |                 3.1x |
+| value, indented  | 129.4µs |      477.3µs |                 3.7x |
+| **citm_catalog** |         |              |                      |
+| struct           | 154.7µs |      349.0µs |                 2.3x |
+| struct, indented | 286.6µs |      978.7µs |                 3.4x |
+| value            | 248.8µs |      438.1µs |                 1.8x |
+| value, indented  | 347.8µs |       1.11ms |                 3.2x |
+| **canada**       |         |              |                      |
+| struct           |  1.38ms |       1.61ms |                 1.2x |
+| struct, indented |  1.91ms |       4.70ms |                 2.5x |
+| value            |  1.38ms |       1.97ms |                 1.4x |
+| value, indented  |  1.99ms |       4.81ms |                 2.4x |
+
+The figures were measured in December 2026 on an Apple M3 Max.
+
 ## Why it is fast
 
 - Strings are scanned and integers decoded sixteen bytes at a time, with NEON on aarch64 and SSE2 on x86-64.
@@ -79,6 +116,10 @@ data.
   `Jiter` returns a `&str` which borrows from the input, unless the string has an escape sequence to decode.
 - A `JsonValue` is built with explicit stacks and no recursion, and can
   [reuse its allocations](../rust/json-value.md#parsing-many-documents) from one document to the next.
+- The writer copies a string into the output sixteen bytes at a time, and stops only at a character which needs an
+  escape.
+- A float with at most eight digits after the point is written without the general shortest-digits algorithm, which
+  is kept for the floats that need it.
 - In Python, `dict`, `list` and `str` objects are built directly from the input with no tree in between, and short
   strings come from [a cache](../python/string-cache.md).
 
@@ -91,7 +132,8 @@ JITER_BENCH_SEED=0 python3 crates/jiter/benches/generate_big.py   # writes big.j
 cargo bench -p jiter -F python,serde             # everything
 cargo bench -p jiter -F serde --bench serialize  # the serializer, against serde_json
 cargo bench -p jiter --bench json_cases          # the corpus, needs a built checkout of json-cases
-make python-bench                                # the Python package against json and orjson
+make python-bench                                # the Python package's parsing against json and orjson
+uv run --no-sync crates/jiter-python/bench.py --mode dumps   # and its serialization, after `make python-bench`
 ```
 
 The corpus benchmark registers nothing unless [json-cases](https://github.com/samuelcolvin/json-cases) is cloned
