@@ -239,6 +239,9 @@ impl<'a, F: JsonFormat> JsonWriter<'a, F> {
             & (value.to_bits() != (-0.0f64).to_bits());
         if integral {
             self.integral_float(integer);
+        } else if let Some(scaled) = short_decimal(value) {
+            // mutants-equivalent: `< with <=` `short_decimal` takes neither zero
+            self.decimal(value < 0.0, scaled);
         } else {
             self.float(value, value.is_finite(), b',');
         }
@@ -478,6 +481,36 @@ impl<'a, F: JsonFormat> JsonWriter<'a, F> {
         self.put(bytes.to_le_bytes(), 8 + suffix_len);
     }
 
+    /// Write a float which [`short_decimal`] found to be `scaled / 10^8`, and a comma.
+    #[inline(always)]
+    fn decimal(&mut self, negative: bool, scaled: u64) {
+        let integer = (scaled / DECIMAL_SCALE) as u32;
+        let fraction = eight_digits((scaled % DECIMAL_SCALE) as u32);
+        // the zeros at the end of the fraction are in the high bytes, one digit is kept
+        let fraction_len = 8 - (fraction | 1).leading_zeros() as usize / 8;
+        let sign = usize::from(negative);
+        let dst = self.spare(DECIMAL_MAX);
+        dst[0] = b'-';
+        // the digits before the point and the point, most floats have few of those digits
+        let (word, integer_len) = if integer < 10_000 {
+            let digits = four_digits(integer);
+            let shift = (digits | (1 << 24)).trailing_zeros() & !7;
+            let ascii = (digits >> shift) + (ASCII_ZEROS as u32 >> shift);
+            (u64::from(ascii), 4 - shift as usize / 8)
+        } else {
+            // at most seven digits, `short_decimal` takes nothing as large as 10^7
+            up_to_eight_digits(integer)
+        };
+        // mutants-equivalent: `| with ^` the bytes above the digits are zero
+        let word = word | (u64::from(b'.') << (integer_len * 8));
+        dst[sign..sign + 8].copy_from_slice(&word.to_le_bytes());
+        let point = sign + integer_len;
+        dst[point + 1..point + 9].copy_from_slice(&(fraction + ASCII_ZEROS).to_le_bytes());
+        let end = point + 1 + fraction_len;
+        dst[end] = b',';
+        self.pos += end + 1;
+    }
+
     /// Write a float which has no fractional part.
     #[inline(always)]
     fn integral_float(&mut self, value: i64) {
@@ -567,6 +600,42 @@ mod sealed {
     pub trait Sealed {}
     impl Sealed for super::CompactFormat {}
     impl Sealed for super::PrettyFormat {}
+}
+
+/// Whether `value` is a decimal with at most eight digits after the point, between 10^-5 and
+/// 10^7 in size. Most floats in JSON are, and finding out is a lot less work than finding the
+/// shortest decimal for a float in general.
+///
+/// Returns `|value| * 10^8`. That has at most 15 digits, and no two decimals of 15 digits are
+/// close enough to be the same `f64`, so it is the shortest decimal for `value`.
+#[inline(always)]
+#[allow(
+    clippy::float_cmp,
+    clippy::cast_sign_loss,
+    clippy::manual_range_contains,
+    clippy::needless_bitwise_bool
+)]
+fn short_decimal(value: f64) -> Option<u64> {
+    // mutants-equivalent: `with None` the general algorithm writes the same digits
+    let size = value.abs();
+    // mutants-equivalent: `* with +`, `* with /` another number either fails the tests below or is
+    // the same decimal
+    let product = size * DECIMAL_SCALE as f64;
+    // mutants-equivalent: `+ with *`, `+ with -` as for `product`
+    let scaled = (product + 0.5) as u64;
+    // a float with more digits is almost never this close to a whole number, and most floats that
+    // are not short decimals are turned away here, for less than the division costs
+    // mutants-equivalent: `- with +`, `- with /`, `> with ==`, `> with <`, `> with >=`, `* with +`,
+    // `* with /` the division makes the same test, and the general algorithm writes the same digits
+    if (product - scaled as f64).abs() > product * ROUNDING {
+        return None;
+    }
+    // the division is exact arithmetic rounded once, as parsing the decimal is
+    // mutants-equivalent: `/ with %`, `/ with *` gives a whole number, which `size` is not
+    let exact = scaled as f64 / DECIMAL_SCALE as f64 == size;
+    // one test rather than three, whether a float is a short decimal is not always predictable
+    // mutants-equivalent: `< with ==`, `< with <=` 10^7 is written as an integral float
+    (exact & (size >= 1e-5) & (size < 1e7)).then_some(scaled)
 }
 
 /// A line break and the indentation after it, as much of that as one write holds.
@@ -749,6 +818,35 @@ fn eight_digits(n: u32) -> u64 {
 
 const ASCII_ZEROS: u64 = ONES * b'0' as u64;
 
+const DECIMAL_SCALE: u64 = 100_000_000;
+
+/// How far `value * 10^8` can be from a whole number when `value` is a short decimal, as a
+/// fraction of it: the rounding of the decimal to a float and of the product, with room to spare.
+// mutants-equivalent: `* with +`, `* with /` only how many floats `short_decimal` turns away early
+const ROUNDING: f64 = 4.0 * f64::EPSILON;
+
+/// The most that [`JsonWriter::decimal`] writes: a sign, seven digits, a point, eight digits and
+/// a comma.
+const DECIMAL_MAX: usize = 18;
+
+#[inline(always)]
+fn word(bytes: &[u8; 8]) -> u64 {
+    // mutants-equivalent: `with 0`, `with 1` a zero byte is escaped, so `string_escaped` writes the string
+    u64::from_le_bytes(*bytes)
+}
+
+/// The digits of `n`, which is less than 10^4, as bytes holding 0 to 9 with the most significant
+/// digit in the lowest byte.
+#[inline(always)]
+fn four_digits(n: u32) -> u32 {
+    let hundreds = (n * 5243) >> 19;
+    // mutants-equivalent: `| with ^` the two sides share no bits
+    let twos = hundreds | ((n - hundreds * 100) << 16);
+    let tens = ((twos * 103) >> 10) & 0x000f_000f;
+    // mutants-equivalent: `| with ^` the two sides share no bits
+    tens | ((twos - tens * 10) << 8)
+}
+
 /// Copy `src`, which is at most 32 bytes, to the start of `dst`.
 #[inline(always)]
 fn copy_short(dst: &mut [u8], src: &[u8]) {
@@ -788,12 +886,6 @@ fn escape_mask(word: u64) -> u64 {
     let backslash = (word ^ (ONES * b'\\' as u64)).wrapping_sub(ONES);
     // mutants-equivalent: `& with |`, `& with ^`, `| with ^` still not zero where a byte has to be escaped
     (control | quote | backslash) & !word & HIGH_BITS
-}
-
-#[inline(always)]
-fn word(bytes: &[u8; 8]) -> u64 {
-    // mutants-equivalent: `with 0`, `with 1` a zero byte is escaped, so `string_escaped` writes the string
-    u64::from_le_bytes(*bytes)
 }
 
 /// What each byte is written as in a JSON string, with the length of that in the last byte: the

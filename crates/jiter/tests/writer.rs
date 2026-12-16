@@ -367,6 +367,69 @@ fn floats() {
     assert_eq!(write(|w| w.write_f64(3.0)), "3.0");
 }
 
+/// Floats with few digits after the point are not written by the general algorithm, nor are the
+/// floats on either side of one, which are as close as a float can be to having few digits.
+#[test]
+fn short_decimal_floats() {
+    fn check_around(value: f64) {
+        for bits in value.to_bits().saturating_sub(2)..=value.to_bits() + 2 {
+            check_f64(f64::from_bits(bits));
+            check_f64(-f64::from_bits(bits));
+        }
+    }
+
+    for text in [
+        "0.1",
+        "0.3",
+        "0.5",
+        "1.5",
+        "0.00001",
+        "0.000011",
+        "0.00001234",
+        "0.0000099",
+        "0.00000999",
+        "0.000009999999",
+        "0.00000001",
+        "0.000000015",
+        "0.99999999",
+        "0.999999999",
+        "0.12345678",
+        "0.123456789",
+        "1.00000001",
+        "1.000000001",
+        "9999.5",
+        "9999.99999999",
+        "10000.5",
+        "10000.00000001",
+        "9999999.5",
+        "9999999.99999999",
+        "9999999.999999999",
+        "10000000.5",
+        "10000000.25",
+        "12345678.5",
+        "123456.789",
+        "4503599627370496.5",
+        "9007199254740993",
+        "1e22",
+        "1.7976931348623157e308",
+        "2.2250738585072014e-308",
+    ] {
+        check_around(text.parse().unwrap());
+    }
+    check_f64(0.1 + 0.2);
+    check_f64(1.0 / 3.0);
+    check_f64(f64::MIN_POSITIVE);
+    check_f64(5e-324);
+
+    let mut rng = Rng(11);
+    for _ in 0..100_000 {
+        let digits = rng.next() % 17 + 1;
+        let number = rng.next() % 10u64.pow(digits as u32);
+        let places = rng.next() % 12;
+        check_around(format!("{number}e-{places}").parse().unwrap());
+    }
+}
+
 #[test]
 fn integral_floats() {
     for value in -2000..2000 {
