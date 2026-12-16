@@ -624,6 +624,74 @@ fn pretty_containers() {
     }
 }
 
+/// A buffer of another type than `Vec<u8>`, which starts small and counts how often it grows.
+#[derive(Debug, Default)]
+struct Counted {
+    bytes: Vec<u8>,
+    grown: usize,
+}
+
+impl std::ops::Deref for Counted {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl std::ops::DerefMut for Counted {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        &mut self.bytes
+    }
+}
+
+impl jiter::JsonBuffer for Counted {
+    const MIN_LEN: usize = 16;
+
+    fn extend_zeroed(&mut self, len: usize) {
+        assert!(len > self.bytes.len());
+        self.grown += 1;
+        self.bytes.resize(len, 0);
+    }
+
+    fn truncate(&mut self, len: usize) {
+        assert!(len <= self.bytes.len());
+        self.bytes.truncate(len);
+    }
+}
+
+#[test]
+fn another_buffer() {
+    let mut buf = Counted::default();
+    let mut writer = JsonWriter::new(&mut buf);
+    writer.start_array();
+    writer.write_u64(1);
+    writer.end_array();
+    writer.finish();
+    assert_eq!(buf.bytes, b"[1]");
+    // from nothing to `MIN_LEN`, which holds this
+    assert_eq!(buf.grown, 1);
+
+    let mut buf = Counted::default();
+    let mut writer = JsonWriter::pretty(&mut buf, 2);
+    writer.start_object();
+    writer.write_key("text");
+    writer.write_str(&"a\n".repeat(100));
+    writer.write_key("numbers");
+    writer.start_array();
+    for n in 0..100 {
+        writer.write_f64(f64::from(n) / 4.0);
+    }
+    writer.end_array();
+    writer.end_object();
+    writer.finish();
+    let value: serde_json::Value = serde_json::from_slice(&buf.bytes).unwrap();
+    assert_eq!(value["text"], "a\n".repeat(100));
+    assert_eq!(value["numbers"][99], 24.75);
+    assert_eq!(buf.bytes, serde_json::to_vec_pretty(&value).unwrap());
+    assert!(buf.grown > 1);
+}
+
 #[test]
 fn float_keys() {
     let json = write(|w| {

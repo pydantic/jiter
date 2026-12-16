@@ -1,5 +1,6 @@
 use std::sync::OnceLock;
 
+mod bytes_buffer;
 mod dumps;
 
 pub fn get_jiter_version() -> &'static str {

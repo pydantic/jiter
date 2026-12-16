@@ -9,6 +9,11 @@ use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyT
 
 use jiter::{JsonFormat, JsonWriter, LosslessFloat};
 
+use crate::bytes_buffer::BytesBuffer;
+
+/// A writer of JSON to the `bytes` object that `to_json` returns.
+type Writer<'a, 'py, F> = JsonWriter<'a, F, BytesBuffer<'py>>;
+
 /// Containers nested deeper than this raise `RecursionError`, the same depth `from_json` accepts.
 const MAX_DEPTH: usize = 200;
 
@@ -32,7 +37,7 @@ pub fn to_json<'py>(
         fallback,
         depth: 0,
     };
-    let mut buf = Vec::with_capacity(1024);
+    let mut buf = BytesBuffer::new(py)?;
     if let Some(indent) = indent {
         // an indent that cannot be allocated once cannot be written at any depth
         Vec::<u8>::new()
@@ -46,7 +51,7 @@ pub fn to_json<'py>(
         state.write(value, &mut writer)?;
         writer.finish();
     }
-    Ok(PyBytes::new(py, &buf))
+    buf.finish()
 }
 
 struct State<'a, 'py> {
@@ -89,7 +94,7 @@ impl State<'_, '_> {
         }
     }
 
-    fn write_float<F: JsonFormat>(&self, value: f64, writer: &mut JsonWriter<F>) -> Result<(), PyErr> {
+    fn write_float<F: JsonFormat>(&self, value: f64, writer: &mut Writer<'_, '_, F>) -> Result<(), PyErr> {
         if value.is_finite() {
             writer.write_f64(value);
         } else {
@@ -99,7 +104,7 @@ impl State<'_, '_> {
     }
 
     /// Write the text of a number unchanged, so big ints and long decimals keep every digit.
-    fn write_number<F: JsonFormat>(&self, number: &str, writer: &mut JsonWriter<F>) -> Result<(), PyErr> {
+    fn write_number<F: JsonFormat>(&self, number: &str, writer: &mut Writer<'_, '_, F>) -> Result<(), PyErr> {
         if is_json_number(number.as_bytes()) {
             if number.contains('E') {
                 writer.write_raw(&number.replace('E', "e"));
@@ -117,7 +122,7 @@ impl State<'_, '_> {
         }
     }
 
-    fn write<F: JsonFormat>(&mut self, value: &Bound<'_, PyAny>, writer: &mut JsonWriter<F>) -> Result<(), PyErr> {
+    fn write<F: JsonFormat>(&mut self, value: &Bound<'_, PyAny>, writer: &mut Writer<'_, '_, F>) -> Result<(), PyErr> {
         let py = value.py();
         let ob_type = value.get_type_ptr();
         if ob_type == PyString::type_object_raw(py) {
@@ -170,7 +175,7 @@ impl State<'_, '_> {
     fn write_other<F: JsonFormat>(
         &mut self,
         value: &Bound<'_, PyAny>,
-        writer: &mut JsonWriter<F>,
+        writer: &mut Writer<'_, '_, F>,
     ) -> Result<(), PyErr> {
         let py = value.py();
         let ob_type = value.get_type_ptr();
@@ -228,7 +233,7 @@ impl State<'_, '_> {
     fn write_in_place_of<F: JsonFormat>(
         &mut self,
         value: &Bound<'_, PyAny>,
-        writer: &mut JsonWriter<F>,
+        writer: &mut Writer<'_, '_, F>,
     ) -> Result<(), PyErr> {
         self.enter()?;
         self.write(value, writer)?;
@@ -241,7 +246,7 @@ impl State<'_, '_> {
         &mut self,
         value: &Bound<'_, PyAny>,
         fields: &Bound<'_, PyDict>,
-        writer: &mut JsonWriter<F>,
+        writer: &mut Writer<'_, '_, F>,
     ) -> Result<(), PyErr> {
         let py = value.py();
         let marker = field_marker(py)?;
@@ -261,7 +266,7 @@ impl State<'_, '_> {
         Ok(())
     }
 
-    fn write_int<F: JsonFormat>(&self, int: &Bound<'_, PyInt>, writer: &mut JsonWriter<F>) -> Result<(), PyErr> {
+    fn write_int<F: JsonFormat>(&self, int: &Bound<'_, PyInt>, writer: &mut Writer<'_, '_, F>) -> Result<(), PyErr> {
         if let Ok(i) = int.extract::<i64>() {
             writer.write_i64(i);
             Ok(())
@@ -273,7 +278,7 @@ impl State<'_, '_> {
     fn write_seq<'py, F: JsonFormat>(
         &mut self,
         items: impl Iterator<Item = Bound<'py, PyAny>>,
-        writer: &mut JsonWriter<F>,
+        writer: &mut Writer<'_, '_, F>,
     ) -> Result<(), PyErr> {
         self.enter()?;
         writer.start_array();
@@ -295,7 +300,7 @@ impl State<'_, '_> {
     fn write_key<F: JsonFormat>(
         &self,
         key: &Bound<'_, PyAny>,
-        writer: &mut JsonWriter<F>,
+        writer: &mut Writer<'_, '_, F>,
         members: usize,
     ) -> Result<(), PyErr> {
         let py = key.py();
@@ -337,7 +342,11 @@ impl State<'_, '_> {
         Ok(())
     }
 
-    fn write_dict<F: JsonFormat>(&mut self, dict: &Bound<'_, PyDict>, writer: &mut JsonWriter<F>) -> Result<(), PyErr> {
+    fn write_dict<F: JsonFormat>(
+        &mut self,
+        dict: &Bound<'_, PyDict>,
+        writer: &mut Writer<'_, '_, F>,
+    ) -> Result<(), PyErr> {
         self.enter()?;
         writer.start_object();
         with_critical_section(dict, || {
