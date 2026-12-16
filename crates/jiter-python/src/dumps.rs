@@ -47,26 +47,28 @@ pub fn to_json<'py>(
         Vec::<u8>::new()
             .try_reserve_exact(indent)
             .map_err(|_| PyMemoryError::new_err(format!("cannot allocate an indent of {indent} spaces")))?;
-        let mut writer = JsonWriter::pretty(&mut buf, indent);
-        write_all(&mut state, value, &mut writer)?;
-        writer.finish();
+        write_all(&mut state, value, || JsonWriter::pretty(&mut buf, indent))?;
     } else {
-        let mut writer = JsonWriter::new(&mut buf);
-        write_all(&mut state, value, &mut writer)?;
-        writer.finish();
+        write_all(&mut state, value, || JsonWriter::new(&mut buf))?;
     }
     buf.finish()
 }
 
-/// Write `value`, with the error that Python raised if the `bytes` could not be made longer. A
-/// `JsonWriter` has nowhere to return that to, so [`BytesBuffer`] unwinds with it.
-fn write_all<'py, F: JsonFormat>(
+/// Write `value` with the writer that `writer` makes, and return the error that Python raised if
+/// the `bytes` could not be made longer. A `JsonWriter` has nowhere to return that to, when it is
+/// made or when it writes, so [`BytesBuffer`] unwinds with it.
+fn write_all<'a, 'py: 'a, F: JsonFormat>(
     state: &mut State<'_, 'py>,
     value: &Bound<'py, PyAny>,
-    writer: &mut Writer<'_, '_, F>,
+    writer: impl FnOnce() -> Writer<'a, 'py, F>,
 ) -> Result<(), PyErr> {
     // nothing of the state or the writer is used again if this unwinds
-    let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| state.write(value, writer)));
+    let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut writer = writer();
+        state.write(value, &mut writer)?;
+        writer.finish();
+        Ok(())
+    }));
     match written {
         Ok(result) => result,
         Err(payload) => match payload.downcast::<AllocationError>() {
