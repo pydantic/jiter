@@ -160,6 +160,8 @@ against each change. A mutant that no test fails on is behaviour nothing checks.
 cargo install --locked cargo-mutants cargo-nextest
 make mutants-diff                                   # only what this branch changes against origin/main
 MUTANTS_BASE=upstream/main make mutants-diff        # or against another ref
+make mutants-commits                                # only what the last commit changes
+make mutants-commits COMMITS=HEAD~3..HEAD           # or a range of commits, or one by its hash
 make mutants ARGS="-f crates/jiter/src/value.rs"    # one file
 make mutants ARGS="-F 'in take_value_skip'"         # mutants whose description matches a regex
 make mutants                                        # the whole crate, most of an hour
@@ -205,6 +207,20 @@ CI runs `make mutants-diff` on every pull request against its base branch, in th
 The survivors and the timeouts that no comment accounts for are listed in the job's summary, and
 `mutants.out/` is uploaded as an artifact. The job fails when there are any. It is not required
 to merge.
+
+That job goes over the whole of the pull request's diff each time, so on a large pull request it
+takes a long time to report on a new commit. Before pushing, run `make mutants-commits` for the commits
+that are not pushed yet, which tests only the mutants on the lines they change:
+
+```bash
+make mutants-commits                                  # the last commit
+make mutants-commits COMMITS=origin/my-branch..HEAD   # everything not yet pushed to the branch
+```
+
+`COMMITS` is one commit or a range, as `git diff` takes it. cargo-mutants looks for the changed
+lines in the working tree, so the range has to end at `HEAD`: for a commit whose lines a later
+one changed, it stops with "The diff might be out of date with this source tree". Changes that
+are not committed are not in the diff, but they are in the tree that is tested.
 
 Limits of what a run shows:
 

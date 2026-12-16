@@ -106,6 +106,11 @@ mutants:  ## mutate the whole of the jiter crate, pass extra arguments as ARGS="
 mutants-diff:  ## mutate only the lines this branch changes against origin/main
 	scripts/mutants.py --diff $(ARGS)
 
+.PHONY: mutants-commits
+mutants-commits: export MUTANTS_COMMITS = $(or $(COMMITS),HEAD)
+mutants-commits:  ## mutate only the lines that commits change, as COMMITS=HEAD~3..HEAD, the last commit by default
+	scripts/mutants.py --diff $(ARGS)
+
 .PHONY: mutants-python
 mutants-python:  ## mutate the code behind the Python package, judged by pytest
 	scripts/mutants.py --python $(ARGS)
