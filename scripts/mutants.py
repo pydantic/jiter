@@ -220,7 +220,9 @@ def diff_revisions(commits: str | None, base: str | None) -> str:
     if commits.startswith('-'):
         raise UsageError(f'MUTANTS_COMMITS is `{commits}`, which is not a revision')
     # `rev^!` is the commit alone, against its parent
-    return commits if '..' in commits else f'{commits}^!'
+    if '..' in commits or commits.endswith('^!'):
+        return commits
+    return f'{commits}^!'
 
 
 def write_diff(revisions: str, diff: Path) -> bool:

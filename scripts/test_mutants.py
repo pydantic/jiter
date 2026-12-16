@@ -142,6 +142,7 @@ def test_diff_revisions():
     assert mutants.diff_revisions('', 'upstream/main') == 'upstream/main...HEAD'
     assert mutants.diff_revisions('HEAD', 'upstream/main') == 'HEAD^!'
     assert mutants.diff_revisions('abc123', None) == 'abc123^!'
+    assert mutants.diff_revisions('HEAD~1^!', None) == 'HEAD~1^!'
     assert mutants.diff_revisions('HEAD~3..HEAD', None) == 'HEAD~3..HEAD'
     assert mutants.diff_revisions('HEAD~3..', None) == 'HEAD~3..'
     with pytest.raises(mutants.UsageError, match='not a revision'):
