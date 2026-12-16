@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Take the mutants that a comment accounts for out of a cargo-mutants result.
+"""Take the mutants that a comment accounts for out of a cargo-mutants run, or out of its result.
 
 Two kinds of mutant are no gap in the tests, and the line one lands on says so in a comment,
 which names the mutation and gives the reason:
@@ -17,8 +17,14 @@ text in backticks is looked for in cargo-mutants' description of the mutant, suc
 `replace + with * in decode`, and the rest of the comment is the reason, which is required.
 
 Usage: mutants_equivalent.py MUTANTS_OUT
+       mutants_equivalent.py --exclude SOURCE...
 
-Reads `missed.txt`, `caught.txt` and `timeout.txt` from MUTANTS_OUT, writes the survivors and the
+With `--exclude`, prints a regex for each mutation that a comment names in the Rust files under
+each SOURCE, one to a line, for cargo-mutants' `--exclude-re`. It matches the mutant by its file,
+its line and the name, so cargo-mutants does not build or test it. SOURCE is a file or a
+directory, relative to the directory cargo-mutants runs in.
+
+Otherwise reads `missed.txt`, `caught.txt` and `timeout.txt` from MUTANTS_OUT, writes the survivors and the
 timeouts that no comment accounts for to `unexplained.txt` and `unexplained-timeout.txt` there,
 and prints a summary. Paths in those files are relative to the current directory.
 
@@ -40,6 +46,13 @@ TIMEOUT = 'mutants-timeout:'
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) > 2 and argv[1] == '--exclude':
+        try:
+            print(''.join(f'{regex}\n' for regex in exclusions(argv[2:])), end='')
+        except ReadError as e:
+            print(f'error: {e}', file=sys.stderr)
+            return 1
+        return 0
     if len(argv) != 2:
         print(__doc__, file=sys.stderr)
         return 1
@@ -127,6 +140,37 @@ def judge(mutants: list[Mutant], marker: str) -> Judged:
             mutant
         )
     return judged
+
+
+def exclusions(sources: list[str]) -> list[str]:
+    """A regex for each mutation that a comment names, matching cargo-mutants' name for the mutant.
+
+    Args:
+        sources: Rust files, and directories to look for them in.
+    """
+    paths: list[Path] = []
+    for source in map(Path, sources):
+        if not source.exists():
+            raise ReadError(f'{source}: no such file or directory')
+        paths += sorted(source.rglob('*.rs')) if source.is_dir() else [source]
+    regexes = []
+    for path in map(Path.as_posix, paths):
+        for line, text in enumerate(source_lines(path), 1):
+            # a mutant is never on a line that is only a comment
+            if text.lstrip().startswith('//'):
+                continue
+            for marker in (EQUIVALENT, TIMEOUT):
+                regexes += [
+                    f'^{regex_escape(path)}:{line}:\\d+: .*{regex_escape(name)}'
+                    for name in names_at(path, line, marker)
+                ]
+    return regexes
+
+
+def regex_escape(text: str) -> str:
+    """Escape the characters that the regex syntax of Rust, which cargo-mutants uses, gives a
+    meaning to."""
+    return re.sub(r'[\\.+*?()|\[\]{}^$]', r'\\\g<0>', text)
 
 
 def read_mutants(path: Path) -> list[Mutant]:

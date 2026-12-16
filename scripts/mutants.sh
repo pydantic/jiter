@@ -12,20 +12,50 @@
 #   MUTANTS_JOBS      mutants tested at once, 4 by default
 #   MUTANTS_BASE      the ref --diff compares with, origin/main by default
 #   MUTANTS_ARCH      the architecture being built, `uname -m` by default
+#   MUTANTS_COMMENTS  what to do with a mutant that a comment names: `skip` or `check`
 #
-# A survivor is left out of the result where a `mutants-equivalent` comment on its line names it,
-# and a timeout where a `mutants-timeout` comment does, see `scripts/mutants_equivalent.py`. The
-# exit status is 3 if any other mutant timed out, otherwise 2 if any other survived, and those are
-# listed in `unexplained-timeout.txt` and `unexplained.txt`.
+# A `mutants-equivalent` comment names a survivor that no test can catch, and a `mutants-timeout`
+# comment a mutant that hangs the tests, see `scripts/mutants_equivalent.py`.
+#
+#   skip    does not run the mutants that either kind of comment names. The default with --diff.
+#   check   runs them. A survivor is then left out of the result where a `mutants-equivalent`
+#           comment names it, and a timeout where a `mutants-timeout` comment does, and a mutant
+#           that was caught although a `mutants-equivalent` comment names it is listed. The
+#           default without --diff.
+#
+# The exit status is 3 if a mutant that no comment accounts for timed out, otherwise 2 if one
+# survived, and those are listed in `unexplained-timeout.txt` and `unexplained.txt`.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 jobs=${MUTANTS_JOBS:-4}
 
+comments=${MUTANTS_COMMENTS:-}
+if [ -z "$comments" ]; then
+  if [ "${1:-}" = --diff ]; then comments=skip; else comments=check; fi
+fi
+
 # Run cargo-mutants with the arguments given, then judge its survivors.
 run() {
-  local status=0 out=${CARGO_MUTANTS_OUTPUT:-.} previous='' arg
+  local status=0 out=${CARGO_MUTANTS_OUTPUT:-.} previous='' arg regex
+  case "$comments" in
+    skip)
+      mkdir -p target
+      python3 scripts/mutants_equivalent.py --exclude crates/jiter/src crates/jiter-python/src \
+        > target/mutants-exclude.txt
+      while IFS= read -r regex; do
+        set -- -E "$regex" "$@"
+      done < target/mutants-exclude.txt
+      regex=$(grep -c '' target/mutants-exclude.txt || true)
+      echo "not running the $regex mutations that comments name, MUTANTS_COMMENTS=check runs them" >&2
+      ;;
+    check) ;;
+    *)
+      echo "MUTANTS_COMMENTS is \`$comments\`, it has to be \`skip\` or \`check\`" >&2
+      exit 1
+      ;;
+  esac
   for arg in "$@"; do
     case "$arg" in
       --list | --list-files) exec cargo mutants "$@" ;;

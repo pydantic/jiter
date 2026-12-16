@@ -245,11 +245,25 @@ index += 1;
   mutant that later survives or hangs on the same line is still reported.
 - The rest of the comment is the reason, which is required. Keep it to a few words.
 
-`scripts/mutants_equivalent.py` reads the comments after a run and leaves the mutants they name
-out of `unexplained.txt`, `unexplained-timeout.txt` and the exit status. It also lists the mutants
-that were caught although a `mutants-equivalent` comment names them. That happens where a mutant
-is only equivalent on some targets, as with the vector code, and otherwise means the comment
-should go.
+`scripts/mutants.sh` reads the comments with `scripts/mutants_equivalent.py`, and
+`MUTANTS_COMMENTS` says what it does with the mutants they name:
+
+- `skip` leaves them out of the run, so they are not built or tested. That is the default for
+  `make mutants-diff`, and so for CI: those mutants are the slowest, since a survivor runs every
+  test and a hang runs until the time limit.
+- `check` runs them, then leaves them out of `unexplained.txt`, `unexplained-timeout.txt` and the
+  exit status. It also lists the mutants that were caught although a `mutants-equivalent` comment
+  names them. That happens where a mutant is only equivalent on some targets, as with the vector
+  code, and otherwise means the comment should go. It is the default for `make mutants` and
+  `make mutants-python`.
+
+Nothing checks a comment under `skip`, so after writing one, run its mutants with
+`MUTANTS_COMMENTS=check` to confirm that they survive or hang as it says:
+
+```bash
+MUTANTS_COMMENTS=check make mutants-diff
+make mutants ARGS="-F 'in take_value_skip'"
+```
 
 ## Conventions
 
