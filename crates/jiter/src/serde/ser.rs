@@ -91,8 +91,7 @@ pub fn to_vec_pretty<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Error>
 
 /// Serialize `value` as JSON indented by two spaces, see [`to_vec_pretty`].
 pub fn to_string_pretty<T: Serialize + ?Sized>(value: &T) -> Result<String, Error> {
-    let json = to_vec_pretty(value)?;
-    String::from_utf8(json).map_err(|_| Error::Message("serialized JSON is not UTF-8".to_owned()))
+    to_vec_pretty(value).map(into_string)
 }
 
 /// Serialize `value` as JSON indented by two spaces onto the end of `buf`, see
