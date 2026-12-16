@@ -542,6 +542,22 @@ wheels = [
 name = "jiter"
 source = { editable = "crates/jiter-python" }
 
+[package.dev-dependencies]
+pgo = [
+    { name = "dirty-equals" },
+    { name = "pytest" },
+    { name = "pytest-examples" },
+]
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+pgo = [
+    { name = "dirty-equals" },
+    { name = "pytest" },
+    { name = "pytest-examples" },
+]
+
 [[package]]
 name = "jiter-workspace"
 version = "0.1.0"

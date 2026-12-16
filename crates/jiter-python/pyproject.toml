@@ -41,9 +41,18 @@ Homepage = "https://pydantic.dev/docs/jiter/"
 Documentation = "https://pydantic.dev/docs/jiter/"
 Source = "https://github.com/pydantic/jiter"
 
+[dependency-groups]
+# installed by maturin for `pgo-command`
+pgo = [
+    "pytest",
+    "dirty-equals",
+    "pytest-examples",
+]
+
 [tool.maturin]
 module-name = "jiter"
 bindings = "pyo3"
 features = []
 editable-profile = "dev"
-pgo-command = "python bench.py --mode both jiter jiter-cache"
+pgo-command = "python -m pytest tests -p no:cacheprovider && python bench.py --mode both jiter jiter-cache"
+pgo-dependency-group = "pgo"
