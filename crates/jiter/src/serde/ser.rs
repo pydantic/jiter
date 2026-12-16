@@ -67,8 +67,9 @@ pub fn write_to_vec<T: Serialize + ?Sized>(buf: &mut Vec<u8>, value: &T) -> Resu
 
 /// Serialize `value` as JSON indented by two spaces.
 ///
-/// The output is the same, byte for byte, as that of `serde_json::to_vec_pretty`. For another
-/// indentation serialize into a [`JsonWriter::pretty`], which is a `serde` serializer.
+/// The output is the same, byte for byte, as that of `serde_json::to_vec_pretty`, with the two
+/// exceptions given for [`to_vec`]. For another indentation serialize into a
+/// [`JsonWriter::pretty`], which is a `serde` serializer.
 ///
 /// ```
 /// use serde::Serialize;

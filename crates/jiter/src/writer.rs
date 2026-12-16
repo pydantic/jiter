@@ -57,6 +57,10 @@ impl<'a> JsonWriter<'a, PrettyFormat> {
     /// - `buf`: where the JSON is appended
     /// - `indent`: the number of spaces each level of nesting is indented by
     ///
+    /// # Panics
+    ///
+    /// Writing a value panics if its indentation is more than a `Vec` can hold.
+    ///
     /// ```
     /// use jiter::JsonWriter;
     ///
@@ -85,7 +89,9 @@ impl<'a> JsonWriter<'a, PrettyFormat> {
         Self::with_format(
             buf,
             PrettyFormat {
-                width: indent,
+                // no more than a `Vec` can hold, so the first line that is indented fails to
+                // allocate and the sums of indentation never overflow
+                width: indent.min(isize::MAX as usize),
                 indent: 0,
             },
         )

@@ -457,6 +457,25 @@ fn json_value_documents() {
     }
 }
 
+#[test]
+fn pretty_indent_too_large_to_allocate() {
+    for indent in [usize::MAX, usize::MAX - 1, usize::MAX / 2 + 1] {
+        let panic = std::panic::catch_unwind(|| {
+            write_pretty(indent, |w| {
+                w.start_array();
+                w.start_array();
+                w.write_null();
+            })
+        })
+        .unwrap_err();
+        assert_eq!(
+            panic.downcast_ref::<&str>(),
+            Some(&"capacity overflow"),
+            "indent {indent}"
+        );
+    }
+}
+
 fn write_pretty(indent: usize, f: impl FnOnce(&mut JsonWriter<PrettyFormat>)) -> String {
     let mut json = b"prefix".to_vec();
     let mut writer = JsonWriter::pretty(&mut json, indent);
