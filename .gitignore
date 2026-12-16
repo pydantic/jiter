@@ -16,3 +16,10 @@ __pycache__
 /crates/jiter/benches/twitter.json
 /crates/jiter/benches/canada.json
 /crates/jiter/benches/citm_catalog.json
+
+# mkdocs build output
+/site/
+# the Rust API reference written by `make generate-api-docs`, CI publishes it to the `docs-source` branch
+/docs/rust/api/
+# a copy of jiter.pyi laid out as a package, which the Python API reference is read from
+/docs/_stubs/

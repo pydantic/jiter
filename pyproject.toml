@@ -9,6 +9,8 @@ dev = [
     "pytest",
     "pytest-pretty",
     "dirty-equals",
+    # runs the Python examples in docs/
+    "pytest-examples",
 ]
 bench = [
     "orjson",
@@ -19,6 +21,13 @@ linting = [
     # markdown formatting, `make format-md`
     "mdformat",
     "mdformat-tables",
+    "mdformat-frontmatter",
+]
+# `make docs`, a local build of docs/ with mkdocs
+docs = [
+    "mkdocs",
+    "mkdocs-material",
+    "mkdocstrings[python]",
 ]
 pyodide-build = [
     "pyodide-build",

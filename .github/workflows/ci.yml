@@ -16,6 +16,8 @@ env:
   # the json-cases corpus the json_cases test and benchmark run over; pinned so that a commit there
   # can't turn this repository's CI red, and so the benchmark numbers stay comparable between runs
   JSON_CASES_REF: b8990028f7433dacde859a002c8283e45c13767c # 2026-12-15
+  # the commit of pydantic/rustdoc-markdown which writes the Rust API reference in docs/rust/api
+  RUSTDOC_MARKDOWN_REV: 7beb003baffce80438b095b0d9a284dd0a175621
 
 jobs:
   resolve:
@@ -585,6 +587,45 @@ jobs:
 
       - run: make test-scripts
 
+  # Builds the docs as https://pydantic.dev/docs/jiter/ will, with the Rust API reference
+  # generated, so that a broken link or an item no page lists fails here and not on the site.
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@cec208311dfd045dd5311c1add060b2062131d57 # v8.0.0
+        with:
+          # the python feature is documented, and pyo3's build script needs an interpreter
+          python-version: '3.13'
+          enable-cache: true # zizmor: ignore[cache-poisoning] -- Job does not produce release artifacts and does not have sensitive permissions
+
+      # no release versioning, see https://github.com/dtolnay/rust-toolchain/issues/180
+      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        with:
+          lookup-only: false # zizmor: ignore[cache-poisoning] -- Job does not produce release artifacts and does not have sensitive permissions
+
+      - name: install rustdoc-markdown and the nightly it reads rustdoc JSON from
+        run: |
+          cargo install --locked --git https://github.com/pydantic/rustdoc-markdown --rev "$RUSTDOC_MARKDOWN_REV"
+          rustup toolchain install "$(rustdoc-markdown --toolchain)" --profile minimal
+
+      - run: make docs
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: docs-source
+          path: |
+            docs
+            mkdocs.yml
+          if-no-files-found: error
+
   build-sdist:
     name: build sdist
     runs-on: ubuntu-latest
@@ -1007,13 +1048,75 @@ jobs:
   # https://github.com/marketplace/actions/alls-green#why used for branch protection checks
   check:
     if: always()
-    needs: [test, test-latest-deps, test-python, bench, bench-serialize, bench-memory, fuzz, fuzz-skip, fuzz-serialize, miri, lint]
+    needs: [test, test-latest-deps, test-python, bench, bench-serialize, bench-memory, fuzz, fuzz-skip, fuzz-serialize, miri, lint, docs]
     runs-on: ubuntu-latest
     steps:
       - name: Decide whether the needed jobs succeeded or failed
         uses: re-actors/alls-green@05ac9388f0aebcb5727afa17fcccfecd6f8ec5fe # v1.2.2
         with:
           jobs: ${{ toJSON(needs) }}
+
+  # Publish what pydantic/unified-docs builds https://pydantic.dev/docs/jiter/ from: mkdocs.yml and
+  # docs/, with the generated Rust API reference and the copy of the stub that the Python API
+  # reference is read from, as a single-commit orphan branch `docs-source`. The site clones that branch and not `main`, so
+  # the generated pages are never committed here. The dispatch then rebuilds the site.
+  publish-docs:
+    needs: [check, docs]
+    if: success() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    # the branch is force-pushed as a whole, so a run for a commit which is no longer the head of
+    # main publishes nothing: runs in this group are not started in the order of their commits
+    concurrency:
+      group: publish-docs
+      cancel-in-progress: true
+
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: docs-source
+
+      - name: Push the docs-source branch
+        id: push
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          remote="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          head=$(git ls-remote "$remote" refs/heads/main | cut -f1)
+          if [ "$head" != "$SOURCE_SHA" ]; then
+            echo "main is at ${head}, not ${SOURCE_SHA}: leaving docs-source to the run for that commit"
+            exit 0
+          fi
+          git init --initial-branch=docs-source
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit --quiet -m "Docs source for pydantic/jiter@${SOURCE_SHA}"
+          git push --force "$remote" HEAD:docs-source
+          echo "published=true" >> "$GITHUB_OUTPUT"
+
+      - name: Generate app token
+        if: steps.push.outputs.published == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app-token
+        with:
+          client-id: ${{ vars.DOCS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DOCS_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: unified-docs
+          # repository_dispatch needs contents:write; nothing else is granted
+          permission-contents: write
+
+      - name: Trigger unified-docs deployment
+        if: steps.push.outputs.published == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: gh api repos/pydantic/unified-docs/dispatches --method POST -f event_type=docs-update
 
   release:
     needs: [check]

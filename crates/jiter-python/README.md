@@ -7,6 +7,8 @@
 
 This is a standalone version of the JSON parser used in `pydantic-core`. The recommendation is to only use this package directly if you do not use `pydantic`.
 
+Documentation is available at [pydantic.dev/docs/jiter](https://pydantic.dev/docs/jiter/).
+
 The API is minimal:
 
 ```python
@@ -114,10 +116,10 @@ def cache_clear() -> None:
 
 def cache_usage() -> int:
     """
-    get the size of the string cache.
+    Get the number of strings in the string cache. A cache in use by a parse on another thread is not counted.
 
     Returns:
-        Size of the string cache in bytes.
+        The number of strings cached.
     """
 ```
 

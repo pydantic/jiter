@@ -6,7 +6,8 @@
 
 Fast iterable JSON parser.
 
-Documentation is available at [docs.rs/jiter](https://docs.rs/jiter).
+Documentation is available at [pydantic.dev/docs/jiter](https://pydantic.dev/docs/jiter/), with the API reference
+also at [docs.rs/jiter](https://docs.rs/jiter).
 
 jiter has three interfaces:
 
@@ -38,16 +39,33 @@ returns:
 
 ```text
 Object(
-    {
-        "name": Str("John Doe"),
-        "age": Int(43),
-        "phones": Array(
-            [
-                Str("+44 1234567"),
-                Str("+44 2345678"),
-            ],
+    [
+        (
+            "name",
+            Str(
+                "John Doe",
+            ),
         ),
-    },
+        (
+            "age",
+            Int(
+                43,
+            ),
+        ),
+        (
+            "phones",
+            Array(
+                [
+                    Str(
+                        "+44 1234567",
+                    ),
+                    Str(
+                        "+44 2345678",
+                    ),
+                ],
+            ),
+        ),
+    ],
 )
 ```
 
