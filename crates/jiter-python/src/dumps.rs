@@ -203,10 +203,12 @@ impl<'py> State<'_, 'py> {
         writer: &mut Writer<'_, '_, F>,
     ) -> Result<(), PyErr> {
         let py = value.py();
-        if value.get_type_ptr() == decimal_type(py)?.as_type_ptr() {
+        let types = Types::get(py)?;
+        if value.get_type_ptr() == types.decimal {
             self.write_number(value.str()?.to_str()?, writer)?;
-        } else if let Some(text) = exact_text(value)? {
-            writer.write_str(text.as_str());
+        } else if let Some(text) = exact_text(value, types)? {
+            // nothing in it has to be escaped
+            writer.write_raw(text.quoted());
         } else {
             match self.kind(value)? {
                 Kind::Dataclass { fields, has_dict } => self.write_dataclass(value, &fields, has_dict, writer)?,
@@ -244,10 +246,10 @@ impl<'py> State<'_, 'py> {
             let text = value.str()?;
             let number = text.to_str()?.trim_matches([' ', '\t', '\n', '\r']);
             self.write_number(number, writer)?;
-        } else if value.is_instance(decimal_type(py)?)? {
+        } else if value.is_instance(Types::get(py)?.decimal_type.bind(py))? {
             self.write_number(decimal_str(value)?.to_str()?, writer)?;
         } else if let Some(text) = subclass_text(value)? {
-            writer.write_str(text.as_str());
+            writer.write_raw(text.quoted());
         } else if let Some(fallback) = self.fallback {
             let replacement = fallback.call1((value,))?;
             self.write_in_place_of(&replacement, writer)?;
@@ -404,10 +406,10 @@ impl<'py> State<'_, 'py> {
             } else {
                 writer.write_key(self.inf_nan(float)?);
             }
-        } else if let Some(text) = exact_text(key)? {
-            writer.write_key(text.as_str());
+        } else if let Some(text) = exact_text(key, Types::get(py)?)? {
+            writer.write_key(text.unquoted());
         } else if let Some(text) = subclass_text(key)? {
-            writer.write_key(text.as_str());
+            writer.write_key(text.unquoted());
         } else {
             let in_its_place = if key.is_instance(enum_type(py)?)? {
                 enum_value(key)?
@@ -506,15 +508,20 @@ fn int_repr<'py>(int: &Bound<'py, PyInt>) -> Result<Bound<'py, PyString>, PyErr>
 /// `Decimal.__str__(value)`, which a subclass overriding `__str__` does not change.
 fn decimal_str<'py>(value: &Bound<'py, PyAny>) -> Result<Bound<'py, PyString>, PyErr> {
     let py = value.py();
-    let str = decimal_type(py)?.call_method1(pyo3::intern!(py, "__str__"), (value,))?;
+    let decimal = Types::get(py)?.decimal_type.bind(py);
+    let str = decimal.call_method1(pyo3::intern!(py, "__str__"), (value,))?;
     Ok(str.cast_into::<PyString>()?)
 }
 
 /// The text of a value whose type is exactly `datetime`, `date`, `time` or `UUID`, read from the
 /// fields of the object.
-fn exact_text(value: &Bound<'_, PyAny>) -> Result<Option<Text>, PyErr> {
+#[inline]
+fn exact_text(value: &Bound<'_, PyAny>, types: &Types) -> Result<Option<Text>, PyErr> {
+    let pointer = value.get_type_ptr();
     let mut text = Text::new();
-    if let Ok(datetime) = value.cast_exact::<PyDateTime>() {
+    if pointer == types.datetime {
+        // SAFETY: here and below, the object's type is exactly the one cast to
+        let datetime = unsafe { value.cast_unchecked::<PyDateTime>() };
         text.date(
             datetime.get_year().unsigned_abs(),
             datetime.get_month(),
@@ -530,9 +537,11 @@ fn exact_text(value: &Bound<'_, PyAny>) -> Result<Option<Text>, PyErr> {
         if let Some(tzinfo) = datetime.get_tzinfo() {
             text.offset(&tzinfo, Some(value))?;
         }
-    } else if let Ok(date) = value.cast_exact::<PyDate>() {
+    } else if pointer == types.date {
+        let date = unsafe { value.cast_unchecked::<PyDate>() };
         text.date(date.get_year().unsigned_abs(), date.get_month(), date.get_day());
-    } else if let Ok(time) = value.cast_exact::<PyTime>() {
+    } else if pointer == types.time {
+        let time = unsafe { value.cast_unchecked::<PyTime>() };
         text.time(
             time.get_hour(),
             time.get_minute(),
@@ -542,11 +551,12 @@ fn exact_text(value: &Bound<'_, PyAny>) -> Result<Option<Text>, PyErr> {
         if let Some(tzinfo) = time.get_tzinfo() {
             text.offset(&tzinfo, None)?;
         }
-    } else if value.get_type_ptr() == uuid_type(value.py())?.as_type_ptr() {
+    } else if pointer == types.uuid {
         text.uuid(value)?;
     } else {
         return Ok(None);
     }
+    text.close();
     Ok(Some(text))
 }
 
@@ -563,8 +573,9 @@ fn subclass_text(value: &Bound<'_, PyAny>) -> Result<Option<Text>, PyErr> {
         (true, false)
     } else if value.is_instance_of::<PyTime>() {
         (false, true)
-    } else if value.is_instance(uuid_type(py)?)? {
+    } else if value.is_instance(Types::get(py)?.uuid_type.bind(py))? {
         text.uuid(value)?;
+        text.close();
         return Ok(Some(text));
     } else {
         return Ok(None);
@@ -591,11 +602,13 @@ fn subclass_text(value: &Bound<'_, PyAny>) -> Result<Option<Text>, PyErr> {
             text.offset(&tzinfo, date.then_some(value))?;
         }
     }
+    text.close();
     Ok(Some(text))
 }
 
-/// The text of a `datetime`, `date`, `time` or `UUID`, built without allocating.
+/// The text of a `datetime`, `date`, `time` or `UUID` as a JSON string, built without allocating.
 struct Text {
+    /// A `"`, the text and once it is [closed](Self::close) another `"`, all of it ASCII.
     bytes: [u8; Text::CAPACITY],
     len: usize,
 }
@@ -606,24 +619,62 @@ impl Text {
     /// digits of hours.
     const CAPACITY: usize = 64;
 
+    #[inline]
     fn new() -> Self {
-        Self {
-            bytes: [0; Self::CAPACITY],
-            len: 0,
-        }
+        let mut bytes = [0; Self::CAPACITY];
+        bytes[0] = b'"';
+        Self { bytes, len: 1 }
     }
 
-    fn as_str(&self) -> &str {
-        // only ASCII is pushed
-        std::str::from_utf8(&self.bytes[..self.len]).expect("ASCII")
+    #[inline]
+    fn close(&mut self) {
+        self.push(b'"');
     }
 
+    /// The text with its quotes, which is a JSON value as none of it has to be escaped.
+    #[inline]
+    fn quoted(&self) -> &str {
+        Self::ascii(&self.bytes[..self.len])
+    }
+
+    #[inline]
+    fn unquoted(&self) -> &str {
+        Self::ascii(&self.bytes[1..self.len - 1])
+    }
+
+    #[inline]
+    fn ascii(bytes: &[u8]) -> &str {
+        debug_assert!(bytes.is_ascii());
+        // SAFETY: every byte pushed is an ASCII digit, letter or punctuation
+        unsafe { std::str::from_utf8_unchecked(bytes) }
+    }
+
+    #[inline]
     fn push(&mut self, byte: u8) {
         self.bytes[self.len] = byte;
         self.len += 1;
     }
 
+    /// Add bytes whose number is known when this is compiled, with one check that they fit.
+    #[inline]
+    fn extend<const N: usize>(&mut self, bytes: [u8; N]) {
+        self.bytes[self.len..self.len + N].copy_from_slice(&bytes);
+        self.len += N;
+    }
+
+    /// Add `number` as two digits, or as many as it has if that is more.
+    #[inline]
+    fn two(&mut self, number: u32) {
+        if number < 100 {
+            self.extend(pair(number));
+        } else {
+            self.number(number, 2);
+        }
+    }
+
     /// Add `number` in decimal, with zeros before it to make at least `width` digits.
+    #[cold]
+    #[inline(never)]
     fn number(&mut self, number: u32, width: usize) {
         let mut digits = [b'0'; 10];
         let mut rest = number;
@@ -639,24 +690,47 @@ impl Text {
     }
 
     /// Add a date as `YYYY-MM-DD`.
+    #[inline]
     fn date(&mut self, year: u32, month: u8, day: u8) {
-        self.number(year, 4);
-        self.push(b'-');
-        self.number(u32::from(month), 2);
-        self.push(b'-');
-        self.number(u32::from(day), 2);
+        let (month, day) = (u32::from(month), u32::from(day));
+        // which every `date` is, a subclass may give other numbers
+        if year < 10_000 && month < 100 && day < 100 {
+            let ([y1, y2], [y3, y4]) = (pair(year / 100), pair(year % 100));
+            let ([m1, m2], [d1, d2]) = (pair(month), pair(day));
+            self.extend([y1, y2, y3, y4, b'-', m1, m2, b'-', d1, d2]);
+        } else {
+            self.number(year, 4);
+            self.push(b'-');
+            self.two(month);
+            self.push(b'-');
+            self.two(day);
+        }
     }
 
     /// Add a time as `HH:MM:SS`, with six digits of microseconds if there are any.
+    #[inline]
     fn time(&mut self, hour: u8, minute: u8, second: u8, microsecond: u32) {
-        self.number(u32::from(hour), 2);
-        self.push(b':');
-        self.number(u32::from(minute), 2);
-        self.push(b':');
-        self.number(u32::from(second), 2);
-        if microsecond != 0 {
-            self.push(b'.');
-            self.number(microsecond, 6);
+        let (hour, minute, second) = (u32::from(hour), u32::from(minute), u32::from(second));
+        // as for a date
+        if hour < 100 && minute < 100 && second < 100 && microsecond < 1_000_000 {
+            let ([h1, h2], [m1, m2], [s1, s2]) = (pair(hour), pair(minute), pair(second));
+            self.extend([h1, h2, b':', m1, m2, b':', s1, s2]);
+            if microsecond != 0 {
+                let [u1, u2] = pair(microsecond / 10_000);
+                let [u3, u4] = pair(microsecond / 100 % 100);
+                let [u5, u6] = pair(microsecond % 100);
+                self.extend([b'.', u1, u2, u3, u4, u5, u6]);
+            }
+        } else {
+            self.two(hour);
+            self.push(b':');
+            self.two(minute);
+            self.push(b':');
+            self.two(second);
+            if microsecond != 0 {
+                self.push(b'.');
+                self.number(microsecond, 6);
+            }
         }
     }
 
@@ -709,16 +783,25 @@ impl Text {
 
     /// Add a `UUID` as lower case hex in groups of 8, 4, 4, 4 and 12 digits.
     fn uuid(&mut self, uuid: &Bound<'_, PyAny>) -> Result<(), PyErr> {
+        /// How many hyphens come before each of the 16 bytes.
+        const HYPHENS: [usize; 16] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4, 4, 4, 4];
+        const HEX: &[u8; 16] = b"0123456789abcdef";
         let int: u128 = uuid.getattr(pyo3::intern!(uuid.py(), "int"))?.extract()?;
+        let mut hex = [b'-'; 36];
         for (index, byte) in int.to_be_bytes().into_iter().enumerate() {
-            if matches!(index, 4 | 6 | 8 | 10) {
-                self.push(b'-');
-            }
-            self.push(b"0123456789abcdef"[usize::from(byte >> 4)]);
-            self.push(b"0123456789abcdef"[usize::from(byte & 15)]);
+            let at = index * 2 + HYPHENS[index];
+            hex[at] = HEX[usize::from(byte >> 4)];
+            hex[at + 1] = HEX[usize::from(byte & 15)];
         }
+        self.extend(hex);
         Ok(())
     }
+}
+
+/// The two digits of `number`, which is less than 100.
+#[inline]
+fn pair(number: u32) -> [u8; 2] {
+    [b'0' + (number / 10 % 10) as u8, b'0' + (number % 10) as u8]
 }
 
 /// The value of an enum member. `value` is a property which returns `_value_`, where it is kept.
@@ -737,17 +820,44 @@ fn field_marker(py: Python<'_>) -> Result<&Bound<'_, PyAny>, PyErr> {
     FIELD_MARKER.import(py, "dataclasses", "_FIELD")
 }
 
-fn uuid_type(py: Python<'_>) -> Result<&Bound<'_, PyType>, PyErr> {
-    static UUID_TYPE: PyOnceLock<Py<PyType>> = PyOnceLock::new();
-    UUID_TYPE.import(py, "uuid", "UUID")
-}
-
 fn enum_type(py: Python<'_>) -> Result<&Bound<'_, PyType>, PyErr> {
     static ENUM_TYPE: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     ENUM_TYPE.import(py, "enum", "Enum")
 }
 
-fn decimal_type(py: Python<'_>) -> Result<&Bound<'_, PyType>, PyErr> {
-    static DECIMAL_TYPE: PyOnceLock<Py<PyType>> = PyOnceLock::new();
-    DECIMAL_TYPE.import(py, "decimal", "Decimal")
+/// The types that are looked for by their pointer, which one comparison finds.
+struct Types {
+    decimal: *mut pyo3::ffi::PyTypeObject,
+    datetime: *mut pyo3::ffi::PyTypeObject,
+    date: *mut pyo3::ffi::PyTypeObject,
+    time: *mut pyo3::ffi::PyTypeObject,
+    uuid: *mut pyo3::ffi::PyTypeObject,
+    /// Keep `decimal` and `uuid` alive, and are what a subclass is tested against.
+    decimal_type: Py<PyType>,
+    uuid_type: Py<PyType>,
+}
+
+// SAFETY: the pointers are only compared, and are to types that live as long as the interpreter
+// or that `decimal_type` and `uuid_type` keep alive
+unsafe impl Send for Types {}
+unsafe impl Sync for Types {}
+
+impl Types {
+    #[inline]
+    fn get(py: Python<'_>) -> Result<&'static Self, PyErr> {
+        static TYPES: PyOnceLock<Types> = PyOnceLock::new();
+        TYPES.get_or_try_init(py, || {
+            let decimal_type = py.import("decimal")?.getattr("Decimal")?.cast_into::<PyType>()?;
+            let uuid_type = py.import("uuid")?.getattr("UUID")?.cast_into::<PyType>()?;
+            Ok(Self {
+                decimal: decimal_type.as_type_ptr(),
+                datetime: PyDateTime::type_object_raw(py),
+                date: PyDate::type_object_raw(py),
+                time: PyTime::type_object_raw(py),
+                uuid: uuid_type.as_type_ptr(),
+                decimal_type: decimal_type.unbind(),
+                uuid_type: uuid_type.unbind(),
+            })
+        })
+    }
 }
