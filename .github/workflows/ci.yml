@@ -999,7 +999,7 @@ jobs:
           python -m pip install --upgrade pip>=26.1.1
           python -m pip install -r .github/pyodide/pylock.${{ matrix.pylock-suffix }}.toml
           python -m pip install jiter --no-index --no-deps --find-links dist
-          python -m pytest
+          python -m pytest crates/jiter-python/tests
           python -c 'import jiter; print(jiter.__version__)'
 
   # https://github.com/marketplace/actions/alls-green#why used for branch protection checks
