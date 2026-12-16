@@ -482,13 +482,17 @@ fn push_time(text: &mut String, time: &Bound<'_, PyAny>, datetime: Option<&Bound
     if offset.is_none() {
         return Ok(());
     }
-    // the offset is a `timedelta` of less than a day, rounded here to a whole second with a half
-    // going away from zero
+    // the offset is rounded to a whole second, with a half going away from zero. `datetime` only
+    // takes one of less than a day, but a `tzinfo` asked directly can return any `timedelta`
     let days: i64 = offset.getattr(pyo3::intern!(py, "days"))?.extract()?;
     let seconds: i64 = offset.getattr(pyo3::intern!(py, "seconds"))?.extract()?;
     let microseconds: i64 = offset.getattr(pyo3::intern!(py, "microseconds"))?.extract()?;
-    let total = (days * 86_400 + seconds) * 1_000_000 + microseconds;
-    let seconds = total.signum() * ((total.abs() + 500_000) / 1_000_000);
+    // a `timedelta` has its sign in `days`, and `seconds` and `microseconds` are not negative
+    let whole = days.saturating_mul(86_400).saturating_add(seconds);
+    let half = if whole < 0 { 500_001 } else { 500_000 };
+    let seconds = whole
+        .saturating_add(i64::from(microseconds >= half))
+        .clamp(i64::from(i32::MIN), i64::from(i32::MAX));
     if seconds == 0 {
         text.push('Z');
     } else {

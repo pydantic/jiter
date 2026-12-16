@@ -91,8 +91,9 @@ def to_json(
         ValueError: if a float or `Decimal` is non-finite and `allow_inf_nan` is False, or if a `Decimal` is
             a NaN other than `Decimal('NaN')`, such as `Decimal('sNaN')` or `Decimal('-NaN')`
         UnicodeEncodeError: if a `str` value or dict key contains a lone surrogate
-        RecursionError: if containers are nested more than 200 deep, which includes circular references and a
-            `fallback` that never returns a supported type
+        RecursionError: if containers are nested more than 200 deep, which includes circular references. What
+            `fallback` returns and the value of an `Enum` member count as a level each, so a `fallback` that
+            never returns a supported type raises it too
         RuntimeError: if a dict changes size or keys while it is being serialized
         OverflowError: if `indent` is negative
         MemoryError: if `indent` is too large to allocate

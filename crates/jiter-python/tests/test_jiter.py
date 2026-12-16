@@ -847,6 +847,14 @@ class Midnight(datetime):
     pass
 
 
+class HugeOffset(tzinfo):
+    def __init__(self, offset: timedelta):
+        self.offset = offset
+
+    def utcoffset(self, dt: datetime | None) -> timedelta | None:
+        return self.offset
+
+
 @pytest.mark.parametrize(
     'value,expected',
     [
@@ -891,6 +899,13 @@ class Midnight(datetime):
         (time(1, 2, 3, 4), b'"01:02:03.000004"'),
         (time(1, 2, 3, tzinfo=UTC), b'"01:02:03Z"'),
         (time(1, 2, 3, tzinfo=timezone(-timedelta(hours=8))), b'"01:02:03-08:00"'),
+        # `time` does not check the offset its time zone gives, so it can be any `timedelta`
+        (time(1, tzinfo=HugeOffset(timedelta.max)), b'"01:00:00+596523:14"'),
+        (time(1, tzinfo=HugeOffset(timedelta.min)), b'"01:00:00-596523:14"'),
+        (
+            time(1, tzinfo=HugeOffset(timedelta(days=2, seconds=59.5))),
+            b'"01:00:00+48:01"',
+        ),
         (uuid.UUID(int=5), b'"00000000-0000-0000-0000-000000000005"'),
         (
             uuid.UUID('12345678-9ABC-def0-1234-56789abcdef0'),
