@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := all
-python_sources = crates/jiter/benches/prepare_documents.py crates/jiter/benches/generate_big.py crates/jiter/benches/criterion_table.py crates/jiter-python/bench.py crates/jiter-python/jiter.pyi crates/jiter-python/tests/test_jiter.py
+python_sources = crates/jiter/benches/prepare_documents.py crates/jiter/benches/generate_big.py crates/jiter/benches/criterion_table.py crates/jiter-python/bench.py crates/jiter-python/jiter.pyi crates/jiter-python/tests/test_jiter.py scripts
 
 .PHONY: .uv
 .uv:
@@ -74,7 +74,7 @@ python-bench:
 .PHONY: bench
 bench:
 	python3 crates/jiter/benches/prepare_documents.py
-	cargo bench -p jiter -F python
+	cargo bench -p jiter -F python,serde
 
 .PHONY: bench-table-display
 bench-table-display:
@@ -94,17 +94,25 @@ fuzz:
 fuzz-skip:
 	cargo +nightly fuzz run --fuzz-dir crates/fuzz compare_skip --release
 
+.PHONY: fuzz-serialize
+fuzz-serialize:
+	cargo +nightly fuzz run --fuzz-dir crates/fuzz serialize --release
+
 .PHONY: mutants
 mutants:  ## mutate the whole of the jiter crate, pass extra arguments as ARGS="-f crates/jiter/src/value.rs"
-	scripts/mutants.sh $(ARGS)
+	scripts/mutants.py $(ARGS)
 
 .PHONY: mutants-diff
 mutants-diff:  ## mutate only the lines this branch changes against origin/main
-	scripts/mutants.sh --diff $(ARGS)
+	scripts/mutants.py --diff $(ARGS)
 
 .PHONY: mutants-python
 mutants-python:  ## mutate the code behind the Python package, judged by pytest
-	scripts/mutants.sh --python $(ARGS)
+	scripts/mutants.py --python $(ARGS)
+
+.PHONY: test-scripts
+test-scripts: .uv  ## test the scripts
+	uv run --no-project --with pytest pytest scripts
 
 .PHONY: all
 all: format lint test test-python

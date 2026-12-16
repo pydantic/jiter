@@ -6,10 +6,11 @@ use num_bigint::BigInt;
 use smallvec::SmallVec;
 
 use crate::PartialMode;
-use crate::errors::{DEFAULT_RECURSION_LIMIT, JsonError, JsonResult, json_error};
+use crate::errors::{DEFAULT_RECURSION_LIMIT, JsonError, json_error};
 use crate::number_decoder::{NumberAny, NumberInt, NumberRange};
 use crate::parse::{Parser, Peek};
 use crate::string_decoder::{StringDecoder, StringDecoderRange, StringOutput, Tape};
+use crate::writer::{JsonFormat, JsonWriter};
 
 /// Enum representing a JSON value.
 #[derive(Clone, Debug, PartialEq)]
@@ -120,6 +121,55 @@ impl<'j> JsonValue<'j> {
         value_static(self.clone())
     }
 
+    /// Serialize the value as compact JSON.
+    ///
+    /// `NaN` and infinite floats are written as `null`.
+    pub fn to_json(&self) -> Vec<u8> {
+        let mut json = Vec::with_capacity(1024);
+        let mut writer = JsonWriter::new(&mut json);
+        self.write_json(&mut writer);
+        writer.finish();
+        json
+    }
+
+    /// Serialize the value as indented JSON, as [`to_json`](Self::to_json) with each array
+    /// element and object member on a line of its own.
+    ///
+    /// # Arguments
+    ///
+    /// - `indent`: the number of spaces each level of nesting is indented by
+    ///
+    /// ```
+    /// use jiter::JsonValue;
+    ///
+    /// let value = JsonValue::parse(br#"{"a":[1,2],"b":{}}"#, false).unwrap();
+    /// let json = String::from_utf8(value.to_json_pretty(2)).unwrap();
+    /// assert_eq!(json, "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": {}\n}");
+    /// ```
+    pub fn to_json_pretty(&self, indent: usize) -> Vec<u8> {
+        let mut json = Vec::with_capacity(1024);
+        let mut writer = JsonWriter::pretty(&mut json, indent);
+        self.write_json(&mut writer);
+        writer.finish();
+        json
+    }
+
+    /// Write the value as the next JSON value of `writer`, see [`to_json`](Self::to_json).
+    #[inline]
+    pub fn write_json<F: JsonFormat>(&self, writer: &mut JsonWriter<F>) {
+        match self {
+            Self::Null => writer.write_null(),
+            Self::Bool(b) => writer.write_bool(*b),
+            Self::Int(i) => writer.write_i64(*i),
+            #[cfg(feature = "num-bigint")]
+            Self::BigInt(b) => writer.write_raw(&b.to_string()),
+            Self::Float(f) => writer.write_f64(*f),
+            Self::Str(s) => writer.write_str(s),
+            Self::Array(array) => write_array(array, writer),
+            Self::Object(object) => write_object(object, writer),
+        }
+    }
+
     fn empty_array() -> JsonValue<'static> {
         static EMPTY_ARRAY: OnceLock<JsonArray<'static>> = OnceLock::new();
         JsonValue::Array(EMPTY_ARRAY.get_or_init(|| Arc::new(Vec::new())).clone())
@@ -129,6 +179,31 @@ impl<'j> JsonValue<'j> {
         static EMPTY_OBJECT: OnceLock<JsonObject<'static>> = OnceLock::new();
         JsonValue::Object(EMPTY_OBJECT.get_or_init(|| Arc::new(Vec::new())).clone())
     }
+}
+
+#[inline(never)]
+fn write_array<F: JsonFormat>(array: &[JsonValue], parent: &mut JsonWriter<F>) {
+    let mut writer = parent.nested();
+    writer.start_array();
+    for value in array {
+        value.write_json(&mut writer);
+    }
+    writer.end_array_of(array.is_empty());
+    let position = writer.position();
+    parent.resume(position);
+}
+
+#[inline(never)]
+fn write_object<F: JsonFormat>(object: &[(Cow<str>, JsonValue)], parent: &mut JsonWriter<F>) {
+    let mut writer = parent.nested();
+    writer.start_object();
+    for (key, value) in object {
+        writer.write_key(key);
+        value.write_json(&mut writer);
+    }
+    writer.end_object_of(object.is_empty());
+    let position = writer.position();
+    parent.resume(position);
 }
 
 fn value_static(v: JsonValue<'_>) -> JsonValue<'static> {
@@ -269,7 +344,7 @@ pub(crate) fn take_value_borrowed<'j>(
     recursion_limit: u8,
     allow_inf_nan: bool,
     allow_partial: PartialMode,
-) -> JsonResult<JsonValue<'j>> {
+) -> Result<JsonValue<'j>, JsonError> {
     take_value::<false>(
         peek,
         parser,
@@ -290,7 +365,7 @@ pub(crate) fn take_value_owned<'j>(
     recursion_limit: u8,
     allow_inf_nan: bool,
     allow_partial: PartialMode,
-) -> JsonResult<JsonValue<'static>> {
+) -> Result<JsonValue<'static>, JsonError> {
     take_value::<false>(
         peek,
         parser,
@@ -316,7 +391,7 @@ fn take_value<'j, 's, const REUSE: bool>(
     allow_partial: PartialMode,
     stacks: &mut Stacks<'s>,
     create_cow: &impl Fn(StringOutput<'_, 'j>) -> Cow<'s, str>,
-) -> JsonResult<JsonValue<'s>> {
+) -> Result<JsonValue<'s>, JsonError> {
     let partial_active = allow_partial.is_active();
     match peek {
         Peek::True => {
@@ -446,6 +521,7 @@ impl Stacks<'_> {
 fn take_container<T, const REUSE: bool>(stack: &mut Vec<T>, base: usize) -> Vec<T> {
     if base != 0 {
         stack.split_off(base)
+    // mutants-equivalent: `delete !`, `* with +`, `* with /` only whether the capacity is handed over
     } else if !REUSE && stack.len() * 2 >= stack.capacity() {
         std::mem::take(stack)
     } else {
@@ -468,7 +544,7 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
     allow_partial: PartialMode,
     stacks: &mut Stacks<'s>,
     create_cow: &impl Fn(StringOutput<'_, 'j>) -> Cow<'s, str>,
-) -> JsonResult<JsonValue<'s>> {
+) -> Result<JsonValue<'s>, JsonError> {
     let recursion_limit: usize = recursion_limit.into();
 
     // Every array in the document shares one stack of elements, every object one stack of
@@ -480,6 +556,20 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
 
     let mut recursion_stack: SmallVec<[RecursedValue; 8]> = SmallVec::new();
     let partial_active = allow_partial.is_active();
+    let mut partial_eof = false;
+
+    // EOF can leave the cursor at the start of a truncated token. Once accepted,
+    // finish the enclosing containers without looking for any more delimiters.
+    macro_rules! allow_partial_err {
+        ($error:expr) => {
+            if partial_active && $error.allowed_if_partial() {
+                partial_eof = true;
+                true
+            } else {
+                false
+            }
+        };
+    }
 
     macro_rules! push_recursion {
         ($next_peek:expr, $value:expr) => {
@@ -509,7 +599,8 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                                     // immediately jump to process the first value in the array
                                     continue 'recursion;
                                 }
-                                Err(e) if !(partial_active && e.allowed_if_partial()) => return Err(e),
+                                // mutants-equivalent: `with false` the enclosing array reports the same error
+                                Err(e) if !allow_partial_err!(e) => return Err(e),
                                 _ => (),
                             }
                             Ok(JsonValue::empty_array())
@@ -527,10 +618,10 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                                         );
                                         continue 'recursion;
                                     }
-                                    Err(e) if !(partial_active && e.allowed_if_partial()) => return Err(e),
+                                    Err(e) if !allow_partial_err!(e) => return Err(e),
                                     _ => (),
                                 },
-                                Err(e) if !(partial_active && e.allowed_if_partial()) => return Err(e),
+                                Err(e) if !allow_partial_err!(e) => return Err(e),
                                 _ => (),
                             }
                             Ok(JsonValue::empty_object())
@@ -555,14 +646,14 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                     let base = match result {
                         Ok(value) => {
                             // now try to advance position in the current array
-                            match parser.array_step() {
+                            match if partial_eof { Ok(None) } else { parser.array_step() } {
                                 Ok(Some(next_peek)) => {
                                     elements.push(value);
                                     peek = next_peek;
                                     // array continuing
                                     continue;
                                 }
-                                Err(e) if !(partial_active && e.allowed_if_partial()) => return Err(e),
+                                Err(e) if !allow_partial_err!(e) => return Err(e),
                                 _ => (),
                             }
 
@@ -572,7 +663,7 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                             elements.push(value);
                             base
                         }
-                        Err(e) if !(partial_active && e.allowed_if_partial()) => return Err(e),
+                        Err(e) if !allow_partial_err!(e) => return Err(e),
                         _ => {
                             let RecursedValue::Array { base } = current_recursion else {
                                 unreachable!("known to be in array recursion");
@@ -600,7 +691,7 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                                     // immediately jump to process the first value in the array
                                     continue 'recursion;
                                 }
-                                Err(e) if !(partial_active && e.allowed_if_partial()) => return Err(e),
+                                Err(e) if !allow_partial_err!(e) => return Err(e),
                                 _ => (),
                             }
                             Ok(JsonValue::empty_array())
@@ -618,10 +709,10 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                                         );
                                         continue 'recursion;
                                     }
-                                    Err(e) if !(partial_active && e.allowed_if_partial()) => return Err(e),
+                                    Err(e) if !allow_partial_err!(e) => return Err(e),
                                     _ => (),
                                 },
-                                Err(e) if !(partial_active && e.allowed_if_partial()) => return Err(e),
+                                Err(e) if !allow_partial_err!(e) => return Err(e),
                                 _ => (),
                             }
                             Ok(JsonValue::empty_object())
@@ -646,7 +737,11 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                     let base = match result {
                         Ok(value) => {
                             // now try to advance position in the current object
-                            match parser.object_step::<StringDecoder>(tape) {
+                            match if partial_eof {
+                                Ok(None)
+                            } else {
+                                parser.object_step::<StringDecoder>(tape)
+                            } {
                                 Ok(Some(yet_another_key)) => {
                                     match parser.peek() {
                                         Ok(next_peek) => {
@@ -658,11 +753,11 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                                             peek = next_peek;
                                             continue;
                                         }
-                                        Err(e) if !(partial_active && e.allowed_if_partial()) => return Err(e),
+                                        Err(e) if !allow_partial_err!(e) => return Err(e),
                                         _ => (),
                                     }
                                 }
-                                Err(e) if !(partial_active && e.allowed_if_partial()) => return Err(e),
+                                Err(e) if !allow_partial_err!(e) => return Err(e),
                                 _ => (),
                             }
 
@@ -672,7 +767,7 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                             members.push((next_key, value));
                             base
                         }
-                        Err(e) if !(partial_active && e.allowed_if_partial()) => return Err(e),
+                        Err(e) if !allow_partial_err!(e) => return Err(e),
                         _ => {
                             let RecursedValue::Object { base, .. } = current_recursion else {
                                 unreachable!("known to be in object recursion");
@@ -698,12 +793,12 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
             value = match current_recursion {
                 RecursedValue::Array { base } => {
                     elements.push(value);
-                    match parser.array_step() {
+                    match if partial_eof { Ok(None) } else { parser.array_step() } {
                         Ok(Some(next_peek)) => {
                             current_recursion = RecursedValue::Array { base };
                             break next_peek;
                         }
-                        Err(e) if !(partial_active && e.allowed_if_partial()) => return Err(e),
+                        Err(e) if !allow_partial_err!(e) => return Err(e),
                         _ => (),
                     }
                     JsonValue::Array(Arc::new(take_container::<_, REUSE>(elements, base)))
@@ -711,7 +806,11 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                 RecursedValue::Object { base, next_key } => {
                     members.push((next_key, value));
 
-                    match parser.object_step::<StringDecoder>(tape) {
+                    match if partial_eof {
+                        Ok(None)
+                    } else {
+                        parser.object_step::<StringDecoder>(tape)
+                    } {
                         Ok(Some(next_key)) => match parser.peek() {
                             Ok(next_peek) => {
                                 current_recursion = RecursedValue::Object {
@@ -720,10 +819,10 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                                 };
                                 break next_peek;
                             }
-                            Err(e) if !(partial_active && e.allowed_if_partial()) => return Err(e),
+                            Err(e) if !allow_partial_err!(e) => return Err(e),
                             _ => (),
                         },
-                        Err(e) if !(partial_active && e.allowed_if_partial()) => return Err(e),
+                        Err(e) if !allow_partial_err!(e) => return Err(e),
                         _ => (),
                     }
 
@@ -742,7 +841,7 @@ pub(crate) fn take_value_skip(
     tape: &mut Tape,
     recursion_limit: u8,
     allow_inf_nan: bool,
-) -> JsonResult<()> {
+) -> Result<(), JsonError> {
     match peek {
         Peek::True => parser.consume_true(),
         Peek::False => parser.consume_false(),
@@ -787,6 +886,7 @@ impl ContainerKinds {
     fn set(&mut self, depth: usize, kind: bool) {
         let word = &mut self.0[depth / 64];
         let bit = depth % 64;
+        // mutants-equivalent: `| with ^` the bit has just been cleared
         *word = (*word & !(1 << bit)) | (u64::from(kind) << bit);
     }
 
@@ -803,7 +903,7 @@ fn take_value_skip_recursive(
     tape: &mut Tape,
     recursion_limit: u8,
     allow_inf_nan: bool,
-) -> JsonResult<()> {
+) -> Result<(), JsonError> {
     let mut recursion_stack = ContainerKinds::default();
     let recursion_limit: usize = recursion_limit.into();
     let mut current_recursion_depth = 0;

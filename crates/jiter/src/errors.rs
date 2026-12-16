@@ -111,6 +111,8 @@ impl std::fmt::Display for JsonErrorType {
     }
 }
 
+/// A `Result` whose error is a [`JsonError`]. Kept for callers, this crate writes the type out to allow
+/// better mutation testing, see AGENTS.md.
 pub type JsonResult<T> = Result<T, JsonError>;
 
 /// Represents an error from parsing JSON
@@ -143,8 +145,6 @@ impl JsonError {
                 | JsonErrorType::EofWhileParsingObject
                 | JsonErrorType::EofWhileParsingString
                 | JsonErrorType::EofWhileParsingValue
-                | JsonErrorType::ExpectedListCommaOrEnd
-                | JsonErrorType::ExpectedObjectCommaOrEnd
         )
     }
 }
@@ -299,6 +299,7 @@ impl LinePosition {
                     column: index + 1 - last_line_start,
                 };
             }
+            // mutants-timeout: `+= with *=` the parser never finishes
             index += 1;
         }
         Self {

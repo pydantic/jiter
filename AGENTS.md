@@ -13,7 +13,7 @@ A Cargo workspace with two members, plus a fuzz crate that is deliberately outsi
   the workspace.
 
 Features of `crates/jiter`: `num-bigint` (default, integers beyond `i64`), `serde` (the
-`jiter::serde` deserializer) and `python`. Code has to build with any combination, including none.
+`jiter::serde` deserializer and serializer) and `python`. Code has to build with any combination, including none.
 
 ## Worktrees
 
@@ -57,6 +57,10 @@ and x86-64, with scalar fallbacks for every other target. `simd/mod.rs` picks on
 Only one architecture is compiled on a given machine, so a change there needs testing on both, and
 the fallback is only exercised on targets such as wasm.
 
+Writing JSON is separate from all of that. `JsonWriter` (`writer.rs`) appends values to a
+`Vec<u8>`, `JsonValue::to_json` and the serde `Serializer` in `serde/ser.rs` are built on it, and
+its output is meant to be what `serde_json` writes, byte for byte.
+
 Skipping is intentionally looser than parsing: it does not check that strings are valid UTF-8 or
 that floats fit in an `f64`.
 
@@ -73,6 +77,7 @@ cargo check --no-default-features -p jiter        # without num-bigint
 make python-dev             # build the extension into the uv environment
 make python-test            # python-dev, then pytest
 make lint-python format-md  # ruff and mdformat
+make test-scripts           # pytest over scripts/
 ```
 
 Clippy runs with the pedantic group denied (see `[lints.clippy]` in `crates/jiter/Cargo.toml`).
@@ -88,7 +93,7 @@ On an Apple Silicon Mac the x86-64 code can be tested under Rosetta with
   their features. `mutants.rs` holds tests added to close gaps found by mutation testing.
 
 - `tests/json_cases.rs` runs the [`json-cases`](https://github.com/samuelcolvin/json-cases) corpus
-  of about 2,800 documents and compares against `serde_json`. It needs a built checkout:
+  of about 3,400 documents and compares against `serde_json`. It needs a built checkout:
 
   ```bash
   git clone https://github.com/samuelcolvin/json-cases ../json-cases
@@ -104,14 +109,18 @@ On an Apple Silicon Mac the x86-64 code can be tested under Rosetta with
 - The Python package is tested with pytest in `crates/jiter-python/tests`. `cargo test` does not
   run it.
 
+- `scripts/test_mutants.py` tests the scripts that run the mutation testing, with
+  `make test-scripts`.
+
 ## Fuzzing
 
 ```bash
-make fuzz        # compare_to_serde: JsonValue::parse against serde_json
-make fuzz-skip   # compare_skip: Jiter::next_skip against JsonValue::parse
+make fuzz             # compare_to_serde: JsonValue::parse against serde_json
+make fuzz-skip        # compare_skip: Jiter::next_skip against JsonValue::parse
+make fuzz-serialize   # serialize: JsonWriter and jiter::serde::to_vec against serde_json
 ```
 
-Both need `cargo install cargo-fuzz` and a nightly toolchain, and run until stopped; add
+All need `cargo install cargo-fuzz` and a nightly toolchain, and run until stopped; add
 `-- -max_total_time=300` to the underlying command to bound a run, as CI does. Each target keeps a
 list of differences it accepts, such as error kinds that `serde_json` reports differently. When a
 change makes the two sides disagree on purpose, narrow that list to the exact case; do not skip
@@ -121,7 +130,8 @@ the comparison.
 
 ```bash
 JITER_BENCH_SEED=0 python3 crates/jiter/benches/generate_big.py   # writes big.json, needed once
-cargo bench -p jiter -F python                   # everything
+cargo bench -p jiter -F python,serde             # everything
+cargo bench -p jiter -F serde --bench serialize  # the serializer, against serde_json
 cargo bench -p jiter -F python -- python_parse_canada
 cargo bench -p jiter --bench json_cases          # the corpus, needs JSON_CASES as above
 make python-bench                                # the Python package against json and orjson
@@ -156,21 +166,23 @@ make mutants                                        # the whole crate, most of a
 make mutants-python                                 # the code behind the Python package, by pytest
 ```
 
-Settings are in `.cargo/mutants.toml`. The recipes call `scripts/mutants.sh`, which adds the
+Settings are in `.cargo/mutants.toml`. The recipes call `scripts/mutants.py`, which adds the
 package, the corpus path and the exclusion of the code not compiled on this architecture; its
 header lists the environment variables it reads. Results go to `mutants.out/`, with the survivors
-in `missed.txt`.
+in `missed.txt` and the timeouts in `timeout.txt`. Those of them that no comment accounts for (see
+below) are in `unexplained.txt` and `unexplained-timeout.txt`.
 
 Working through the results:
 
-1. Read `missed.txt`. For each survivor decide whether it changes behaviour a caller could see.
+1. Read `unexplained.txt`. For each survivor decide whether it changes behaviour a caller could
+   see.
 1. If it does, write a test that fails with the mutant, then rerun only those mutants with `-F`
    to confirm they are caught. A test that was not checked this way may not test what it seems to.
-1. If it does not, leave it. Do not write a test that pins capacity, speed or an internal detail
-   to kill a mutant.
-1. Look at `timeout.txt` as well. An index that stops advancing loops for ever, and that counts as
-   caught. But a timeout whose log in `mutants.out/log/` shows no failing test is a slow test, not
-   a caught mutant.
+1. If it does not, say so in a `mutants-equivalent` comment on the line (see below). Do not write
+   a test that pins capacity, speed or an internal detail to kill a mutant.
+1. Read `unexplained-timeout.txt` as well. An index that stops advancing loops for ever, and
+   that counts as caught: say so in a `mutants-timeout` comment on the line. But a timeout whose
+   log in `mutants.out/log/` shows no hung test is a slow test, not a caught mutant.
 
 `make mutants` runs only the Rust tests, so it leaves out the code that pytest tests: `python.rs`,
 `py_*.rs` and `crates/jiter-python`. `make mutants-python` covers that code. For each mutant it
@@ -180,20 +192,25 @@ pytest, in an environment of its own under `target/`. It needs `uv`, and takes a
 minutes.
 
 cargo-mutants replaces a function's body with a value of its return type, and has to be able to
-write one. Two things in the Python code are there for that:
+write one. Two things are there for that:
 
-- Return types in `python.rs`, `py_*.rs` and `crates/jiter-python` are written
-  `Result<T, JsonError>` and `Result<T, PyErr>`, not `JsonResult<T>` and `PyResult<T>`.
-  cargo-mutants only recognises a type named `Result`, and an alias gets replacements that do not
-  compile.
+- Return types are written `Result<T, JsonError>`, `Result<T, JiterError>` and `Result<T, PyErr>`,
+  not `JsonResult<T>`, `JiterResult<T>` and `PyResult<T>`. cargo-mutants only recognises a type
+  named `Result`, and an alias gets replacements that do not compile, which leaves the function
+  body without a mutant.
 - The `mutant_values` module at the end of `python.rs`, compiled only with `--cfg mutants`, gives
   it a Python object to return from a function whose type is a `Bound`.
+
+CI runs `make mutants-diff` on every pull request against its base branch, in the `mutants` job.
+The survivors and the timeouts that no comment accounts for are listed in the job's summary, and
+`mutants.out/` is uploaded as an artifact. The job fails when there are any. It is not required
+to merge.
 
 Limits of what a run shows:
 
 - The vector code for the other architecture and most of the scalar fallback are not compiled, so
   they are not covered. Run again on the other architecture, or on an Apple Silicon Mac with
-  `MUTANTS_ARCH=x86_64 scripts/mutants.sh -f crates/jiter/src/simd/x86_64.rs --cargo-arg=--target=x86_64-apple-darwin`.
+  `MUTANTS_ARCH=x86_64 scripts/mutants.py -f crates/jiter/src/simd/x86_64.rs --cargo-arg=--target=x86_64-apple-darwin`.
 - The scalar fallback is only compiled where there is no vector code. To mutate it, switch the
   vector code off in a scratch copy of the tree, by changing each `target_arch = "aarch64"` and
   `target_arch = "x86_64"` under `crates/jiter/src` to a name that never matches, and run
@@ -213,29 +230,54 @@ Limits of what a run shows:
 Both of those, and the Python run, were last done in December 2026 and found nothing the tests
 miss apart from two gaps in the Python tests, since closed.
 
-Survivors known to be equivalent, as of December 2026. They need no test:
+Two kinds of mutant are no gap in the tests, and the line one lands on says so in a comment,
+which names the mutation and gives the reason:
 
-- `decode_bigint`: changes to how the first chunk is sized, and to the `IntChunk::Done` arm. With
-  vector code the first chunk is sized so that every later one is a full 16 digits, so that arm is
-  not reached. The scalar fallback does reach it, and the tests catch those mutants there, so the
-  arm is not dead code.
-- `NumberRange::decode`, `digit_run_end`, `consume_exponential`, `consume_decimal`: rescanning a
-  byte already known to be a digit.
-- `find_digit_run_end` in `simd/aarch64.rs` and `simd/x86_64.rs`: taking the scalar loop where the
-  vector one would do.
-- `non_finite_str` (`<` to `<=`, on a value that is never zero), `parse_escape` and
-  `ContainerKinds::set` (`|` to `^`, on bits that do not overlap).
-- `decode_to_tape` and `take_container`: how much capacity is reserved or handed over.
-- `StringOutput::ascii_only` replaced with `false`: the flag only selects a faster way of building
-  a Python string, so a `false` that should be `true` changes nothing a test can see.
-- The array-start guard in `take_value_recursive`: swallowing an end-of-input error that the
-  enclosing array then reports identically.
+```rust
+// mutants-equivalent: `- with +`, `- with /` only a capacity
+tape.reserve((data.len() - start).min(MAX_TAPE_RESERVE));
+// mutants-timeout: `+= with -=` the parser never finishes
+index += 1;
+```
+
+- `mutants-equivalent` is for a survivor that changes nothing a caller could see, which no test
+  can catch.
+- `mutants-timeout` is for a mutant that hangs the tests, which did notice it.
+- The comment goes at the end of the mutated line or in the comment lines directly above it.
+- Each text in backticks is looked for in cargo-mutants' description of the mutant, such as
+  `replace - with + in decode_to_tape`. Name the mutation and not just the line, so that another
+  mutant that later survives or hangs on the same line is still reported.
+- The rest of the comment is the reason, which is required. Keep it to a few words.
+
+`scripts/mutants.py` reads the comments with `scripts/mutants_equivalent.py`, and
+`MUTANTS_COMMENTS` says what it does with the mutants they name:
+
+- `skip` leaves them out of the run, so they are not built or tested. That is the default for
+  `make mutants-diff`, and so for CI: those mutants are the slowest, since a survivor runs every
+  test and a hang runs until the time limit.
+- `check` runs them, then leaves them out of `unexplained.txt`, `unexplained-timeout.txt` and the
+  exit status. It also lists the mutants that were caught although a `mutants-equivalent` comment
+  names them. That happens where a mutant is only equivalent on some targets, as with the vector
+  code, and otherwise means the comment should go. It is the default for `make mutants` and
+  `make mutants-python`.
+
+Nothing checks a comment under `skip`, so after writing one, run its mutants with
+`MUTANTS_COMMENTS=check` to confirm that they survive or hang as it says:
+
+```bash
+MUTANTS_COMMENTS=check make mutants-diff
+make mutants ARGS="-F 'in take_value_skip'"         # `check` is the default without --diff
+```
 
 ## Conventions
 
 - Comments say what the code does or why, in terms that stay true. The history of a change and
   the reasoning behind a fix go in the commit message.
 - Document parameters in a `# Arguments` list in the doc comment.
+- Write a fallible return type as `Result<T, E>` with the error type spelled out. The aliases
+  `JsonResult` and `JiterResult` are public and kept for callers, but are not used in this
+  repository, and no new alias for a `Result` should be added (see
+  [Mutation testing](#mutation-testing)).
 - A change in behaviour is checked against `serde_json` in the test where an equivalent exists.
 - Markdown is formatted with `mdformat` (`make format-md`), which covers this file, the README and
   everything under `crates`.

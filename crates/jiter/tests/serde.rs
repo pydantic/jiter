@@ -591,11 +591,17 @@ fn big_integers_into_floats() {
         assert!(float.to_bits().abs_diff(expected.to_bits()) <= ulps, "{json}: {float}");
         assert_eq!(serde_json::from_str::<f64>(json).unwrap().to_bits(), expected.to_bits());
         let expected_f32: f32 = json.parse().unwrap();
-        let float = from_str::<f32>(json).unwrap();
-        assert!(
-            u64::from(float.to_bits().abs_diff(expected_f32.to_bits())) <= ulps,
-            "{json}: {float}"
-        );
+        if expected_f32.is_finite() {
+            let float = from_str::<f32>(json).unwrap();
+            assert!(
+                u64::from(float.to_bits().abs_diff(expected_f32.to_bits())) <= ulps,
+                "{json}: {float}"
+            );
+        } else {
+            // 2^128 and what rounds to it are too large for an `f32`
+            assert_out_of_range(from_str::<f32>(json), json);
+            assert!(serde_json::from_str::<f32>(json).is_err(), "{json}");
+        }
         let float = from_str::<Option<f64>>(json).unwrap().unwrap();
         assert!(float.to_bits().abs_diff(expected.to_bits()) <= ulps, "{json}: {float}");
     }
@@ -693,14 +699,176 @@ fn non_finite_into_f64_keeps_real_value() {
     assert!(s.y.is_nan());
 }
 
+/// Assert that `result` is the error for a number too large for its target, at the start of `json`.
+fn assert_out_of_range<T: std::fmt::Debug>(result: Result<T, Error>, json: &str) {
+    match result {
+        Err(Error::Syntax(e)) => {
+            assert_eq!(e.error_type, jiter::JsonErrorType::NumberOutOfRange, "{json}");
+            // without `num-bigint` an integer outside the `i64` range is refused where its digits
+            // start, after any sign, before it could become a float
+            let integer = !json.contains(['.', 'e']);
+            if cfg!(feature = "num-bigint") || !integer {
+                assert_eq!(e.index, 0, "{json}");
+            }
+        }
+        other => panic!("{json}: expected NumberOutOfRange, got {other:?}"),
+    }
+}
+
+/// As [`from_str`], with the `NaN`, `Infinity` and `-Infinity` tokens allowed.
+fn from_str_inf_nan<'de, T: Deserialize<'de>>(json: &'de str) -> Result<T, Error> {
+    let mut de = JiterDeserializer::new(json.as_bytes()).with_allow_inf_nan();
+    let value = T::deserialize(&mut de)?;
+    de.finish()?;
+    Ok(value)
+}
+
+#[derive(Deserialize, PartialEq, Debug)]
+#[serde(untagged)]
+enum NumberOrText {
+    Number(f64),
+    Text(String),
+}
+
 #[test]
-fn overflow_into_value_no_longer_null() {
-    // 1e400 overflows to inf; into `Value` it becomes a string
-    let v: serde_json::Value = from_str("1e400").unwrap();
-    assert_eq!(v, serde_json::Value::String("Infinity".into()));
-    // into a typed f64 it's the real infinity
-    let f: f64 = from_str("1e400").unwrap();
-    assert!(f.is_infinite());
+fn number_too_large_for_f64() {
+    let digits = "9".repeat(400);
+    let negative_digits = format!("-{digits}");
+    for json in [
+        "1e400",
+        "-1e400",
+        "1.5e309",
+        "1e999999999",
+        digits.as_str(),
+        negative_digits.as_str(),
+    ] {
+        // serde_json rejects each of these for a float
+        assert!(serde_json::from_str::<f64>(json).is_err(), "{json}");
+        assert!(serde_json::from_str::<f32>(json).is_err(), "{json}");
+
+        // allowing the tokens does not allow a number that is too large
+        assert_out_of_range(from_str::<f64>(json), json);
+        assert_out_of_range(from_str_inf_nan::<f64>(json), json);
+        assert_out_of_range(from_str::<f32>(json), json);
+        assert_out_of_range(from_str_inf_nan::<f32>(json), json);
+        assert_out_of_range(from_str::<Option<f64>>(json), json);
+        // a number is never seen as a string, or as `null`
+        assert_out_of_range(from_str::<serde_json::Value>(json), json);
+        assert_out_of_range(from_str_inf_nan::<serde_json::Value>(json), json);
+        assert_out_of_range(from_str::<NumberOrText>(json), json);
+        assert_out_of_range(from_str_inf_nan::<NumberOrText>(json), json);
+    }
+
+    // the error is where the number starts
+    match from_str::<Vec<f64>>("[1, 1e400]") {
+        Err(Error::Syntax(e)) => assert_eq!((e.error_type, e.index), (jiter::JsonErrorType::NumberOutOfRange, 4)),
+        other => panic!("{other:?}"),
+    }
+    match from_str::<BTreeMap<String, serde_json::Value>>(r#"{"a": -1e400}"#) {
+        Err(Error::Syntax(e)) => assert_eq!((e.error_type, e.index), (jiter::JsonErrorType::NumberOutOfRange, 6)),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn largest_and_smallest_f64() {
+    for json in [
+        "1.7976931348623157e308",
+        "-1.7976931348623157e308",
+        "1e308",
+        "1e-400",
+        "-1e-400",
+        "5e-324",
+    ] {
+        let expected = serde_json::from_str::<f64>(json).unwrap();
+        assert_eq!(from_str::<f64>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
+        assert_eq!(
+            from_str::<NumberOrText>(json).unwrap(),
+            NumberOrText::Number(expected),
+            "{json}"
+        );
+    }
+}
+
+#[test]
+fn number_too_large_for_f32() {
+    for json in ["1e39", "-1e39", "3.5e38", "3.4028235677973367e38"] {
+        assert!(serde_json::from_str::<f32>(json).is_err(), "{json}");
+        assert_out_of_range(from_str::<f32>(json), json);
+        assert_out_of_range(from_str_inf_nan::<f32>(json), json);
+        assert_out_of_range(from_str::<Option<f32>>(json), json);
+        // each is a finite `f64`
+        let expected = serde_json::from_str::<f64>(json).unwrap();
+        assert_eq!(from_str::<f64>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
+    }
+}
+
+#[test]
+fn f32_just_below_the_overflow_midpoint() {
+    // as an `f64` each rounds to the midpoint of `f32::MAX` and infinity, which narrows to
+    // infinity, but the nearest `f32` to the number itself is `f32::MAX`
+    for json in [
+        "3.40282356779733650e38",
+        "340282356779733650000000000000000000000.0",
+        "3.4028235677973366e38",
+    ] {
+        let expected = serde_json::from_str::<f32>(json).unwrap();
+        assert_eq!(expected, f32::MAX, "{json}");
+        assert_eq!(from_str::<f32>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
+    }
+    assert_eq!(from_str::<f32>("3.4028234e38").unwrap(), f32::MAX);
+    assert_eq!(from_str::<f32>("-3.4028234e38").unwrap(), f32::MIN);
+}
+
+#[test]
+fn f32_too_large_inside_buffered_formats() {
+    // serde holds the number as an `f64` and narrows it itself, the deserializer never sees `f32`
+    #[derive(Deserialize, Debug)]
+    #[serde(untagged)]
+    enum Narrow {
+        Float(f32),
+    }
+    let Narrow::Float(float) = from_str::<Narrow>("1e39").unwrap();
+    assert!(float.is_infinite());
+    // a number too large for the `f64` it is held as is still an error
+    assert_out_of_range(from_str::<Narrow>("1e400"), "1e400");
+}
+
+#[test]
+fn tokens_are_not_affected_by_overflow_handling() {
+    // off by default, and then a syntax error, not a range error
+    for json in ["Infinity", "-Infinity", "NaN"] {
+        match from_str::<f64>(json) {
+            Err(Error::Syntax(e)) => assert_ne!(e.error_type, jiter::JsonErrorType::NumberOutOfRange, "{json}"),
+            other => panic!("{json}: {other:?}"),
+        }
+    }
+    assert_eq!(from_str_inf_nan::<f64>("Infinity").unwrap(), f64::INFINITY);
+    assert_eq!(from_str_inf_nan::<f64>("-Infinity").unwrap(), f64::NEG_INFINITY);
+    assert!(from_str_inf_nan::<f64>("NaN").unwrap().is_nan());
+    assert_eq!(from_str_inf_nan::<f32>("-Infinity").unwrap(), f32::NEG_INFINITY);
+    assert!(from_str_inf_nan::<f32>("NaN").unwrap().is_nan());
+    assert_eq!(
+        from_str_inf_nan::<Vec<NumberOrText>>("[Infinity, -Infinity, NaN, 1.5]").unwrap(),
+        vec![
+            NumberOrText::Text("Infinity".into()),
+            NumberOrText::Text("-Infinity".into()),
+            NumberOrText::Text("NaN".into()),
+            NumberOrText::Number(1.5),
+        ]
+    );
+}
+
+#[test]
+fn too_large_number_in_a_skipped_field() {
+    // a value that is skipped is not decoded, as in serde_json
+    #[derive(Deserialize, PartialEq, Debug)]
+    struct Doc {
+        kept: u8,
+    }
+    let json = r#"{"dropped": 1e400, "kept": 1}"#;
+    assert_eq!(from_str::<Doc>(json).unwrap(), Doc { kept: 1 });
+    assert_eq!(serde_json::from_str::<Doc>(json).unwrap(), Doc { kept: 1 });
 }
 
 #[test]
@@ -939,5 +1107,457 @@ impl<T: PartialOrd> PartialOrd for Key<T> {
 impl<T: PartialOrd> Ord for Key<T> {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.0.partial_cmp(&other.0).unwrap()
+    }
+}
+
+mod serialize {
+    use std::collections::{BTreeMap, HashMap};
+    use std::fmt::Debug;
+
+    use serde::ser::{Error as _, SerializeMap};
+    use serde::{Serialize, Serializer};
+
+    use jiter::JsonWriter;
+    use jiter::serde::{Error, to_string, to_string_pretty, to_vec, to_vec_pretty, write_to_vec, write_to_vec_pretty};
+
+    /// jiter's output is meant to match serde_json's byte for byte.
+    #[track_caller]
+    fn check<T: Serialize + Debug>(value: &T) -> String {
+        let expected = serde_json::to_string(value).unwrap();
+        assert_eq!(to_string(value).unwrap(), expected, "{value:?}");
+        assert_eq!(to_vec(value).unwrap(), expected.as_bytes(), "{value:?}");
+        let mut buf = b"prefix".to_vec();
+        write_to_vec(&mut buf, value).unwrap();
+        assert_eq!(buf, format!("prefix{expected}").as_bytes(), "{value:?}");
+        check_pretty(value);
+        expected
+    }
+
+    /// As for the compact output, with every width of indentation.
+    #[track_caller]
+    fn check_pretty<T: Serialize + Debug>(value: &T) {
+        let expected = serde_json::to_string_pretty(value).unwrap();
+        assert_eq!(to_string_pretty(value).unwrap(), expected, "{value:?}");
+        assert_eq!(to_vec_pretty(value).unwrap(), expected.as_bytes(), "{value:?}");
+        let mut buf = b"prefix".to_vec();
+        write_to_vec_pretty(&mut buf, value).unwrap();
+        assert_eq!(buf, format!("prefix{expected}").as_bytes(), "{value:?}");
+
+        for width in [0, 1, 3, 4, 8, 33] {
+            let indent = " ".repeat(width);
+            let mut expected = Vec::new();
+            let formatter = serde_json::ser::PrettyFormatter::with_indent(indent.as_bytes());
+            value
+                .serialize(&mut serde_json::Serializer::with_formatter(&mut expected, formatter))
+                .unwrap();
+            let mut json = Vec::new();
+            let mut writer = JsonWriter::pretty(&mut json, width);
+            value.serialize(&mut writer).unwrap();
+            writer.finish();
+            assert_eq!(
+                String::from_utf8(json).unwrap(),
+                String::from_utf8(expected).unwrap(),
+                "indent {width}: {value:?}"
+            );
+        }
+    }
+
+    /// Both have to fail, with the same message.
+    #[track_caller]
+    fn check_error<T: Serialize>(value: &T) -> String {
+        let expected = serde_json::to_string(value).unwrap_err().to_string();
+        let error = to_vec(value).unwrap_err();
+        assert_eq!(error.to_string(), expected);
+        let mut buf = b"prefix".to_vec();
+        write_to_vec(&mut buf, value).unwrap_err();
+        assert_eq!(buf, b"prefix");
+        assert_eq!(to_vec_pretty(value).unwrap_err().to_string(), expected);
+        write_to_vec_pretty(&mut buf, value).unwrap_err();
+        assert_eq!(buf, b"prefix");
+        expected
+    }
+
+    #[derive(Debug, Serialize)]
+    struct Unit;
+
+    #[derive(Debug, Serialize)]
+    struct Newtype(u32);
+
+    #[derive(Debug, Serialize)]
+    struct Pair(i8, &'static str);
+
+    #[derive(Debug, Serialize)]
+    struct Empty {}
+
+    #[derive(Debug, Serialize, PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy)]
+    enum Colour {
+        Red,
+        #[serde(rename = "dark \"blue\"")]
+        Blue,
+    }
+
+    #[derive(Debug, Serialize)]
+    enum Shape {
+        Empty,
+        Circle(f64),
+        Line(i16, i16),
+        NoFields(),
+        Rect { width: u16, height: u16 },
+        NoNames {},
+        Nested(Box<Shape>),
+        Many(Vec<Shape>),
+    }
+
+    #[derive(Debug, Serialize)]
+    #[serde(tag = "type")]
+    enum Internally {
+        A { x: u8 },
+        B,
+    }
+
+    #[derive(Debug, Serialize)]
+    #[serde(tag = "t", content = "c")]
+    enum Adjacently {
+        A(u8, u8),
+        B { x: Option<bool> },
+    }
+
+    #[derive(Debug, Serialize)]
+    #[serde(untagged)]
+    enum Untagged {
+        Int(i64),
+        Text(String),
+        List(Vec<Untagged>),
+    }
+
+    #[derive(Debug, Serialize)]
+    struct Inner {
+        b: u8,
+        c: Option<&'static str>,
+    }
+
+    #[derive(Debug, Serialize)]
+    struct Record<'a> {
+        id: u64,
+        name: &'a str,
+        #[serde(rename = "a \"quoted\" name\n")]
+        renamed: char,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        skipped: Option<u8>,
+        #[serde(skip)]
+        #[allow(dead_code)]
+        never: u8,
+        #[serde(flatten)]
+        inner: Inner,
+        unit: (),
+        tuple: (u8, f32, bool),
+        shapes: Vec<Shape>,
+        map: BTreeMap<String, Vec<u8>>,
+    }
+
+    #[test]
+    fn primitives() {
+        assert_eq!(check(&true), "true");
+        assert_eq!(check(&()), "null");
+        assert_eq!(check(&Unit), "null");
+        assert_eq!(check(&None::<u8>), "null");
+        assert_eq!(check(&Some(Some(1u8))), "1");
+        assert_eq!(check(&Newtype(7)), "7");
+        assert_eq!(check(&Pair(-1, "x")), r#"[-1,"x"]"#);
+        assert_eq!(check(&Empty {}), "{}");
+        assert_eq!(check(&'"'), r#""\"""#);
+        assert_eq!(check(&'€'), r#""€""#);
+        assert_eq!(check(&"a\tb"), r#""a\tb""#);
+        assert_eq!(check(&String::new()), r#""""#);
+        check(&(i8::MIN, i16::MIN, i32::MIN, i64::MIN, i128::MIN));
+        check(&(i8::MAX, i16::MAX, i32::MAX, i64::MAX, i128::MAX));
+        check(&(u8::MAX, u16::MAX, u32::MAX, u64::MAX, u128::MAX));
+        assert_eq!(
+            check(&(1.5f32, 0.1f32, 0.1f64, 2.0f32, -0.0f64)),
+            "[1.5,0.1,0.1,2.0,-0.0]"
+        );
+        assert_eq!(check(&[f64::NAN, f64::INFINITY, f64::NEG_INFINITY]), "[null,null,null]");
+        assert_eq!(check(&[f32::NAN, f32::INFINITY]), "[null,null]");
+    }
+
+    #[test]
+    fn sequences() {
+        assert_eq!(check(&Vec::<u8>::new()), "[]");
+        assert_eq!(check(&[[0u8; 0]; 2]), "[[],[]]");
+        assert_eq!(check(&vec![vec![1], vec![], vec![2, 3]]), "[[1],[],[2,3]]");
+        assert_eq!(check(&[(); 3]), "[null,null,null]");
+        assert_eq!(check(&(1,)), "[1]");
+        assert_eq!(check(&[Some("a"), None]), r#"["a",null]"#);
+        assert_eq!(check(&[BTreeMap::<String, u8>::new()]), "[{}]");
+    }
+
+    #[test]
+    fn enums() {
+        assert_eq!(check(&Colour::Blue), r#""dark \"blue\"""#);
+        assert_eq!(check(&Shape::Empty), r#""Empty""#);
+        assert_eq!(check(&Shape::Circle(1.5)), r#"{"Circle":1.5}"#);
+        assert_eq!(check(&Shape::Line(-1, 2)), r#"{"Line":[-1,2]}"#);
+        assert_eq!(check(&Shape::NoFields()), r#"{"NoFields":[]}"#);
+        assert_eq!(
+            check(&Shape::Rect { width: 1, height: 2 }),
+            r#"{"Rect":{"width":1,"height":2}}"#
+        );
+        assert_eq!(check(&Shape::NoNames {}), r#"{"NoNames":{}}"#);
+        check(&Shape::Nested(Box::new(Shape::Many(vec![
+            Shape::Empty,
+            Shape::Line(0, 0),
+            Shape::Many(vec![]),
+            Shape::NoNames {},
+        ]))));
+        assert_eq!(
+            check(&[Internally::A { x: 1 }, Internally::B]),
+            r#"[{"type":"A","x":1},{"type":"B"}]"#
+        );
+        check(&[Adjacently::A(1, 2), Adjacently::B { x: None }]);
+        check(&Untagged::List(vec![
+            Untagged::Int(-5),
+            Untagged::Text("x".to_owned()),
+            Untagged::List(vec![]),
+        ]));
+    }
+
+    #[test]
+    fn structs() {
+        let record = Record {
+            id: 12_345_678_901_234_567_890,
+            name: "a name which is longer than sixteen bytes, with \"quotes\"",
+            renamed: 'x',
+            skipped: None,
+            never: 1,
+            inner: Inner { b: 2, c: Some("c") },
+            unit: (),
+            tuple: (3, 0.25, false),
+            shapes: vec![Shape::Empty, Shape::Circle(2.0)],
+            map: BTreeMap::from([("k".to_owned(), vec![1, 2]), (String::new(), vec![])]),
+        };
+        let json = check(&record);
+        assert!(json.starts_with(r#"{"id":12345678901234567890,"name":"#), "{json}");
+        check(&vec![record]);
+    }
+
+    #[test]
+    fn map_keys() {
+        assert_eq!(check(&BTreeMap::from([("a", 1), ("b\n", 2)])), r#"{"a":1,"b\n":2}"#);
+        assert_eq!(check(&BTreeMap::from([(-1i8, 1), (2, 2)])), r#"{"-1":1,"2":2}"#);
+        check(&BTreeMap::from([(i64::MIN, 1), (i64::MAX, 2)]));
+        check(&BTreeMap::from([
+            (u64::MAX, 1),
+            (0, 2),
+            (99_999_999, 3),
+            (100_000_000, 4),
+        ]));
+        check(&BTreeMap::from([(i128::MIN, 1), (i128::MAX, 2)]));
+        check(&BTreeMap::from([(u128::MAX, 1)]));
+        check(&BTreeMap::from([(u16::MAX, 1u8)]));
+        check(&BTreeMap::from([(i16::MIN, 1u8)]));
+        check(&BTreeMap::from([(u8::MAX, 1u8)]));
+        check(&BTreeMap::from([(i32::MIN, 1u8)]));
+        check(&BTreeMap::from([(u32::MAX, 1u8)]));
+        assert_eq!(
+            check(&BTreeMap::from([(true, 1), (false, 2)])),
+            r#"{"false":2,"true":1}"#
+        );
+        assert_eq!(check(&BTreeMap::from([('"', 1)])), r#"{"\"":1}"#);
+        assert_eq!(check(&BTreeMap::from([(Colour::Red, 1)])), r#"{"Red":1}"#);
+        assert_eq!(check(&HashMap::from([(Newtype(3), 1)])), r#"{"3":1}"#);
+        assert_eq!(check(&HashMap::from([(Some("k"), 1)])), r#"{"k":1}"#);
+        assert_eq!(check(&HashMap::from([(Float(1.5), 1)])), r#"{"1.5":1}"#);
+        assert_eq!(check(&HashMap::from([(Float(2.0), 1)])), r#"{"2.0":1}"#);
+        assert_eq!(check(&HashMap::from([(Float32(0.1), 1)])), r#"{"0.1":1}"#);
+    }
+
+    impl PartialEq for Newtype {
+        fn eq(&self, other: &Self) -> bool {
+            self.0 == other.0
+        }
+    }
+    impl Eq for Newtype {}
+    impl std::hash::Hash for Newtype {
+        fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+            self.0.hash(state);
+        }
+    }
+
+    /// A float as a map key, which needs `Eq` and `Hash`.
+    #[derive(Debug)]
+    struct Float(f64);
+
+    impl Serialize for Float {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            serializer.serialize_f64(self.0)
+        }
+    }
+    impl PartialEq for Float {
+        fn eq(&self, other: &Self) -> bool {
+            self.0.to_bits() == other.0.to_bits()
+        }
+    }
+    impl Eq for Float {}
+    impl std::hash::Hash for Float {
+        fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+            self.0.to_bits().hash(state);
+        }
+    }
+
+    #[derive(Debug)]
+    struct Float32(f32);
+
+    impl Serialize for Float32 {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            serializer.serialize_f32(self.0)
+        }
+    }
+    impl PartialEq for Float32 {
+        fn eq(&self, other: &Self) -> bool {
+            self.0.to_bits() == other.0.to_bits()
+        }
+    }
+    impl Eq for Float32 {}
+    impl std::hash::Hash for Float32 {
+        fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+            self.0.to_bits().hash(state);
+        }
+    }
+
+    /// A map with one entry, whose key is whatever `K` serializes as.
+    struct OneKey<K>(K);
+
+    impl<K: Serialize> Serialize for OneKey<K> {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut map = serializer.serialize_map(Some(1))?;
+            map.serialize_entry(&self.0, &1)?;
+            map.end()
+        }
+    }
+
+    #[test]
+    fn invalid_map_keys() {
+        assert_eq!(check_error(&OneKey(vec![1])), "key must be a string");
+        check_error(&OneKey(None::<u8>));
+        check_error(&OneKey(()));
+        check_error(&OneKey(Unit));
+        check_error(&OneKey((1, 2)));
+        check_error(&OneKey(Pair(1, "x")));
+        check_error(&OneKey(Shape::Circle(1.0)));
+        check_error(&OneKey(Shape::Line(1, 2)));
+        check_error(&OneKey(Shape::Rect { width: 1, height: 2 }));
+        check_error(&OneKey(Inner { b: 1, c: None }));
+        check_error(&OneKey(BTreeMap::from([(1, 2)])));
+        check_error(&OneKey(Bytes(b"ab")));
+        assert_eq!(
+            check_error(&OneKey(f64::NAN)),
+            "float key must be finite (got NaN or +/-inf)"
+        );
+        check_error(&OneKey(f32::INFINITY));
+        // an error part of the way through leaves nothing behind
+        check_error(&vec![OneKey(Some(1)), OneKey(None)]);
+    }
+
+    #[derive(Debug)]
+    struct Bytes(&'static [u8]);
+
+    impl Serialize for Bytes {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            serializer.serialize_bytes(self.0)
+        }
+    }
+
+    #[test]
+    fn bytes() {
+        assert_eq!(check(&Bytes(b"")), "[]");
+        assert_eq!(check(&Bytes(&[0, 9, 10, 99, 100, 255])), "[0,9,10,99,100,255]");
+    }
+
+    #[derive(Debug)]
+    struct Displayed(&'static str);
+
+    impl Serialize for Displayed {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            serializer.collect_str(self.0)
+        }
+    }
+
+    #[test]
+    fn collect_str() {
+        assert_eq!(check(&Displayed("a \"b\"\n")), r#""a \"b\"\n""#);
+        assert_eq!(check(&HashMap::from([(Displayed("k"), 1)])), r#"{"k":1}"#);
+    }
+
+    impl PartialEq for Displayed {
+        fn eq(&self, other: &Self) -> bool {
+            self.0 == other.0
+        }
+    }
+    impl Eq for Displayed {}
+    impl std::hash::Hash for Displayed {
+        fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+            self.0.hash(state);
+        }
+    }
+
+    struct Failing;
+
+    impl Serialize for Failing {
+        fn serialize<S: Serializer>(&self, _serializer: S) -> Result<S::Ok, S::Error> {
+            Err(S::Error::custom("no good"))
+        }
+    }
+
+    #[test]
+    fn custom_error() {
+        assert_eq!(check_error(&Failing), "no good");
+        assert_eq!(to_vec(&[Failing]).unwrap_err(), Error::Message("no good".to_owned()));
+    }
+
+    #[test]
+    fn deep_nesting() {
+        #[derive(Debug, Serialize)]
+        struct Node {
+            children: Vec<Node>,
+            value: u32,
+        }
+        let mut node = Node {
+            children: vec![],
+            value: 0,
+        };
+        // miri runs this a few hundred times slower
+        let depth = if cfg!(miri) { 40 } else { 150 };
+        for value in 1..depth {
+            node = Node {
+                children: vec![
+                    node,
+                    Node {
+                        children: vec![],
+                        value: value * 1000,
+                    },
+                ],
+                value,
+            };
+        }
+        check(&node);
+    }
+
+    #[test]
+    fn round_trip() {
+        #[derive(Debug, PartialEq, Serialize, serde::Deserialize)]
+        struct Person {
+            name: String,
+            age: Option<u8>,
+            scores: Vec<f64>,
+            tags: BTreeMap<String, (i64, bool)>,
+        }
+        let person = Person {
+            name: "Jo \"the\" \u{1f600}\n".to_owned(),
+            age: None,
+            scores: vec![0.1, -2.0, 1e300, 5e-324],
+            tags: BTreeMap::from([("a".to_owned(), (i64::MIN, true))]),
+        };
+        let json = to_vec(&person).unwrap();
+        assert_eq!(jiter::serde::from_slice::<Person>(&json).unwrap(), person);
     }
 }

@@ -15,7 +15,9 @@ pub(crate) fn decode_number_chunk(data: &[u8], mut index: usize) -> (NumberChunk
         return decode_tail(data, index);
     };
     let (digits, count) = classify_digit_chunk(bytes.try_into().unwrap());
+    // mutants-timeout: `< with ==`, `< with >` the parser never finishes
     if count < 16 {
+        // mutants-timeout: `+ with -` the parser never finishes
         let end = index + count as usize;
         return match data.get(end) {
             Some(b'.' | b'e' | b'E') => (NumberChunk::Float, end),
@@ -23,6 +25,7 @@ pub(crate) fn decode_number_chunk(data: &[u8], mut index: usize) -> (NumberChunk
         };
     }
 
+    // mutants-timeout: `+= with -=`, `+= with *=` the parser never finishes
     index += 16;
     let mut tail = 0;
     let mut multiplier = 1;

@@ -19,13 +19,12 @@ use std::arch::x86_64::{
     _mm_srli_epi64 as simd_shift_right_u64_2,
     _mm_add_epi64 as simd_add_u64_2,
 };
-use crate::errors::{JsonResult, json_err};
+use crate::errors::{JsonError, json_err};
 
 use crate::number_decoder::IntChunk;
 use crate::string_decoder::StringChunk;
 
 use super::fallback_int::decode_int_chunk;
-use super::fallback_string::{CHAR_TYPE, CharType, JSON_ASCII};
 
 type SimdVec = __m128i;
 const SIMD_STEP: usize = 16;
@@ -56,6 +55,7 @@ pub(super) fn classify_digit_chunk(data: &[u8; 16]) -> ([u64; 2], u32) {
 #[inline]
 #[target_feature(enable = "sse2")]
 pub(crate) fn find_digit_run_end(data: &[u8], mut index: usize, limit: usize) -> Option<usize> {
+    // mutants-equivalent: `<= with >`, `+ with *` the scalar loop gives the same answer
     while index + SIMD_STEP <= limit
         && let Some(byte_chunk) = data.get(index..index + SIMD_STEP)
     {
@@ -64,9 +64,12 @@ pub(crate) fn find_digit_run_end(data: &[u8], mut index: usize, limit: usize) ->
             .expect("a slice of `index..index + SIMD_STEP` is SIMD_STEP bytes long");
         let digits = simd_sub_16(load_slice(byte_chunk), ZERO_DIGIT_16);
         let last_digit = first_non_digit(digits);
+        // mutants-timeout: `!= with ==` the parser never finishes
         if last_digit != SIMD_STEP as u32 {
+            // mutants-timeout: `+ with *` the parser never finishes
             return Some(index + last_digit as usize);
         }
+        // mutants-timeout: `+= with *=` the parser never finishes
         index += SIMD_STEP;
     }
     super::fallback_int::find_digit_run_end(data, index, limit)
@@ -85,6 +88,7 @@ pub(crate) fn decode_int_chunk_big(data: &[u8], index: usize) -> (IntChunk, usiz
         let last_digit = first_non_digit(digits);
         if last_digit == 16 {
             let value = unsafe { full_calc(digits, 16) };
+            // mutants-timeout: `+ with -` the parser never finishes
             (IntChunk::Ongoing(value), index + SIMD_STEP)
         } else {
             let index = index + last_digit as usize;
@@ -164,44 +168,42 @@ pub(crate) fn decode_string_chunk(
     mut index: usize,
     mut ascii_only: bool,
     allow_partial: bool,
-) -> JsonResult<(StringChunk, bool, usize)> {
-    while let Some(byte_chunk) = data.get(index..index + SIMD_STEP) {
-        let byte_chunk: &[u8; SIMD_STEP] = byte_chunk
-            .try_into()
-            .expect("a slice of `index..index + SIMD_STEP` is SIMD_STEP bytes long");
+) -> Result<(StringChunk, bool, usize), JsonError> {
+    let remaining = data.get(index..).unwrap_or_default();
+    let (chunks, _) = remaining.as_chunks::<SIMD_STEP>();
+    for byte_chunk in chunks {
         let byte_vec = load_slice(byte_chunk);
 
-        if mask_to_u32(string_ascii_mask(byte_vec)) != 0 {
-            // this chunk contains a special character, classify the first one with a scalar scan.
-            // this looks like it defeats the point of SIMD, but the byte-by-byte scan branches
-            // are predictable and crucially keep the returned index off the (slow) vector->general
-            // register transfer path, unlike computing the position from the mask
-            for (pos, next) in byte_chunk.iter().enumerate() {
-                if !JSON_ASCII[*next as usize] {
-                    match &CHAR_TYPE[*next as usize] {
-                        CharType::Quote => return Ok((StringChunk::StringEnd, ascii_only, index + pos)),
-                        CharType::Backslash => return Ok((StringChunk::Backslash, ascii_only, index + pos)),
-                        CharType::ControlChar => return json_err!(ControlCharacterWhileParsingString, index + pos),
-                        CharType::Other => {
-                            // non-ascii character: use the mask to jump over the rest of the
-                            // chunk instead of scanning it byte-by-byte
-                            ascii_only = false;
-                            let stop_mask = mask_to_u32(string_stop_mask(byte_vec));
-                            if stop_mask != 0 {
-                                let stop_pos = stop_mask.trailing_zeros() as usize;
-                                index += stop_pos;
-                                return match byte_chunk[stop_pos] {
-                                    b'"' => Ok((StringChunk::StringEnd, false, index)),
-                                    b'\\' => Ok((StringChunk::Backslash, false, index)),
-                                    _ => json_err!(ControlCharacterWhileParsingString, index),
-                                };
-                            }
-                            // no stop character in this chunk, continue to the next chunk
-                            break;
-                        }
-                    }
+        // While the string is still ASCII the mask also marks non-ASCII bytes, so that the flag
+        // can be cleared. Once it is cleared they no longer matter and only the bytes that stop
+        // the scan are marked.
+        let special = mask_to_u32(if ascii_only {
+            string_ascii_mask(byte_vec)
+        } else {
+            string_stop_mask(byte_vec)
+        });
+        if special != 0 {
+            // The position comes from the mask, not from a scalar scan of the chunk. That puts
+            // the vector to general register move on the path to the returned index, which is
+            // cheap here (`pmovmskb`), unlike on aarch64, where the scan is scalar for that reason.
+            let mut pos = special.trailing_zeros() as usize;
+            if !byte_chunk[pos].is_ascii() {
+                // The first special byte is non-ASCII, which does not stop the scan: look for a
+                // stop byte in the same chunk, and move on to the next chunk if there is none.
+                ascii_only = false;
+                let stop = mask_to_u32(string_stop_mask(byte_vec));
+                if stop == 0 {
+                    index += SIMD_STEP;
+                    continue;
                 }
+                pos = stop.trailing_zeros() as usize;
             }
+            index += pos;
+            return match byte_chunk[pos] {
+                b'"' => Ok((StringChunk::StringEnd, ascii_only, index)),
+                b'\\' => Ok((StringChunk::Backslash, ascii_only, index)),
+                _ => json_err!(ControlCharacterWhileParsingString, index),
+            };
         }
         index += SIMD_STEP;
     }

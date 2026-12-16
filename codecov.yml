@@ -1,5 +1,13 @@
+# The number of coverage reports that a run of CI uploads: one from each `test` job, of which
+# there are five, and one from each `test-python` job, of which there are three. Codecov waits for
+# all of them before it reports, since the first to arrive are those of the Python tests, which
+# cover little of a change to the Rust code. Change it with the matrix of either job.
+codecov:
+  notify:
+    after_n_builds: 8
 comment:
   layout: 'header, diff, flags, files, footer'
+  after_n_builds: 8
 coverage:
   precision: 2
   status:

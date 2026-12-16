@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::str::{from_utf8, from_utf8_unchecked};
 
-use crate::errors::{JsonErrorType, JsonResult, json_err, json_error};
+use crate::errors::{JsonError, JsonErrorType, json_err, json_error};
 use crate::simd::decode_string_chunk;
 
 pub type Tape = Vec<u8>;
@@ -20,7 +20,7 @@ where
         index: usize,
         tape: &'t mut Tape,
         allow_partial: bool,
-    ) -> JsonResult<(Self::Output, usize)>;
+    ) -> Result<(Self::Output, usize), JsonError>;
 }
 
 pub struct StringDecoder;
@@ -100,6 +100,7 @@ mod string_output {
         }
 
         pub fn ascii_only(&self) -> bool {
+            // mutants-equivalent: `with false` the flag only selects a faster way to build a Python string
             self.ascii_only
         }
     }
@@ -118,7 +119,7 @@ where
         index: usize,
         tape: &'t mut Tape,
         allow_partial: bool,
-    ) -> JsonResult<(Self::Output, usize)> {
+    ) -> Result<(Self::Output, usize), JsonError> {
         let start = index + 1;
 
         match decode_string_chunk(data, start, true, allow_partial)? {
@@ -149,13 +150,15 @@ fn decode_to_tape<'t, 'j>(
     start: usize,
     mut ascii_only: bool,
     allow_partial: bool,
-) -> JsonResult<(StringOutput<'t, 'j>, usize)> {
+) -> Result<(StringOutput<'t, 'j>, usize), JsonError> {
     tape.clear();
+    // mutants-equivalent: `- with +`, `- with /` only a capacity
     tape.reserve((data.len() - start).min(MAX_TAPE_RESERVE));
     let mut chunk_start = start;
     loop {
         // on_backslash
         tape.extend_from_slice(&data[chunk_start..index]);
+        // mutants-timeout: `+= with -=` the parser never finishes
         index += 1;
         if let Some(next_inner) = data.get(index) {
             match next_inner {
@@ -182,6 +185,7 @@ fn decode_to_tape<'t, 'j>(
                 },
                 _ => return json_err!(InvalidEscape, index),
             }
+            // mutants-timeout: `+= with -=` the parser never finishes
             index += 1;
         } else {
             if allow_partial {
@@ -192,6 +196,12 @@ fn decode_to_tape<'t, 'j>(
             return json_err!(EofWhileParsingString, index);
         }
 
+        // An escape is often followed directly by another, as in `\r\n` or a surrogate pair.
+        // Checking for that here saves a call to the scan that would stop on its first byte.
+        if data.get(index) == Some(&b'\\') {
+            chunk_start = index;
+            continue;
+        }
         match decode_string_chunk(data, index, ascii_only, allow_partial)? {
             (StringChunk::StringEnd, ascii_only, new_index) => {
                 tape.extend_from_slice(&data[index..new_index]);
@@ -221,7 +231,7 @@ fn tape_to_str<'t>(
     start: usize,
     ascii_only: bool,
     truncated: bool,
-) -> JsonResult<&'t str> {
+) -> Result<&'t str, JsonError> {
     to_str(tape, ascii_only, start, truncated).map_err(|mut error| {
         if error.error_type == JsonErrorType::InvalidUnicodeCodePoint {
             // Escapes shorten the tape, so its offsets are not input offsets. They also decode to valid UTF-8, so
@@ -251,7 +261,7 @@ fn tape_to_str<'t>(
 /// # Returns
 ///
 /// The string, or an `InvalidUnicodeCodePoint` error at the first byte that is not valid UTF-8.
-fn to_str(bytes: &[u8], ascii_only: bool, start: usize, truncated: bool) -> JsonResult<&str> {
+fn to_str(bytes: &[u8], ascii_only: bool, start: usize, truncated: bool) -> Result<&str, JsonError> {
     if ascii_only {
         // safety: in this case we've already confirmed that all characters are ascii, we can safely
         // transmute from bytes to str
@@ -273,7 +283,8 @@ fn to_str(bytes: &[u8], ascii_only: bool, start: usize, truncated: bool) -> Json
 }
 
 /// Taken approximately from https://github.com/serde-rs/json/blob/v1.0.107/src/read.rs#L872-L945
-fn parse_escape(data: &[u8], index: usize) -> JsonResult<(char, usize)> {
+fn parse_escape(data: &[u8], index: usize) -> Result<(char, usize), JsonError> {
+    // mutants-timeout: `with Ok((` the parser never finishes
     let (n, index) = parse_u4(data, index)?;
     match n {
         0xDC00..=0xDFFF => json_err!(LoneLeadingSurrogateInHexEscape, index),
@@ -283,6 +294,7 @@ fn parse_escape(data: &[u8], index: usize) -> JsonResult<(char, usize)> {
                 if !(0xDC00..=0xDFFF).contains(&n2) {
                     return json_err!(LoneLeadingSurrogateInHexEscape, index);
                 }
+                // mutants-equivalent: `| with ^` the two halves share no bits
                 let n2 = ((((n - 0xD800) as u32) << 10) | ((n2 - 0xDC00) as u32)) + 0x1_0000;
 
                 match char::from_u32(n2) {
@@ -304,7 +316,8 @@ fn parse_escape(data: &[u8], index: usize) -> JsonResult<(char, usize)> {
     }
 }
 
-fn parse_u4(data: &[u8], mut index: usize) -> JsonResult<(u16, usize)> {
+fn parse_u4(data: &[u8], mut index: usize) -> Result<(u16, usize), JsonError> {
+    // mutants-timeout: `with Ok((` the parser never finishes
     let mut n = 0;
     let u4 = data
         .get(index + 1..index + 5)
@@ -339,18 +352,30 @@ where
         mut index: usize,
         _tape: &'t mut Tape,
         allow_partial: bool,
-    ) -> JsonResult<(Self::Output, usize)> {
+    ) -> Result<(Self::Output, usize), JsonError> {
         index += 1;
         let start = index;
 
         loop {
-            index = match decode_string_chunk(data, index, true, allow_partial)? {
+            // The scan is not needed to see a backslash or a quote in the first byte, which is
+            // what follows an escape that is followed by another or that ends the string. The
+            // ASCII flag is not used for a range, so it is passed as `false`, which lets the
+            // scan ignore non-ASCII bytes.
+            let chunk = match data.get(index) {
+                // mutants-equivalent: `delete match arm` the scan stops at the same byte
+                Some(b'\\') => (StringChunk::Backslash, false, index),
+                // mutants-equivalent: `delete match arm` the scan stops at the same byte
+                Some(b'"') => (StringChunk::StringEnd, false, index),
+                _ => decode_string_chunk(data, index, false, allow_partial)?,
+            };
+            index = match chunk {
                 (StringChunk::StringEnd, _, index) => {
                     let r = start..index;
                     return Ok((r, (index + 1).min(data.len())));
                 }
                 (StringChunk::Backslash, _, index) => index,
             };
+            // mutants-timeout: `+= with -=` the parser never finishes
             index += 1;
             if let Some(next_inner) = data.get(index) {
                 match next_inner {
@@ -366,6 +391,7 @@ where
                     },
                     _ => return json_err!(InvalidEscape, index),
                 }
+                // mutants-timeout: `+= with -=` the parser never finishes
                 index += 1;
             } else if allow_partial {
                 // input ends right after the backslash, keep the span before it

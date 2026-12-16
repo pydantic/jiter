@@ -20,7 +20,7 @@ serde = "1.0.190"
 indexmap = "2.0.0"
 num-bigint = "0.4.4"
 num-traits = "0.2.17"
-jiter = {path = "../jiter"}
+jiter = {path = "../jiter", features = ["serde"]}
 
 [[bin]]
 name = "compare_to_serde"
@@ -31,5 +31,11 @@ doc = false
 [[bin]]
 name = "compare_skip"
 path = "fuzz_targets/compare_skip.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "serialize"
+path = "fuzz_targets/serialize.rs"
 test = false
 doc = false

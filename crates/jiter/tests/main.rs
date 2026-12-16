@@ -10,11 +10,11 @@ use std::sync::Arc;
 use num_bigint::BigInt;
 
 use jiter::{
-    Jiter, JiterErrorType, JiterResult, JsonErrorType, JsonObject, JsonType, JsonValue, JsonValueScratch, LinePosition,
+    Jiter, JiterError, JiterErrorType, JsonErrorType, JsonObject, JsonType, JsonValue, JsonValueScratch, LinePosition,
     NumberAny, NumberFloat, NumberInt, PartialMode, Peek,
 };
 
-fn json_vec(jiter: &mut Jiter, peek: Option<Peek>) -> JiterResult<Vec<String>> {
+fn json_vec(jiter: &mut Jiter, peek: Option<Peek>) -> Result<Vec<String>, JiterError> {
     let mut v = Vec::new();
     let peek = match peek {
         Some(peek) => peek,
@@ -73,7 +73,7 @@ fn json_vec(jiter: &mut Jiter, peek: Option<Peek>) -> JiterResult<Vec<String>> {
     Ok(v)
 }
 
-fn display_number(peek: Peek, jiter: &mut Jiter) -> JiterResult<String> {
+fn display_number(peek: Peek, jiter: &mut Jiter) -> Result<String, JiterError> {
     let position = jiter.current_position().short();
     let number = jiter.known_number(peek)?;
     let s = match number {
@@ -2006,6 +2006,69 @@ fn test_string_simd_stop_char_after_non_ascii() {
 }
 
 #[test]
+fn test_value_partial_invalid_delimiters() {
+    let documents: &[&[u8]] = &[
+        br#"[{"a": "foo", "b": 1}, {"a": "bar": 2}, {"a": "baz", "b": 3}]"#,
+        b"[1 2]",
+        b"[1;2]",
+        br#"{"a": 1 "b": 2}"#,
+        br#"{"a": 1; "b": 2}"#,
+        br#"{"a": [1 2]}"#,
+        br#"[{"a": 1 "b": 2}]"#,
+    ];
+    let mut scratch = JsonValueScratch::new();
+    for &json_data in documents {
+        let expected = JsonValue::parse(json_data, false).unwrap_err();
+        assert!(matches!(
+            expected.error_type,
+            JsonErrorType::ExpectedListCommaOrEnd | JsonErrorType::ExpectedObjectCommaOrEnd
+        ));
+        for mode in [PartialMode::Off, PartialMode::On, PartialMode::TrailingStrings] {
+            assert_eq!(
+                JsonValue::parse_with_config(json_data, false, mode).unwrap_err(),
+                expected
+            );
+            assert_eq!(scratch.parse(json_data, false, mode).unwrap_err(), expected);
+            assert_eq!(JsonValue::parse_owned(json_data, false, mode).unwrap_err(), expected);
+            assert_eq!(scratch.parse_owned(json_data, false, mode).unwrap_err(), expected);
+            // An error must not leave the reusable stacks in a broken state.
+            assert_eq!(
+                scratch.parse(br#"[1, {"a": 2}]"#, false, mode).unwrap(),
+                JsonValue::parse(br#"[1, {"a": 2}]"#, false).unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn test_value_partial_valid_prefixes() {
+    let documents: &[&[u8]] = &[
+        br#"{"a": [1, 2.5, true, false, null, "text"], "b": {"c": 3}}"#,
+        br#"[{"a": [true, false, null, 1.2e3, "escaped\ntext"]}]"#,
+    ];
+    let mut scratch = JsonValueScratch::new();
+    for &json_data in documents {
+        for mode in [PartialMode::On, PartialMode::TrailingStrings] {
+            for end in 1..=json_data.len() {
+                let prefix = &json_data[..end];
+                let value = JsonValue::parse_with_config(prefix, false, mode).unwrap();
+                assert_eq!(scratch.parse(prefix, false, mode).unwrap(), value);
+            }
+            // Owned parsing still checks complete consumption of the input.
+            let incomplete = br#"{"a": [true, f"#;
+            assert_eq!(
+                JsonValue::parse_owned(incomplete, false, mode).unwrap_err().error_type,
+                JsonErrorType::TrailingCharacters
+            );
+            assert_eq!(
+                scratch.parse_owned(incomplete, false, mode).unwrap_err().error_type,
+                JsonErrorType::TrailingCharacters
+            );
+        }
+    }
+}
+
+#[test]
 fn test_value_partial_array_on() {
     let json_bytes = br#"["string", true, null, 1, "foo"#;
     let value = JsonValue::parse_with_config(json_bytes, false, PartialMode::On).unwrap();
@@ -2345,4 +2408,26 @@ fn test_trailing_strings_checks_closed_strings() {
     let v = JsonValue::parse_with_config(b"{\"b\": 1, \"role\": \"admin\xf0\x9f", false, mode).unwrap();
     let expected = JsonValue::parse(br#"{"b": 1, "role": "admin"}"#, false).unwrap();
     assert_eq!(v, expected);
+}
+
+#[test]
+fn number_too_large_is_infinity_whatever_allow_inf_nan() {
+    // `allow_inf_nan` is about the `NaN`, `Infinity` and `-Infinity` tokens: `1e400` is valid JSON
+    for allow_inf_nan in [false, true] {
+        for (json, expected) in [("1e400", f64::INFINITY), ("-1e400", f64::NEG_INFINITY)] {
+            let value = JsonValue::parse(json.as_bytes(), allow_inf_nan).unwrap();
+            assert_eq!(value, JsonValue::Float(expected), "{json}");
+
+            let mut jiter = Jiter::new(json.as_bytes());
+            if allow_inf_nan {
+                jiter = jiter.with_allow_inf_nan();
+            }
+            assert_eq!(jiter.next_float().unwrap(), expected, "{json}");
+            jiter.finish().unwrap();
+        }
+    }
+    for json in ["Infinity", "-Infinity", "NaN"] {
+        assert!(JsonValue::parse(json.as_bytes(), false).is_err(), "{json}");
+        assert!(JsonValue::parse(json.as_bytes(), true).is_ok(), "{json}");
+    }
 }

@@ -87,6 +87,47 @@
 //! jiter.finish().unwrap();
 //! ```
 //!
+//! ## Serialization
+//!
+//! [`JsonValue::to_json`] writes a value back as compact JSON, and [`JsonWriter`] writes JSON one
+//! value at a time:
+//!
+//! ```rust
+//! use jiter::JsonWriter;
+//!
+//! let mut json = Vec::new();
+//! let mut writer = JsonWriter::new(&mut json);
+//! writer.start_object();
+//! writer.write_key("name");
+//! writer.write_str("John Doe");
+//! writer.write_key("age");
+//! writer.write_u64(43);
+//! writer.end_object();
+//! writer.finish();
+//! assert_eq!(json, br#"{"name":"John Doe","age":43}"#);
+//! ```
+//!
+//! With the `serde` feature, `jiter::serde::to_vec` and `jiter::serde::to_string` serialize any type
+//! which implements `Serialize`, with the same output as `serde_json`. That does not hold for two
+//! of `serde_json`'s own types, `RawValue` and, under its `arbitrary_precision` feature, `Number`.
+//!
+//! [`JsonValue::to_json_pretty`], [`JsonWriter::pretty`] and `jiter::serde::to_vec_pretty` write
+//! indented JSON instead:
+//!
+//! ```rust
+//! use jiter::JsonValue;
+//!
+//! let value = JsonValue::parse(br#"{"name":"John Doe","phones":["+44 1234567"]}"#, false).unwrap();
+//! let json = String::from_utf8(value.to_json_pretty(2)).unwrap();
+//! let expected = r#"{
+//!   "name": "John Doe",
+//!   "phones": [
+//!     "+44 1234567"
+//!   ]
+//! }"#;
+//! assert_eq!(json, expected);
+//! ```
+//!
 //! ## Benchmarks
 //!
 //! _There are lies, damned lies and benchmarks._
@@ -163,12 +204,14 @@ pub mod serde;
 mod simd;
 mod string_decoder;
 mod value;
+mod writer;
 
 pub use errors::{JiterError, JiterErrorType, JsonError, JsonErrorType, JsonResult, JsonType, LinePosition};
 pub use jiter::{Jiter, JiterResult};
 pub use number_decoder::{NumberAny, NumberFloat, NumberInt};
 pub use parse::Peek;
 pub use value::{JsonArray, JsonObject, JsonValue, JsonValueScratch};
+pub use writer::{CompactFormat, JsonFormat, JsonWriter, PrettyFormat};
 
 #[cfg(feature = "python")]
 pub use py_lossless_float::{FloatMode, LosslessFloat};
