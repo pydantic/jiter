@@ -1,4 +1,4 @@
-/// A push-style JSON writer, appending compact JSON to a `Vec<u8>`.
+/// A push-style JSON writer, appending JSON to a `Vec<u8>`.
 ///
 /// Values are written in document order: [`write_key`](Self::write_key) before each value of an
 /// object, [`start_array`](Self::start_array) and [`end_array`](Self::end_array) around the
@@ -7,6 +7,9 @@
 ///
 /// [`finish`](Self::finish) has to be called once the value is written, until then the contents
 /// of the `Vec` are unspecified.
+///
+/// [`new`](JsonWriter::new) gives a writer of compact JSON, [`pretty`](JsonWriter::pretty) one
+/// of indented JSON.
 ///
 /// ```
 /// use jiter::JsonWriter;
@@ -26,60 +29,119 @@
 /// assert_eq!(json, br#"{"name":"jiter","versions":[1,2.5]}"#);
 /// ```
 #[derive(Debug)]
-pub struct JsonWriter<'a> {
+pub struct JsonWriter<'a, F = CompactFormat> {
     /// Every byte of `buf` is initialized, the JSON written so far is `buf[..pos]`.
     buf: &'a mut Vec<u8>,
     pos: usize,
     /// The length `buf` had when the writer was created.
     start: usize,
+    format: F,
 }
 
 impl<'a> JsonWriter<'a> {
-    /// Create a writer which appends a JSON value to `buf`.
+    /// Create a writer which appends a compact JSON value to `buf`.
     pub fn new(buf: &'a mut Vec<u8>) -> Self {
-        let pos = buf.len();
-        Self { buf, pos, start: pos }
+        Self::with_format(buf, CompactFormat)
     }
+}
 
+impl<'a> JsonWriter<'a, PrettyFormat> {
+    /// Create a writer which appends an indented JSON value to `buf`.
+    ///
+    /// Each array element and object member is on a line of its own and there is a space after
+    /// the `:` of a key, as `serde_json::to_vec_pretty` has it. Empty arrays and objects are
+    /// `[]` and `{}`.
+    ///
+    /// # Arguments
+    ///
+    /// - `buf`: where the JSON is appended
+    /// - `indent`: the number of spaces each level of nesting is indented by
+    ///
+    /// # Panics
+    ///
+    /// Writing a value panics if its indentation is more than a `Vec` can hold.
+    ///
+    /// ```
+    /// use jiter::JsonWriter;
+    ///
+    /// let mut json = Vec::new();
+    /// let mut writer = JsonWriter::pretty(&mut json, 2);
+    /// writer.start_object();
+    /// writer.write_key("name");
+    /// writer.write_str("jiter");
+    /// writer.write_key("versions");
+    /// writer.start_array();
+    /// writer.write_u64(1);
+    /// writer.write_f64(2.5);
+    /// writer.end_array();
+    /// writer.end_object();
+    /// writer.finish();
+    /// let expected = r#"{
+    ///   "name": "jiter",
+    ///   "versions": [
+    ///     1,
+    ///     2.5
+    ///   ]
+    /// }"#;
+    /// assert_eq!(json, expected.as_bytes());
+    /// ```
+    pub fn pretty(buf: &'a mut Vec<u8>, indent: usize) -> Self {
+        Self::with_format(
+            buf,
+            PrettyFormat {
+                // no more than a `Vec` can hold, so the first line that is indented fails to
+                // allocate and the sums of indentation never overflow
+                width: indent.min(isize::MAX as usize),
+                indent: 0,
+            },
+        )
+    }
+}
+
+impl<'a, F: JsonFormat> JsonWriter<'a, F> {
     /// Leave the `Vec` holding what it held before, followed by the JSON written.
     pub fn finish(self) {
         // every value is written with a comma after it, the last one has to go
-        let written = self.pos > self.start;
-        let len = self.pos - usize::from(written && self.buf[self.pos - 1] == b',');
+        let after = 1 + self.format.trailing();
+        let written = self.pos >= self.start + after;
+        let len = if written && self.buf[self.pos - after] == b',' {
+            self.pos - after
+        } else {
+            self.pos
+        };
         self.buf.truncate(len);
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn write_null(&mut self) {
         self.put(*b"null,\0\0\0", 5);
+        self.after_value();
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn write_bool(&mut self, value: bool) {
-        let (bytes, len) = if value {
-            (*b"true,\0\0\0", 5)
-        } else {
-            (*b"false,\0\0", 6)
-        };
-        self.put(bytes, len);
+        const LITERALS: [[u8; 8]; 2] = [*b"false,\0\0", *b"true,\0\0\0"];
+        let index = usize::from(value);
+        self.put(LITERALS[index], 6 - index);
+        self.after_value();
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn start_array(&mut self) {
-        self.put(*b"[", 1);
+        self.start(b'[');
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn end_array(&mut self) {
         self.end(b']');
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn start_object(&mut self) {
-        self.put(*b"{", 1);
+        self.start(b'{');
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn end_object(&mut self) {
         self.end(b'}');
     }
@@ -91,7 +153,7 @@ impl<'a> JsonWriter<'a> {
     ///
     /// - `empty`: whether nothing was written since [`start_array`](Self::start_array), the
     ///   output is malformed if this is wrong
-    #[inline]
+    #[inline(always)]
     pub fn end_array_of(&mut self, empty: bool) {
         self.end_of(b']', empty);
     }
@@ -103,40 +165,46 @@ impl<'a> JsonWriter<'a> {
     ///
     /// - `empty`: whether nothing was written since [`start_object`](Self::start_object), the
     ///   output is malformed if this is wrong
-    #[inline]
+    #[inline(always)]
     pub fn end_object_of(&mut self, empty: bool) {
         self.end_of(b'}', empty);
     }
 
     /// Write a string value.
-    #[inline]
+    #[inline(always)]
     pub fn write_str(&mut self, value: &str) {
         self.string(value.as_bytes(), b',');
+        self.after_value();
     }
 
     /// Write the key of the next value of an object.
-    #[inline]
+    #[inline(always)]
     pub fn write_key(&mut self, key: &str) {
         self.string(key.as_bytes(), b':');
+        self.after_key();
     }
 
-    /// Write `json` as it is, it has to be a complete JSON value.
+    /// Write `json` as it is, it has to be a complete JSON value. A [`pretty`](JsonWriter::pretty)
+    /// writer does not change the whitespace in it.
     pub fn write_raw(&mut self, json: &str) {
         let len = json.len();
         let dst = self.spare(len + 1);
         dst[..len].copy_from_slice(json.as_bytes());
         dst[len] = b',';
         self.pos += len + 1;
+        self.after_value();
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn write_u64(&mut self, value: u64) {
         self.integer(false, value, *b",\0\0\0", 1);
+        self.after_value();
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn write_i64(&mut self, value: i64) {
         self.integer(value < 0, value.unsigned_abs(), *b",\0\0\0", 1);
+        self.after_value();
     }
 
     pub fn write_u128(&mut self, value: u128) {
@@ -157,7 +225,7 @@ impl<'a> JsonWriter<'a> {
 
     /// Write a float, as the shortest decimal which parses back to the same `f64`. `NaN` and the
     /// infinities are written as `null`.
-    #[inline]
+    #[inline(always)]
     #[allow(clippy::float_cmp)]
     pub fn write_f64(&mut self, value: f64) {
         // every integer of this size is an `f64`, so the shortest decimal for one is its digits
@@ -174,11 +242,12 @@ impl<'a> JsonWriter<'a> {
         } else {
             self.float(value, value.is_finite(), b',');
         }
+        self.after_value();
     }
 
     /// Write a float, as the shortest decimal which parses back to the same `f32`. `NaN` and the
     /// infinities are written as `null`.
-    #[inline]
+    #[inline(always)]
     #[allow(clippy::float_cmp)]
     pub fn write_f32(&mut self, value: f32) {
         // as for `write_f64`, with the size up to which every integer is an `f32`
@@ -194,18 +263,21 @@ impl<'a> JsonWriter<'a> {
         } else {
             self.float(value, value.is_finite(), b',');
         }
+        self.after_value();
     }
 
     /// Write an integer as the key of the next value of an object.
     pub fn write_key_u64(&mut self, key: u64) {
         self.put(*b"\"", 1);
         self.integer(false, key, *b"\":\0\0", 2);
+        self.after_key();
     }
 
     /// Write an integer as the key of the next value of an object.
     pub fn write_key_i64(&mut self, key: i64) {
         self.put(*b"\"", 1);
         self.integer(key < 0, key.unsigned_abs(), *b"\":\0\0", 2);
+        self.after_key();
     }
 
     /// A writer which carries on from where this one is, for the values of one array or object.
@@ -214,22 +286,24 @@ impl<'a> JsonWriter<'a> {
     /// behind a reference has it read from and written to memory for every value. The position
     /// has to be given back with [`resume`](Self::resume).
     #[inline(always)]
-    pub(crate) fn nested(&mut self) -> JsonWriter<'_> {
+    pub(crate) fn nested(&mut self) -> JsonWriter<'_, F> {
         JsonWriter {
             buf: self.buf,
             pos: self.pos,
             start: self.start,
+            format: self.format,
         }
     }
 
     /// Like [`nested`](Self::nested), with a reference to where the position has to be put back.
     #[cfg(feature = "serde")]
     #[inline(always)]
-    pub(crate) fn split(&mut self) -> (JsonWriter<'_>, &mut usize) {
+    pub(crate) fn split(&mut self) -> (JsonWriter<'_, F>, &mut usize) {
         let nested = JsonWriter {
             buf: self.buf,
             pos: self.pos,
             start: self.start,
+            format: self.format,
         };
         (nested, &mut self.pos)
     }
@@ -248,10 +322,48 @@ impl<'a> JsonWriter<'a> {
 
     /// Write a float as the key of the next value of an object, `key` has to be finite.
     #[cfg(feature = "serde")]
-    pub(crate) fn write_key_float<F: zmij::Float>(&mut self, key: F) {
+    pub(crate) fn write_key_float<T: zmij::Float>(&mut self, key: T) {
         self.put(*b"\"", 1);
         self.float(key, true, b'"');
         self.put(*b":", 1);
+        self.after_key();
+    }
+
+    fn with_format(buf: &'a mut Vec<u8>, format: F) -> Self {
+        let pos = buf.len();
+        Self {
+            buf,
+            pos,
+            start: pos,
+            format,
+        }
+    }
+
+    /// What follows the comma of a value.
+    #[inline(always)]
+    fn after_value(&mut self) {
+        if F::PRETTY {
+            self.newline();
+        }
+    }
+
+    /// What follows the colon of a key.
+    #[inline(always)]
+    fn after_key(&mut self) {
+        if F::PRETTY {
+            self.put(*b" ", 1);
+        }
+    }
+
+    /// Write a line break and the indentation of the current level.
+    #[inline(always)]
+    fn newline(&mut self) {
+        let len = self.format.trailing();
+        if len <= NEWLINE.len() {
+            self.put(NEWLINE, len);
+        } else {
+            self.pos = newline_deep(self.buf, self.pos, len);
+        }
     }
 
     /// Write `bytes` and move on by `advance`, which is at most `N`: the rest of `bytes` is
@@ -289,18 +401,34 @@ impl<'a> JsonWriter<'a> {
     }
 
     #[inline(always)]
+    fn start(&mut self, open: u8) {
+        self.put([open], 1);
+        if F::PRETTY {
+            self.format.nest();
+            self.newline();
+        }
+    }
+
+    #[inline(always)]
     fn end(&mut self, close: u8) {
         // the byte before is the comma after the last item, or the opening bracket if there
         // were no items
-        let last = self.buf.get(self.pos.wrapping_sub(1));
+        let last = self.buf.get(self.pos.wrapping_sub(1 + self.format.trailing()));
         self.end_of(close, last != Some(&b','));
     }
 
     #[inline(always)]
     fn end_of(&mut self, close: u8, empty: bool) {
         // the closing bracket replaces the comma after the last item
-        self.pos -= usize::from(!empty);
+        self.pos -= usize::from(!empty) + self.format.trailing();
+        if F::PRETTY {
+            self.format.unnest();
+            if !empty {
+                self.newline();
+            }
+        }
         self.put([close, b','], 2);
+        self.after_value();
     }
 
     #[inline(always)]
@@ -310,63 +438,13 @@ impl<'a> JsonWriter<'a> {
         dst[0] = b'"';
         let (body, after) = dst[1..].split_at_mut(len);
         if let Some(unescaped) = copy_unescaped(body, src) {
-            self.string_escaped(src, unescaped, end);
+            self.pos = string_escaped(self.buf, self.pos, src, unescaped, end);
         } else {
             after[0] = b'"';
             after[1] = end;
             // mutants-timeout: `+= with *=` the position is wrong, tests fail and one hangs
             self.pos += len + 3;
         }
-    }
-
-    /// Finish writing the string `src`, of which the opening quote and the first `start` bytes
-    /// have been written.
-    #[inline(never)]
-    fn string_escaped(&mut self, src: &[u8], start: usize, end: u8) {
-        // the most that eight bytes can be written as, each of them as a `\u` escape, with the
-        // eight bytes each write covers
-        // mutants-equivalent: `+ with *` more room than a chunk needs
-        const CHUNK_MAX: usize = 7 * 6 + 8;
-        let mut pos = self.pos + 1 + start;
-        let (chunks, rest) = src[start..].as_chunks::<8>();
-        for chunk in chunks {
-            // mutants-equivalent: `< with <=`, `+ with *` grows sooner than it has to
-            // mutants-timeout: `< with >` the buffer doubles for every chunk
-            if self.buf.len() < pos + CHUNK_MAX {
-                // mutants-equivalent: `+ with -`, `+ with *` `grow` at least doubles the buffer
-                grow(self.buf, pos + CHUNK_MAX + src.len());
-            }
-            let dst = &mut self.buf[pos..pos + CHUNK_MAX];
-            if escape_mask(word(chunk)) == 0 {
-                *dst.first_chunk_mut().unwrap() = *chunk;
-                // mutants-timeout: `+= with *=` the position is wrong, a test fails and two hang
-                pos += 8;
-            } else {
-                // without a branch per byte, which could not be predicted
-                let mut written = 0;
-                for &byte in chunk {
-                    let escape = &ESCAPES[byte as usize];
-                    dst[written..written + 8].copy_from_slice(escape);
-                    written += escape[7] as usize;
-                }
-                pos += written;
-            }
-        }
-        // mutants-equivalent: `< with <=`, `+ with *` grows sooner than it has to
-        if self.buf.len() < pos + CHUNK_MAX {
-            // mutants-equivalent: `+ with -`, `+ with *` `grow` at least doubles the buffer
-            grow(self.buf, pos + CHUNK_MAX);
-        }
-        let dst = &mut self.buf[pos..pos + CHUNK_MAX];
-        let mut written = 0;
-        for &byte in rest {
-            let escape = &ESCAPES[byte as usize];
-            dst[written..written + 8].copy_from_slice(escape);
-            written += escape[7] as usize;
-        }
-        dst[written] = b'"';
-        dst[written + 1] = end;
-        self.pos = pos + written + 2;
     }
 
     /// Write an integer and the first `suffix_len` bytes of `suffix` after it.
@@ -407,7 +485,7 @@ impl<'a> JsonWriter<'a> {
     }
 
     #[inline(always)]
-    fn float<F: zmij::Float>(&mut self, value: F, finite: bool, end: u8) {
+    fn float<T: zmij::Float>(&mut self, value: T, finite: bool, end: u8) {
         if finite {
             let mut buffer = zmij::Buffer::new();
             let text = buffer.format_finite(value).as_bytes();
@@ -416,9 +494,100 @@ impl<'a> JsonWriter<'a> {
             dst[text.len()] = end;
             self.pos += text.len() + 1;
         } else {
-            self.write_null();
+            self.put(*b"null,\0\0\0", 5);
         }
     }
+}
+
+/// How a [`JsonWriter`] lays out the JSON it writes: [`CompactFormat`] or [`PrettyFormat`].
+pub trait JsonFormat: Copy + sealed::Sealed {
+    #[doc(hidden)]
+    const PRETTY: bool;
+
+    /// The number of bytes of whitespace after each value.
+    #[doc(hidden)]
+    fn trailing(&self) -> usize;
+
+    #[doc(hidden)]
+    fn nest(&mut self);
+
+    #[doc(hidden)]
+    fn unnest(&mut self);
+}
+
+/// JSON with no whitespace, the format of [`JsonWriter::new`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CompactFormat;
+
+impl JsonFormat for CompactFormat {
+    const PRETTY: bool = false;
+
+    #[inline(always)]
+    fn trailing(&self) -> usize {
+        0
+    }
+
+    #[inline(always)]
+    fn nest(&mut self) {}
+
+    #[inline(always)]
+    fn unnest(&mut self) {}
+}
+
+/// JSON with each array element and object member on a line of its own, indented with spaces,
+/// the format of [`JsonWriter::pretty`].
+#[derive(Debug, Clone, Copy)]
+pub struct PrettyFormat {
+    /// The number of spaces each level is indented by.
+    width: usize,
+    /// The number of spaces the current level is indented by.
+    indent: usize,
+}
+
+impl JsonFormat for PrettyFormat {
+    const PRETTY: bool = true;
+
+    #[inline(always)]
+    fn trailing(&self) -> usize {
+        1 + self.indent
+    }
+
+    #[inline(always)]
+    fn nest(&mut self) {
+        self.indent += self.width;
+    }
+
+    #[inline(always)]
+    fn unnest(&mut self) {
+        self.indent -= self.width;
+    }
+}
+
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for super::CompactFormat {}
+    impl Sealed for super::PrettyFormat {}
+}
+
+/// A line break and the indentation after it, as much of that as one write holds.
+const NEWLINE: [u8; 32] = *b"\n                               ";
+
+/// Write a line break and indentation to `buf` at `pos`, `len` bytes in all.
+///
+/// Returns the position after them.
+#[cold]
+#[inline(never)]
+fn newline_deep(buf: &mut Vec<u8>, pos: usize, len: usize) -> usize {
+    // mutants-timeout: `+ with *` the position is wrong, tests fail and one hangs
+    let end = pos + len;
+    // mutants-equivalent: `> with >=` grows a byte before it has to
+    // mutants-timeout: `> with <` the buffer doubles for every line
+    if end > buf.len() {
+        grow(buf, end);
+    }
+    buf[pos] = b'\n';
+    buf[pos + 1..end].fill(b' ');
+    end
 }
 
 /// Make `buf` at least `len` long.
@@ -497,55 +666,57 @@ fn copy_unescaped(dst: &mut [u8], src: &[u8]) -> Option<usize> {
     }
 }
 
-/// The high bit of each byte of `word` which has to be escaped in a JSON string: a control
-/// character, `"` or `\`. A byte above one which has to be escaped may be marked too, so only the
-/// lowest set bit says where an escape is.
-#[inline(always)]
-fn escape_mask(word: u64) -> u64 {
-    // mutants-equivalent: `with 1` every string then goes to `string_escaped`
-    let control = word.wrapping_sub(ONES * 0x20);
-    let quote = (word ^ (ONES * b'"' as u64)).wrapping_sub(ONES);
-    let backslash = (word ^ (ONES * b'\\' as u64)).wrapping_sub(ONES);
-    // mutants-equivalent: `& with |`, `& with ^`, `| with ^` still not zero where a byte has to be escaped
-    (control | quote | backslash) & !word & HIGH_BITS
-}
-
-#[inline(always)]
-fn word(bytes: &[u8; 8]) -> u64 {
-    // mutants-equivalent: `with 0`, `with 1` a zero byte is escaped, so `string_escaped` writes the string
-    u64::from_le_bytes(*bytes)
-}
-
-/// What each byte is written as in a JSON string, with the length of that in the last byte: the
-/// byte itself, or its escape sequence.
-static ESCAPES: [[u8; 8]; 256] = {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut table = [[0u8; 8]; 256];
-    let mut byte = 0;
-    while byte < 256 {
-        table[byte] = if byte < 0x20 {
-            [b'\\', b'u', b'0', b'0', HEX[byte >> 4], HEX[byte & 0xf], 0, 6]
+/// Finish writing the string `src` to `buf`, of which the opening quote, at `pos`, and the first
+/// `start` bytes have been written.
+///
+/// Returns the position after the string, its closing quote and `end`.
+#[inline(never)]
+fn string_escaped(buf: &mut Vec<u8>, pos: usize, src: &[u8], start: usize, end: u8) -> usize {
+    // the most that eight bytes can be written as, each of them as a `\u` escape, with the
+    // eight bytes each write covers
+    // mutants-equivalent: `+ with *` more room than a chunk needs
+    const CHUNK_MAX: usize = 7 * 6 + 8;
+    let mut pos = pos + 1 + start;
+    let (chunks, rest) = src[start..].as_chunks::<8>();
+    for chunk in chunks {
+        // mutants-equivalent: `< with <=`, `+ with *` grows sooner than it has to
+        // mutants-timeout: `< with >` the buffer doubles for every chunk
+        if buf.len() < pos + CHUNK_MAX {
+            // mutants-equivalent: `+ with -`, `+ with *` `grow` at least doubles the buffer
+            grow(buf, pos + CHUNK_MAX + src.len());
+        }
+        let dst = &mut buf[pos..pos + CHUNK_MAX];
+        if escape_mask(word(chunk)) == 0 {
+            *dst.first_chunk_mut().unwrap() = *chunk;
+            // mutants-timeout: `+= with *=` the position is wrong, a test fails and two hang
+            pos += 8;
         } else {
-            [byte as u8, 0, 0, 0, 0, 0, 0, 1]
-        };
-        byte += 1;
+            // without a branch per byte, which could not be predicted
+            let mut written = 0;
+            for &byte in chunk {
+                let escape = &ESCAPES[byte as usize];
+                dst[written..written + 8].copy_from_slice(escape);
+                written += escape[7] as usize;
+            }
+            pos += written;
+        }
     }
-    let short = [
-        (0x08, b'b'),
-        (0x09, b't'),
-        (0x0a, b'n'),
-        (0x0c, b'f'),
-        (0x0d, b'r'),
-        (b'"', b'"'),
-        (b'\\', b'\\'),
-    ];
-    let mut i = 0;
-    while i < short.len() {
-        table[short[i].0 as usize] = [b'\\', short[i].1, 0, 0, 0, 0, 0, 2];
-        i += 1;
+    // mutants-equivalent: `< with <=`, `+ with *` grows sooner than it has to
+    if buf.len() < pos + CHUNK_MAX {
+        // mutants-equivalent: `+ with -`, `+ with *` `grow` at least doubles the buffer
+        grow(buf, pos + CHUNK_MAX);
     }
-    table
-};
+    let dst = &mut buf[pos..pos + CHUNK_MAX];
+    let mut written = 0;
+    for &byte in rest {
+        let escape = &ESCAPES[byte as usize];
+        dst[written..written + 8].copy_from_slice(escape);
+        written += escape[7] as usize;
+    }
+    dst[written] = b'"';
+    dst[written + 1] = end;
+    pos + written + 2
+}
 
 /// The digits of `n`, which is less than 10^8, without leading zeros.
 ///
@@ -605,6 +776,56 @@ fn copy_short(dst: &mut [u8], src: &[u8]) {
         dst[len - 1] = last;
     }
 }
+
+/// The high bit of each byte of `word` which has to be escaped in a JSON string: a control
+/// character, `"` or `\`. A byte above one which has to be escaped may be marked too, so only the
+/// lowest set bit says where an escape is.
+#[inline(always)]
+fn escape_mask(word: u64) -> u64 {
+    // mutants-equivalent: `with 1` every string then goes to `string_escaped`
+    let control = word.wrapping_sub(ONES * 0x20);
+    let quote = (word ^ (ONES * b'"' as u64)).wrapping_sub(ONES);
+    let backslash = (word ^ (ONES * b'\\' as u64)).wrapping_sub(ONES);
+    // mutants-equivalent: `& with |`, `& with ^`, `| with ^` still not zero where a byte has to be escaped
+    (control | quote | backslash) & !word & HIGH_BITS
+}
+
+#[inline(always)]
+fn word(bytes: &[u8; 8]) -> u64 {
+    // mutants-equivalent: `with 0`, `with 1` a zero byte is escaped, so `string_escaped` writes the string
+    u64::from_le_bytes(*bytes)
+}
+
+/// What each byte is written as in a JSON string, with the length of that in the last byte: the
+/// byte itself, or its escape sequence.
+static ESCAPES: [[u8; 8]; 256] = {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut table = [[0u8; 8]; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        table[byte] = if byte < 0x20 {
+            [b'\\', b'u', b'0', b'0', HEX[byte >> 4], HEX[byte & 0xf], 0, 6]
+        } else {
+            [byte as u8, 0, 0, 0, 0, 0, 0, 1]
+        };
+        byte += 1;
+    }
+    let short = [
+        (0x08, b'b'),
+        (0x09, b't'),
+        (0x0a, b'n'),
+        (0x0c, b'f'),
+        (0x0d, b'r'),
+        (b'"', b'"'),
+        (b'\\', b'\\'),
+    ];
+    let mut i = 0;
+    while i < short.len() {
+        table[short[i].0 as usize] = [b'\\', short[i].1, 0, 0, 0, 0, 0, 2];
+        i += 1;
+    }
+    table
+};
 
 const ONES: u64 = 0x0101_0101_0101_0101;
 

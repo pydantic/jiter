@@ -46,6 +46,9 @@
 //! type as compact JSON, with the same output as `serde_json`. They are built on
 //! [`JsonWriter`](crate::JsonWriter), which is itself a [`Serializer`](::serde::Serializer).
 //!
+//! [`to_vec_pretty`], [`to_string_pretty`] and [`write_to_vec_pretty`] do the same for JSON
+//! indented by two spaces, with the same output as `serde_json`'s pretty functions.
+//!
 //! `serde_json`'s `RawValue`, and its `Number` under the `arbitrary_precision` feature, rely on
 //! a private arrangement with `serde_json`'s own serializer and are not written as it writes them.
 
@@ -53,7 +56,7 @@ use std::fmt::{self, Display};
 
 mod ser;
 
-pub use ser::{to_string, to_vec, write_to_vec};
+pub use ser::{to_string, to_string_pretty, to_vec, to_vec_pretty, write_to_vec, write_to_vec_pretty};
 
 use serde::de::{self, Deserializer as _, EnumAccess, IntoDeserializer, MapAccess, SeqAccess, VariantAccess, Visitor};
 use serde::forward_to_deserialize_any;

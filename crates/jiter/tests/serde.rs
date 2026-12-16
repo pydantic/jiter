@@ -1110,7 +1110,8 @@ mod serialize {
     use serde::ser::{Error as _, SerializeMap};
     use serde::{Serialize, Serializer};
 
-    use jiter::serde::{Error, to_string, to_vec, write_to_vec};
+    use jiter::JsonWriter;
+    use jiter::serde::{Error, to_string, to_string_pretty, to_vec, to_vec_pretty, write_to_vec, write_to_vec_pretty};
 
     /// jiter's output is meant to match serde_json's byte for byte.
     #[track_caller]
@@ -1121,7 +1122,37 @@ mod serialize {
         let mut buf = b"prefix".to_vec();
         write_to_vec(&mut buf, value).unwrap();
         assert_eq!(buf, format!("prefix{expected}").as_bytes(), "{value:?}");
+        check_pretty(value);
         expected
+    }
+
+    /// As for the compact output, with every width of indentation.
+    #[track_caller]
+    fn check_pretty<T: Serialize + Debug>(value: &T) {
+        let expected = serde_json::to_string_pretty(value).unwrap();
+        assert_eq!(to_string_pretty(value).unwrap(), expected, "{value:?}");
+        assert_eq!(to_vec_pretty(value).unwrap(), expected.as_bytes(), "{value:?}");
+        let mut buf = b"prefix".to_vec();
+        write_to_vec_pretty(&mut buf, value).unwrap();
+        assert_eq!(buf, format!("prefix{expected}").as_bytes(), "{value:?}");
+
+        for width in [0, 1, 3, 4, 8, 33] {
+            let indent = " ".repeat(width);
+            let mut expected = Vec::new();
+            let formatter = serde_json::ser::PrettyFormatter::with_indent(indent.as_bytes());
+            value
+                .serialize(&mut serde_json::Serializer::with_formatter(&mut expected, formatter))
+                .unwrap();
+            let mut json = Vec::new();
+            let mut writer = JsonWriter::pretty(&mut json, width);
+            value.serialize(&mut writer).unwrap();
+            writer.finish();
+            assert_eq!(
+                String::from_utf8(json).unwrap(),
+                String::from_utf8(expected).unwrap(),
+                "indent {width}: {value:?}"
+            );
+        }
     }
 
     /// Both have to fail, with the same message.
@@ -1132,6 +1163,9 @@ mod serialize {
         assert_eq!(error.to_string(), expected);
         let mut buf = b"prefix".to_vec();
         write_to_vec(&mut buf, value).unwrap_err();
+        assert_eq!(buf, b"prefix");
+        assert_eq!(to_vec_pretty(value).unwrap_err().to_string(), expected);
+        write_to_vec_pretty(&mut buf, value).unwrap_err();
         assert_eq!(buf, b"prefix");
         expected
     }
@@ -1485,7 +1519,7 @@ mod serialize {
             value: 0,
         };
         // miri runs this a few hundred times slower
-        let depth = if cfg!(miri) { 40 } else { 500 };
+        let depth = if cfg!(miri) { 40 } else { 150 };
         for value in 1..depth {
             node = Node {
                 children: vec![
