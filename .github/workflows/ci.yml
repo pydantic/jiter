@@ -581,6 +581,8 @@ jobs:
 
       - run: cargo doc -F python
 
+      - run: make test-scripts
+
   build-sdist:
     name: build sdist
     runs-on: ubuntu-latest

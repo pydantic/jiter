@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Take the mutants that a comment accounts for out of a cargo-mutants run, or out of its result.
 
+`scripts/mutants.py` does both through this module. Run as a script it judges a result again,
+for after a comment was added or changed.
+
 Two kinds of mutant are no gap in the tests, and the line one lands on says so in a comment,
 which names the mutation and gives the reason:
 
@@ -17,14 +20,8 @@ text in backticks is looked for in cargo-mutants' description of the mutant, suc
 `replace + with * in decode`, and the rest of the comment is the reason, which is required.
 
 Usage: mutants_equivalent.py MUTANTS_OUT
-       mutants_equivalent.py --exclude SOURCE...
 
-With `--exclude`, prints a regex for each mutation that a comment names in the Rust files under
-each SOURCE, one to a line, for cargo-mutants' `--exclude-re`. It matches the mutant by its file,
-its line and the name, so cargo-mutants does not build or test it. SOURCE is a file or a
-directory, relative to the directory cargo-mutants runs in.
-
-Otherwise reads `missed.txt`, `caught.txt` and `timeout.txt` from MUTANTS_OUT, writes the survivors and the
+Reads `missed.txt`, `caught.txt` and `timeout.txt` from MUTANTS_OUT, writes the survivors and the
 timeouts that no comment accounts for to `unexplained.txt` and `unexplained-timeout.txt` there,
 and prints a summary. Paths in those files are relative to the current directory.
 
@@ -46,17 +43,22 @@ TIMEOUT = 'mutants-timeout:'
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) > 2 and argv[1] == '--exclude':
-        try:
-            print(''.join(f'{regex}\n' for regex in exclusions(argv[2:])), end='')
-        except ReadError as e:
-            print(f'error: {e}', file=sys.stderr)
-            return 1
-        return 0
     if len(argv) != 2:
         print(__doc__, file=sys.stderr)
         return 1
-    out_dir = Path(argv[1])
+    return judge_run(Path(argv[1]))
+
+
+def judge_run(out_dir: Path) -> int:
+    """Write the mutants of a run that no comment accounts for to `unexplained.txt` and
+    `unexplained-timeout.txt`, and print a summary.
+
+    Args:
+        out_dir: the `mutants.out` directory of the run.
+
+    Returns:
+        The exit status the run has without the mutants that are accounted for.
+    """
     try:
         missed = read_mutants(out_dir / 'missed.txt')
         caught = read_mutants(out_dir / 'caught.txt')

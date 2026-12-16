@@ -1,5 +1,5 @@
 //! Builds the extension from this tree and runs pytest against it, so that `cargo mutants` can
-//! judge mutants of the Python code by the Python tests: see `scripts/mutants.sh --python`.
+//! judge mutants of the Python code by the Python tests: see `scripts/mutants.py --python`.
 //!
 //! Ignored by default, `cargo test` should not build a wheel.
 use std::path::Path;
