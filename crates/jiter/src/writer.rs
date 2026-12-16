@@ -572,7 +572,10 @@ const NEWLINE: [u8; 32] = *b"\n                               ";
 #[cold]
 #[inline(never)]
 fn newline_deep(buf: &mut Vec<u8>, pos: usize, len: usize) -> usize {
+    // mutants-timeout: `+ with *` the position is wrong, tests fail and one hangs
     let end = pos + len;
+    // mutants-equivalent: `> with >=` grows a byte before it has to
+    // mutants-timeout: `> with <` the buffer doubles for every line
     if end > buf.len() {
         grow(buf, end);
     }
