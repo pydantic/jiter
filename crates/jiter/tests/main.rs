@@ -2431,3 +2431,72 @@ fn number_too_large_is_infinity_whatever_allow_inf_nan() {
         assert!(JsonValue::parse(json.as_bytes(), true).is_ok(), "{json}");
     }
 }
+
+/// Whitespace of every kind and length, crossing the eight-byte steps it is skipped in, between
+/// every pair of tokens and at both ends of the document. A document that starts with a bracket
+/// and a line break is parsed with the skipping meant for indented input, any other without.
+#[test]
+fn whitespace_runs_between_tokens() {
+    let inner = r#"{"a":[1,true,"x"],"b":{}}"#;
+    let tokens = [
+        "{", r#""a""#, ":", "[", "1", ",", "true", ",", r#""x""#, "]", ",", r#""b""#, ":", "{", "}", "}",
+    ];
+    for unit in [" ", "\n", "\t", "\r", "\n ", " \n", "\r\n\t ", "  \n"] {
+        for count in 0..=40 {
+            let pad = unit.repeat(count);
+            let spaced = format!("{pad}{}{pad}", tokens.join(&pad));
+            for (json, expected) in [
+                (spaced.clone(), inner.to_owned()),
+                (format!("[\n{spaced}]"), format!("[{inner}]")),
+                (format!("[\r\n{spaced}]"), format!("[{inner}]")),
+                (format!("{{\n\"k\":{spaced}}}"), format!("{{\"k\":{inner}}}")),
+            ] {
+                let expected = serde_json::from_str::<serde_json::Value>(&expected).unwrap();
+                let value = JsonValue::parse(json.as_bytes(), false).unwrap();
+                let rewritten = serde_json::from_slice::<serde_json::Value>(&value.to_json()).unwrap();
+                assert_eq!(rewritten, expected, "{json:?}");
+
+                let owned = JsonValue::parse_owned(json.as_bytes(), false, PartialMode::Off).unwrap();
+                assert_eq!(owned, value, "{json:?}");
+
+                let mut jiter = Jiter::new(json.as_bytes());
+                jiter.next_skip().unwrap();
+                jiter.finish().unwrap();
+            }
+        }
+    }
+}
+
+/// What ends a run of whitespace is reported where it is, however long the run, with both ways
+/// of skipping it.
+#[test]
+fn whitespace_runs_before_an_error() {
+    for prefix in ["", "[\n"] {
+        for count in 0..=40 {
+            for space in [" ", "\n", "\t "] {
+                let pad = space.repeat(count);
+                for (rest, error_type) in [
+                    ("", JsonErrorType::EofWhileParsingList),
+                    ("\x01", JsonErrorType::ExpectedSomeValue),
+                    ("\x0b", JsonErrorType::ExpectedSomeValue),
+                    ("x", JsonErrorType::ExpectedSomeValue),
+                ] {
+                    let json = format!("{prefix}[{pad}{rest}");
+                    let error = JsonValue::parse(json.as_bytes(), false).unwrap_err();
+                    assert_eq!(error.error_type, error_type, "{json:?}");
+                    assert_eq!(error.index, prefix.len() + 1 + pad.len(), "{json:?}");
+                }
+
+                let json = format!("{prefix}[1]{pad}x");
+                let error = JsonValue::parse(json.as_bytes(), false).unwrap_err();
+                let error_type = if prefix.is_empty() {
+                    JsonErrorType::TrailingCharacters
+                } else {
+                    JsonErrorType::ExpectedListCommaOrEnd
+                };
+                assert_eq!(error.error_type, error_type, "{json:?}");
+                assert_eq!(error.index, prefix.len() + 3 + pad.len(), "{json:?}");
+            }
+        }
+    }
+}

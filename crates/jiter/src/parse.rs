@@ -58,13 +58,27 @@ static NULL_REST: [u8; 3] = *b"ull";
 static NAN_REST: [u8; 2] = *b"aN";
 static INFINITY_REST: [u8; 7] = *b"nfinity";
 
+/// Walks JSON a token at a time.
+///
+/// `INDENTED` chooses how whitespace is skipped. Without it whitespace is taken a byte at a
+/// time, which is the least work for a document that has little or none. With it, runs of
+/// spaces are skipped eight bytes at a time, which costs a document without them a little and
+/// saves an indented one a lot. [`looks_indented`] says which suits a document.
 #[derive(Debug, Clone)]
-pub(crate) struct Parser<'j> {
+pub(crate) struct Parser<'j, const INDENTED: bool = false> {
     data: &'j [u8],
     pub index: usize,
 }
 
-impl<'j> Parser<'j> {
+/// Whether `data` starts the way pretty-printed JSON does, with a line break straight after
+/// the bracket that opens its root. A document indented in some other way is parsed correctly
+/// either way, only without the faster skipping.
+pub(crate) fn looks_indented(data: &[u8]) -> bool {
+    // mutants-equivalent: `with true`, `with false` only which way whitespace is skipped
+    matches!(data, [b'{' | b'[', b'\n' | b'\r', ..])
+}
+
+impl<'j, const INDENTED: bool> Parser<'j, INDENTED> {
     pub fn new(data: &'j [u8]) -> Self {
         Self { data, index: 0 }
     }
@@ -100,6 +114,7 @@ impl<'j> Parser<'j> {
         }
     }
 
+    #[inline(always)]
     pub fn array_step(&mut self) -> Result<Option<Peek>, JsonError> {
         if let Some(next) = self.eat_whitespace() {
             match next {
@@ -148,7 +163,7 @@ impl<'j> Parser<'j> {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn object_step<'t, D: AbstractStringDecoder<'t, 'j>>(
         &mut self,
         tape: &'t mut Tape,
@@ -253,15 +268,57 @@ impl<'j> Parser<'j> {
     }
 
     fn eat_whitespace(&mut self) -> Option<u8> {
-        while let Some(next) = self.data.get(self.index) {
-            match next {
-                // mutants-timeout: `+= with *=` the parser never finishes
-                b' ' | b'\r' | b'\t' | b'\n' => self.index += 1,
-                _ => return Some(*next),
+        if INDENTED {
+            let mut next = *self.data.get(self.index)?;
+            // every byte that can start a token is above a space, and whitespace is not
+            if next <= b' ' {
+                // mutants-equivalent: `== with !=` `skip_whitespace` then skips the space
+                if next == b' '
+                    // mutants-equivalent: `+ with *` as for the line above
+                    && let Some(&after) = self.data.get(self.index + 1)
+                    && after > b' '
+                {
+                    self.index += 1;
+                    return Some(after);
+                }
+                self.index = skip_whitespace(self.data, self.index);
+                next = *self.data.get(self.index)?;
             }
+            Some(next)
+        } else {
+            while let Some(next) = self.data.get(self.index) {
+                match next {
+                    // mutants-timeout: `+= with *=` the parser never finishes
+                    b' ' | b'\r' | b'\t' | b'\n' => self.index += 1,
+                    _ => return Some(*next),
+                }
+            }
+            None
         }
-        None
     }
+}
+
+/// The index of the first byte from `index` on that is not whitespace, or `data.len()`. Runs of
+/// spaces, which is what indentation is, are skipped eight bytes at a time.
+#[inline(never)]
+fn skip_whitespace(data: &[u8], mut index: usize) -> usize {
+    const SPACES: u64 = u64::from_le_bytes([b' '; 8]);
+
+    while let Some(b' ' | b'\r' | b'\t' | b'\n') = data.get(index) {
+        // mutants-timeout: `+= with *=` the parser never finishes
+        index += 1;
+        while let Some(chunk) = data.get(index..index + 8) {
+            // mutants-equivalent: `^ with |` the spaces are then skipped a byte at a time
+            let not_spaces = u64::from_le_bytes(chunk.try_into().unwrap()) ^ SPACES;
+            if not_spaces != 0 {
+                // mutants-timeout: `+= with -=` the parser never finishes
+                index += (not_spaces.trailing_zeros() / 8) as usize;
+                break;
+            }
+            index += 8;
+        }
+    }
+    index
 }
 
 pub(crate) fn consume_infinity(data: &[u8], index: usize) -> Result<usize, JsonError> {

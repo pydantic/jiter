@@ -9,7 +9,7 @@ use smallvec::SmallVec;
 use crate::PartialMode;
 use crate::errors::{DEFAULT_RECURSION_LIMIT, JsonError, json_error};
 use crate::number_decoder::{NumberAny, NumberInt, NumberRange};
-use crate::parse::{Parser, Peek};
+use crate::parse::{Parser, Peek, looks_indented};
 use crate::string_decoder::{StringDecoder, StringDecoderRange, StringOutput, Tape};
 use crate::writer::{JsonBuffer, JsonFormat, JsonWriter};
 
@@ -323,9 +323,24 @@ fn parse_borrowed<'j, const REUSE: bool>(
     allow_inf_nan: bool,
     allow_partial: PartialMode,
 ) -> Result<JsonValue<'j>, JsonError> {
-    let mut parser = Parser::new(data);
+    if looks_indented(data) {
+        parse_borrowed_as::<REUSE, true>(stacks, tape, data, allow_inf_nan, allow_partial)
+    } else {
+        parse_borrowed_as::<REUSE, false>(stacks, tape, data, allow_inf_nan, allow_partial)
+    }
+}
+
+/// [`parse_borrowed`] with the way whitespace is skipped chosen, see [`Parser`].
+fn parse_borrowed_as<'j, const REUSE: bool, const INDENTED: bool>(
+    stacks: &mut Stacks<'j>,
+    tape: &mut Tape,
+    data: &'j [u8],
+    allow_inf_nan: bool,
+    allow_partial: PartialMode,
+) -> Result<JsonValue<'j>, JsonError> {
+    let mut parser = Parser::<INDENTED>::new(data);
     let peek = parser.peek()?;
-    let v = take_value::<REUSE>(
+    let v = take_value::<REUSE, INDENTED>(
         peek,
         &mut parser,
         tape,
@@ -350,9 +365,24 @@ fn parse_owned<const REUSE: bool>(
     allow_inf_nan: bool,
     allow_partial: PartialMode,
 ) -> Result<JsonValue<'static>, JsonError> {
-    let mut parser = Parser::new(data);
+    if looks_indented(data) {
+        parse_owned_as::<REUSE, true>(stacks, tape, data, allow_inf_nan, allow_partial)
+    } else {
+        parse_owned_as::<REUSE, false>(stacks, tape, data, allow_inf_nan, allow_partial)
+    }
+}
+
+/// [`parse_owned`] with the way whitespace is skipped chosen, see [`Parser`].
+fn parse_owned_as<const REUSE: bool, const INDENTED: bool>(
+    stacks: &mut Stacks<'static>,
+    tape: &mut Tape,
+    data: &[u8],
+    allow_inf_nan: bool,
+    allow_partial: PartialMode,
+) -> Result<JsonValue<'static>, JsonError> {
+    let mut parser = Parser::<INDENTED>::new(data);
     let peek = parser.peek()?;
-    let v = take_value::<REUSE>(
+    let v = take_value::<REUSE, INDENTED>(
         peek,
         &mut parser,
         tape,
@@ -377,7 +407,7 @@ pub(crate) fn take_value_borrowed<'j>(
     allow_inf_nan: bool,
     allow_partial: PartialMode,
 ) -> Result<JsonValue<'j>, JsonError> {
-    take_value::<false>(
+    take_value::<false, false>(
         peek,
         parser,
         tape,
@@ -398,7 +428,7 @@ pub(crate) fn take_value_owned<'j>(
     allow_inf_nan: bool,
     allow_partial: PartialMode,
 ) -> Result<JsonValue<'static>, JsonError> {
-    take_value::<false>(
+    take_value::<false, false>(
         peek,
         parser,
         tape,
@@ -414,9 +444,9 @@ pub(crate) fn take_value_owned<'j>(
 /// or copied. Scalars are returned directly; a container hands over to
 /// [`take_value_recursive`], with the root's stack reserved first.
 #[allow(clippy::too_many_arguments)]
-fn take_value<'j, 's, const REUSE: bool>(
+fn take_value<'j, 's, const REUSE: bool, const INDENTED: bool>(
     peek: Peek,
-    parser: &mut Parser<'j>,
+    parser: &mut Parser<'j, INDENTED>,
     tape: &mut Tape,
     recursion_limit: u8,
     allow_inf_nan: bool,
@@ -450,7 +480,7 @@ fn take_value<'j, 's, const REUSE: bool>(
                 Ok(None) | Err(_) => return Ok(JsonValue::empty_array()),
             };
             stacks.elements.reserve(8);
-            take_value_recursive::<REUSE>(
+            take_value_recursive::<REUSE, INDENTED>(
                 peek_first,
                 RecursedValue::Array { base: 0 },
                 parser,
@@ -472,7 +502,7 @@ fn take_value<'j, 's, const REUSE: bool>(
             let first_key = create_cow(first_key);
             stacks.members.reserve(8);
             match parser.peek() {
-                Ok(peek) => take_value_recursive::<REUSE>(
+                Ok(peek) => take_value_recursive::<REUSE, INDENTED>(
                     peek,
                     RecursedValue::Object {
                         base: 0,
@@ -566,10 +596,10 @@ fn take_container<T, const REUSE: bool>(stack: &mut Vec<T>, base: usize) -> Vec<
 #[inline(never)] // this is an iterative algo called only from take_value, no point in inlining
 #[allow(clippy::too_many_lines)] // FIXME?
 #[allow(clippy::too_many_arguments)]
-fn take_value_recursive<'j, 's, const REUSE: bool>(
+fn take_value_recursive<'j, 's, const REUSE: bool, const INDENTED: bool>(
     mut peek: Peek,
     mut current_recursion: RecursedValue<'s>,
-    parser: &mut Parser<'j>,
+    parser: &mut Parser<'j, INDENTED>,
     tape: &mut Tape,
     recursion_limit: u8,
     allow_inf_nan: bool,
