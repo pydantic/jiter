@@ -3,7 +3,8 @@
 
 Usage: scripts/mutants.py [--diff | --python] [cargo-mutants arguments]
 
-  --diff     mutate only the lines this branch changes against MUTANTS_BASE
+  --diff     mutate only the lines this branch changes against MUTANTS_BASE, or only those
+             that MUTANTS_COMMITS change
   --python   mutate the code behind the Python package and judge it with pytest, which needs uv
 
 Environment:
@@ -11,6 +12,9 @@ Environment:
   JSON_CASES_SKIP   set to run without the corpus, which leaves the tests that use it out
   MUTANTS_JOBS      mutants tested at once, 4 by default
   MUTANTS_BASE      the ref --diff compares with, origin/main by default
+  MUTANTS_COMMITS   a commit or a range such as `HEAD~3..HEAD`, whose changes --diff takes in
+                    place of the branch's. The lines are looked for in the working tree, so
+                    the range should end at HEAD.
   MUTANTS_ARCH      the architecture being built, that of this machine by default
   MUTANTS_COMMENTS  what to do with a mutant that a comment names: `skip` or `check`
 
@@ -22,6 +26,9 @@ comment a mutant that hangs the tests, see `scripts/mutants_equivalent.py`.
           comment names it, and a timeout where a `mutants-timeout` comment does, and a mutant
           that was caught although a `mutants-equivalent` comment names it is listed. The
           default without --diff.
+
+cargo-mutants' own annotations are switched off, since it would warn about the mutants that a
+comment accounts for. In GitHub Actions the mutants that are left get a warning each instead.
 
 The exit status is 3 if a mutant that no comment accounts for timed out, otherwise 2 if one
 survived, and those are listed in `unexplained-timeout.txt` and `unexplained.txt`.
@@ -64,9 +71,11 @@ def main(argv: list[str], env: Mapping[str, str]) -> int:
             diff = None
             if mode == '--diff':
                 diff = DIFF
-                base = env.get('MUTANTS_BASE') or 'origin/main'
-                if not write_diff(base, diff):
-                    print(f'nothing in crates/jiter/src differs from {base}')
+                revisions = diff_revisions(
+                    env.get('MUTANTS_COMMITS'), env.get('MUTANTS_BASE')
+                )
+                if not write_diff(revisions, diff):
+                    print(f'nothing in crates/jiter/src changes in {revisions}')
                     return 0
             args = rust_arguments(jobs, arch, diff, args)
         if comments == 'skip':
@@ -84,7 +93,9 @@ def main(argv: list[str], env: Mapping[str, str]) -> int:
     out = output_dir(args, env) / 'mutants.out'
     before = result_stamp(out)
     status = subprocess.run(
-        ['cargo', 'mutants', *args], env=child_env, check=False
+        ['cargo', 'mutants', '--annotations=none', *args],
+        env=child_env,
+        check=False,
     ).returncode
     # 2 is a mutant that survived and 3 one that timed out; anything else is not a result
     if is_listing(args) or status not in (0, 2, 3):
@@ -92,7 +103,7 @@ def main(argv: list[str], env: Mapping[str, str]) -> int:
     if result_stamp(out) in (None, before):
         print('no mutants were run')
         return status
-    return mutants_equivalent.judge_run(out)
+    return mutants_equivalent.judge_run(out, env.get('GITHUB_ACTIONS') == 'true')
 
 
 class UsageError(Exception):
@@ -201,14 +212,34 @@ def corpus(path: str) -> str:
     return str(Path(path).resolve())
 
 
-def write_diff(base: str, diff: Path) -> bool:
-    """Write what this branch changes in the jiter crate since it left `base`.
+def diff_revisions(commits: str | None, base: str | None) -> str:
+    """The revisions to give `git diff` for the changes that `--diff` mutates.
+
+    Args:
+        commits: the value of `MUTANTS_COMMITS`, a commit or a range, if it is set.
+        base: the value of `MUTANTS_BASE`, if it is set. It is used without `commits`, for
+            what the branch changes since it left that ref.
+    """
+    if not commits:
+        return f'{base or "origin/main"}...HEAD'
+    if commits.startswith('-'):
+        raise UsageError(f'MUTANTS_COMMITS is `{commits}`, which is not a revision')
+    # `rev^!` is the commit alone, against its parent
+    return commits if '..' in commits else f'{commits}^!'
+
+
+def write_diff(revisions: str, diff: Path) -> bool:
+    """Write what a range of commits changes in the jiter crate.
+
+    Args:
+        revisions: the commits, as `git diff` takes them.
+        diff: the file to write.
 
     Returns:
         Whether it changes anything. cargo-mutants makes no `mutants.out` for an empty diff.
     """
     diff.parent.mkdir(parents=True, exist_ok=True)
-    command = ['git', 'diff', f'{base}...HEAD', '--', 'crates/jiter/src']
+    command = ['git', 'diff', revisions, '--', 'crates/jiter/src']
     result = subprocess.run(command, capture_output=True, check=False)
     if result.returncode != 0:
         raise UsageError(result.stderr.decode(errors='replace').strip())

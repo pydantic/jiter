@@ -160,6 +160,8 @@ against each change. A mutant that no test fails on is behaviour nothing checks.
 cargo install --locked cargo-mutants cargo-nextest
 make mutants-diff                                   # only what this branch changes against origin/main
 MUTANTS_BASE=upstream/main make mutants-diff        # or against another ref
+make mutants-commits                                # only what the last commit changes
+make mutants-commits COMMITS=HEAD~3..HEAD           # or a range of commits, or one by its hash
 make mutants ARGS="-f crates/jiter/src/value.rs"    # one file
 make mutants ARGS="-F 'in take_value_skip'"         # mutants whose description matches a regex
 make mutants                                        # the whole crate, most of an hour
@@ -202,8 +204,10 @@ write one. Two things are there for that:
   it a Python object to return from a function whose type is a `Bound`.
 
 CI runs `make mutants-diff` on every pull request against its base branch, in the `mutants` job.
-The survivors and the timeouts that no comment accounts for are listed in the job's summary, and
-`mutants.out/` is uploaded as an artifact. The job fails when there are any. It is not required
+The survivors and the timeouts that no comment accounts for are listed in the job's summary and
+shown as warnings on their lines of the pull request's diff, and `mutants.out/` is uploaded as an
+artifact. The warnings are printed by `scripts/mutants_equivalent.py`, and cargo-mutants' own are
+switched off, since it would also warn about the mutants that a comment accounts for. The job fails when there are any. It is not required
 to merge.
 
 Limits of what a run shows:

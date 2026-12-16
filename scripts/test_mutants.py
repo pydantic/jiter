@@ -126,6 +126,40 @@ def test_judge_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     assert mutants_equivalent.judge_run(out) == 2
 
 
+def test_judge_run_annotates(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    out = tmp_path / 'mutants.out'
+    out.mkdir()
+    (out / 'missed.txt').write_text(
+        'src/decode.rs:3:31: replace - with + in decode\n'
+        "src/decode.rs:3:31: replace - with * in Writer<'a, F>::decode\n"
+    )
+    (out / 'timeout.txt').write_text(
+        'src/decode.rs:6:15: replace += with -= in decode\n'
+        'src/decode.rs:6:15: replace += with *= in decode\n'
+    )
+
+    assert mutants_equivalent.judge_run(out, annotate=True) == 3
+    # only the mutants that no comment accounts for
+    warning = '::warning file=src/decode.rs'
+    assert [
+        line for line in capsys.readouterr().out.splitlines() if line.startswith('::')
+    ] == [
+        f"{warning},line=3,col=31,title=Missed mutant::replace - with * in Writer<'a, F>::decode",
+        f'{warning},line=6,col=15,title=Mutant timed out::replace += with *= in decode',
+    ]
+
+    assert mutants_equivalent.judge_run(out) == 3
+    assert '::warning' not in capsys.readouterr().out
+
+
+def test_annotations_escape():
+    mutant = mutants_equivalent.Mutant('src/a,b:c.rs', 1, 2, 'replace % with / in f')
+    assert mutants_equivalent.annotations([mutant], 'Missed mutant') == (
+        '::warning file=src/a%2Cb%3Ac.rs,line=1,col=2,title=Missed mutant'
+        '::replace %25 with / in f\n'
+    )
+
+
 def test_comments_mode():
     assert mutants.comments_mode(None, '--diff') == 'skip'
     assert mutants.comments_mode('', '--diff') == 'skip'
@@ -135,6 +169,17 @@ def test_comments_mode():
     assert mutants.comments_mode('skip', '') == 'skip'
     with pytest.raises(mutants.UsageError, match='`skip` or `check`'):
         mutants.comments_mode('no', '')
+
+
+def test_diff_revisions():
+    assert mutants.diff_revisions(None, None) == 'origin/main...HEAD'
+    assert mutants.diff_revisions('', 'upstream/main') == 'upstream/main...HEAD'
+    assert mutants.diff_revisions('HEAD', 'upstream/main') == 'HEAD^!'
+    assert mutants.diff_revisions('abc123', None) == 'abc123^!'
+    assert mutants.diff_revisions('HEAD~3..HEAD', None) == 'HEAD~3..HEAD'
+    assert mutants.diff_revisions('HEAD~3..', None) == 'HEAD~3..'
+    with pytest.raises(mutants.UsageError, match='not a revision'):
+        mutants.diff_revisions('--output=x', None)
 
 
 def test_split_mode():
