@@ -378,8 +378,10 @@ fn micro_floats(c: &mut Criterion) {
     bench_reuse(c, "micro_floats_short", &short);
     bench_reuse_pretty_local(c, "micro_floats_short", &short);
 
+    // a generator of its own, so that the payloads after this one are what they were without it
+    let mut coordinates_rng = Rng(5);
     let coordinates: Vec<f64> = (0..10_000)
-        .map(|_| (rng.range(0, 360_000_000) as f64 - 180_000_000.0) / 1e6)
+        .map(|_| (coordinates_rng.range(0, 360_000_000) as f64 - 180_000_000.0) / 1e6)
         .collect();
     bench_reuse(c, "micro_floats_coordinates", &coordinates);
 
