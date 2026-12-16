@@ -1085,6 +1085,46 @@ fn signed_integer_digit_limit() {
     }
 }
 
+/// CPython applies the 4300-digit limit to integers only, not to the integer part of a
+/// float: `json.loads("1" * 4301 + ".5")` returns `inf`. Every front end must accept a
+/// float whose integer part exceeds 4300 digits (issue #327).
+#[test]
+fn float_integer_part_beyond_digit_limit() {
+    for sign in ["", "-"] {
+        for suffix in [".5", "e2", ".5e-2"] {
+            let json = format!("{sign}{}{suffix}", "1".repeat(4301));
+            let bytes = json.as_bytes();
+            let want = if sign.is_empty() {
+                f64::INFINITY
+            } else {
+                f64::NEG_INFINITY
+            };
+
+            // NumberAny (JsonValue + serde materialize)
+            let NumberAny::Float(f) = NumberAny::from_bytes(bytes, false).unwrap() else {
+                panic!("expected float for {json}");
+            };
+            assert_eq!(f, want, "{json}");
+
+            // NumberFloat
+            assert_eq!(NumberFloat::from_bytes(bytes, false).unwrap().0, want, "{json}");
+
+            // JsonValue tree
+            let JsonValue::Float(f) = JsonValue::parse(bytes, false).unwrap() else {
+                panic!("expected float for {json}");
+            };
+            assert_eq!(f, want, "{json}");
+
+            // incremental iterator
+            let mut jiter = Jiter::new(bytes);
+            let JsonValue::Float(f) = jiter.next_value().unwrap() else {
+                panic!("expected float for {json}");
+            };
+            assert_eq!(f, want, "{json}");
+        }
+    }
+}
+
 #[cfg(feature = "num-bigint")]
 #[test]
 fn test_big_int_errs() {
