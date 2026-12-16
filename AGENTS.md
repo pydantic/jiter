@@ -207,8 +207,22 @@ CI runs `make mutants-diff` on every pull request against its base branch, in th
 The survivors and the timeouts that no comment accounts for are listed in the job's summary and
 shown as warnings on their lines of the pull request's diff, and `mutants.out/` is uploaded as an
 artifact. The warnings are printed by `scripts/mutants_equivalent.py`, and cargo-mutants' own are
-switched off, since it would also warn about the mutants that a comment accounts for. The job fails when there are any. It is not required
-to merge.
+switched off, since it would also warn about the mutants that a comment accounts for. The job
+fails when there are any. It is not required to merge.
+
+That job tests every mutant in the pull request's diff, so on a large pull request it takes a
+long time to report on a new commit. Before pushing, run `make mutants-commits` for the commits
+that are not pushed yet, which tests only the mutants on the lines they change:
+
+```bash
+make mutants-commits                                  # the last commit
+make mutants-commits COMMITS=origin/my-branch..HEAD   # everything not yet pushed to the branch
+```
+
+`COMMITS` is one commit or a range, as `git diff` takes it. cargo-mutants looks for the changed
+lines in the working tree, so the range has to end at `HEAD`: for a commit whose lines a later
+one changed, it stops with "The diff might be out of date with this source tree". Changes that
+are not committed are not in the diff, but they are in the tree that is tested.
 
 Limits of what a run shows:
 
