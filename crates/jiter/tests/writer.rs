@@ -623,3 +623,173 @@ fn pretty_containers() {
         assert_eq!(json, expected, "indent {indent}");
     }
 }
+
+/// A buffer of another type than `Vec<u8>`, which starts small and counts how often it grows.
+#[derive(Debug, Default)]
+struct Counted {
+    bytes: Vec<u8>,
+    grown: usize,
+}
+
+impl std::ops::Deref for Counted {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl std::ops::DerefMut for Counted {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        &mut self.bytes
+    }
+}
+
+impl jiter::JsonBuffer for Counted {
+    const MIN_LEN: usize = 16;
+
+    fn extend_zeroed(&mut self, len: usize) {
+        assert!(len > self.bytes.len());
+        self.grown += 1;
+        self.bytes.resize(len, 0);
+    }
+
+    fn truncate(&mut self, len: usize) {
+        assert!(len <= self.bytes.len());
+        self.bytes.truncate(len);
+    }
+}
+
+#[test]
+fn another_buffer() {
+    let mut buf = Counted::default();
+    let mut writer = JsonWriter::new(&mut buf);
+    writer.start_array();
+    writer.write_u64(1);
+    writer.end_array();
+    writer.finish();
+    assert_eq!(buf.bytes, b"[1]");
+    // from nothing to `MIN_LEN`, which holds this
+    assert_eq!(buf.grown, 1);
+
+    let mut buf = Counted::default();
+    let mut writer = JsonWriter::pretty(&mut buf, 2);
+    writer.start_object();
+    writer.write_key("text");
+    writer.write_str(&"a\n".repeat(100));
+    writer.write_key("numbers");
+    writer.start_array();
+    for n in 0..100 {
+        writer.write_f64(f64::from(n) / 4.0);
+    }
+    writer.end_array();
+    writer.end_object();
+    writer.finish();
+    let value: serde_json::Value = serde_json::from_slice(&buf.bytes).unwrap();
+    assert_eq!(value["text"], "a\n".repeat(100));
+    assert_eq!(value["numbers"][99], 24.75);
+    assert_eq!(buf.bytes, serde_json::to_vec_pretty(&value).unwrap());
+    assert!(buf.grown > 1);
+}
+
+#[test]
+fn raw_ascii() {
+    let json = write(|w| {
+        w.start_array();
+        w.write_raw_ascii(br#""2024-01-02""#);
+        w.write_raw_ascii(b"1");
+        w.write_raw_ascii(br#"{"a": [1,  2]}"#);
+        w.end_array();
+    });
+    assert_eq!(json, r#"["2024-01-02",1,{"a": [1,  2]}]"#);
+    let pretty = write_pretty(2, |w| {
+        w.start_object();
+        w.write_key("a");
+        w.write_raw_ascii(br#""x""#);
+        w.end_object();
+    });
+    assert_eq!(pretty, "{\n  \"a\": \"x\"\n}");
+}
+
+/// A byte that is not ASCII is found wherever it is: in a value shorter than a chunk of eight
+/// bytes, in the first chunk, in one in the middle and in the bytes after the last.
+#[test]
+fn raw_ascii_not_ascii() {
+    for len in [1, 4, 7, 8, 9, 15, 16, 17, 31, 40] {
+        for at in 0..len {
+            let mut json = vec![b'1'; len];
+            json[at] = 0x80;
+            let caught = std::panic::catch_unwind(|| write(|w| w.write_raw_ascii(&json)));
+            let message = *caught.unwrap_err().downcast::<&str>().unwrap();
+            assert_eq!(
+                message, "`write_raw_ascii` was given a byte that is not ASCII",
+                "{len} {at}"
+            );
+        }
+        let json = vec![b'1'; len];
+        assert_eq!(write(|w| w.write_raw_ascii(&json)), "1".repeat(len));
+    }
+    // and however many there are: none hides another
+    for json in [
+        vec![0x80; 2],
+        vec![0x80; 7],
+        vec![0x80; 16],
+        [vec![0x80; 16], vec![b'1'; 8]].concat(),
+        [vec![0x80; 16], vec![b'1'; 3]].concat(),
+        [vec![b'1'; 8], vec![0x80; 16], vec![b'1'; 9]].concat(),
+    ] {
+        let caught = std::panic::catch_unwind(|| write(|w| w.write_raw_ascii(&json)));
+        // by the writer, and not when what it wrote turns out not to be UTF-8
+        let message = *caught.unwrap_err().downcast::<&str>().unwrap();
+        assert_eq!(
+            message, "`write_raw_ascii` was given a byte that is not ASCII",
+            "{json:?}"
+        );
+    }
+}
+
+#[test]
+fn float_keys() {
+    let json = write(|w| {
+        w.start_object();
+        for key in [1.5, -0.25, 2.0, 0.1 + 0.2, 1e300, -0.0, f64::NAN, f64::INFINITY] {
+            w.write_key_f64(key);
+            w.write_null();
+        }
+        w.end_object();
+    });
+    assert_eq!(
+        json,
+        r#"{"1.5":null,"-0.25":null,"2.0":null,"0.30000000000000004":null,"1e+300":null,"-0.0":null,"null":null,"null":null}"#
+    );
+    let pretty = write_pretty(1, |w| {
+        w.start_object();
+        w.write_key_f64(1.5);
+        w.write_f64(1.5);
+        w.end_object();
+    });
+    assert_eq!(pretty, "{\n \"1.5\": 1.5\n}");
+}
+
+#[test]
+fn integers_by_digit_count() {
+    // each digit count, either side of each power of ten, as a value and as a key
+    let mut values = vec![0u64, u64::MAX];
+    for exponent in 0..=19 {
+        let power = 10u64.pow(exponent);
+        values.extend([power - 1, power, power + 1, power.saturating_mul(5), power / 2 * 3 + 1]);
+    }
+    values.extend((0..=10_100).chain(99_990..100_010).chain(99_999_990..100_000_010));
+    for value in values {
+        assert_eq!(write(|w| w.write_u64(value)), value.to_string());
+        assert_eq!(write(|w| w.write_key_u64(value)), format!("\"{value}\":"));
+        if let Ok(signed) = i64::try_from(value) {
+            assert_eq!(write(|w| w.write_i64(-signed)), (-signed).to_string());
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let float = value as f64;
+        if float < 1e15 {
+            assert_eq!(write(|w| w.write_f64(float)), serde_json::to_string(&float).unwrap());
+        }
+    }
+}

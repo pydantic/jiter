@@ -1,13 +1,20 @@
+import enum
 import gc
 import importlib.metadata
 import json
 import math
+import struct
 import sys
+import threading
+import uuid
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import InitVar, dataclass, field
+from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
 from decimal import Decimal
 from math import inf
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import jiter
 import pytest
@@ -546,3 +553,594 @@ def test_inf_nan_tokens_need_allow_inf_nan(token: bytes):
     # a syntax error, as for any other text that is not JSON
     with pytest.raises(ValueError, match='at line 1 column'):
         jiter.from_json(token, allow_inf_nan=False)
+
+
+def test_dumps_alias():
+    assert jiter.dumps is jiter.to_json
+
+
+@pytest.mark.parametrize(
+    'value,expected',
+    [
+        (None, b'null'),
+        (True, b'true'),
+        (False, b'false'),
+        (0, b'0'),
+        (-(2**63), b'-9223372036854775808'),
+        (2**64, b'18446744073709551616'),
+        (-(10**40), b'-' + b'1' + b'0' * 40),
+        (1.0, b'1.0'),
+        (0.1, b'0.1'),
+        (-0.0, b'-0.0'),
+        ('', b'""'),
+        ('h\u00e9llo "q"\n\x00', 'h\u00e9llo \\"q\\"\\n\\u0000'.join('""').encode()),
+        ('\U0001f600', b'"\xf0\x9f\x98\x80"'),
+        ([], b'[]'),
+        ({}, b'{}'),
+        ([1, [2, (3, 4)], {}], b'[1,[2,[3,4]],{}]'),
+        ({'a': 1, 'b': [None, 'c']}, b'{"a":1,"b":[null,"c"]}'),
+        (
+            {1: 1, 2**70: 2, None: 3, 1.5: 4, False: 5},
+            b'{"1":1,"1180591620717411303424":2,"null":3,"1.5":4,"false":5}',
+        ),
+        (Decimal('1.10'), b'1.10'),
+        (jiter.LosslessFloat(b' 1.25 '), b'1.25'),
+        (jiter.LosslessFloat(b'\n-1e5\t\r'), b'-1e5'),
+        (Decimal('1E+2'), b'1e+2'),
+        (Decimal('0E-10'), b'0e-10'),
+        (Decimal('-0'), b'-0'),
+        (Decimal('-1.5E-7'), b'-1.5e-7'),
+        ({-5: 1, 2.0: 2, -0.25: 3}, b'{"-5":1,"2.0":2,"-0.25":3}'),
+        (
+            Decimal('1.000000000000000000000000000001'),
+            b'1.000000000000000000000000000001',
+        ),
+        (
+            jiter.LosslessFloat(b'1.000000000000000000000000000001'),
+            b'1.000000000000000000000000000001',
+        ),
+    ],
+)
+def test_to_json(value: Any, expected: bytes):
+    assert jiter.to_json(value) == expected
+
+
+def test_to_json_subclasses():
+    class Repr(int):
+        def __repr__(self):
+            return 'junk'
+
+        __str__ = __repr__
+
+    class IntEnum(enum.IntEnum):
+        A = 1
+
+    class StrEnum(str, enum.Enum):
+        A = 'a'
+
+    value = [
+        Repr(5),
+        Repr(2**80),
+        IntEnum.A,
+        StrEnum.A,
+        OrderedDict(a=1),
+        {Repr(2**80): IntEnum.A},
+    ]
+    expected = (
+        b'[5,1208925819614629174706176,1,"a",{"a":1},{"1208925819614629174706176":1}]'
+    )
+    assert jiter.to_json(value) == expected
+
+
+def test_to_json_decimal_subclass():
+    calls: list[str] = []
+
+    class Str(Decimal):
+        def __str__(self):
+            calls.append('str')
+            return 'junk'
+
+        def __repr__(self):
+            calls.append('repr')
+            return 'junk'
+
+    assert jiter.to_json([Str('1.50'), Str('NaN')]) == b'[1.50,NaN]'
+    assert calls == []
+
+
+@pytest.mark.skipif(
+    sys.platform == 'emscripten', reason='threads not supported on pyodide'
+)
+@pytest.mark.skipif(
+    sys.implementation.name != 'cpython',
+    reason='the resizing thread fails on GraalPy',
+)
+def test_to_json_dict_resized_by_another_thread():
+    value: dict[str, Any] = {str(i): [i, None] for i in range(500)}
+    stop = threading.Event()
+
+    def resize():
+        while not stop.is_set():
+            value['extra'] = 1
+            del value['extra']
+
+    thread = threading.Thread(target=resize)
+    thread.start()
+    try:
+        for _ in range(300):
+            try:
+                json_data = jiter.to_json(value)
+            except RuntimeError as exc:
+                assert str(exc) in (
+                    'dictionary changed size during iteration',
+                    'dictionary keys changed during iteration',
+                )
+            else:
+                assert len(jiter.from_json(json_data)) in (500, 501)
+    finally:
+        stop.set()
+        thread.join()
+
+
+@pytest.mark.skipif(
+    sys.platform == 'emscripten', reason='threads not supported on pyodide'
+)
+@pytest.mark.skipif(
+    sys.implementation.name != 'cpython',
+    reason='the resizing thread does not stop on GraalPy, whatever the main thread does',
+)
+def test_to_json_list_resized_by_another_thread():
+    value: list[int] = []
+    stop = threading.Event()
+
+    def resize():
+        while not stop.is_set():
+            value.append(1)
+            value.clear()
+
+    thread = threading.Thread(target=resize)
+    thread.start()
+    try:
+        for _ in range(20_000):
+            for item in jiter.from_json(jiter.to_json([value, value, value])):
+                assert item in ([], [1])
+    finally:
+        stop.set()
+        thread.join()
+
+
+@pytest.mark.parametrize('json_data', JITER_BENCH_DATAS)
+def test_to_json_round_trip(json_data: bytes):
+    value = jiter.from_json(json_data)
+    assert jiter.from_json(jiter.to_json(value)) == value
+    assert jiter.to_json(value, indent=2).decode() == json.dumps(
+        value, indent=2, ensure_ascii=False
+    )
+
+    lossless = jiter.from_json(json_data, float_mode='lossless-float')
+    assert jiter.from_json(jiter.to_json(lossless)) == value
+
+
+def test_to_json_indent():
+    value = {'a': [1, {'b': []}], 'c': {}}
+    assert jiter.to_json(value, indent=2).decode() == (
+        '{\n  "a": [\n    1,\n    {\n      "b": []\n    }\n  ],\n  "c": {}\n}'
+    )
+    assert jiter.to_json([1, 2], indent=0) == b'[\n1,\n2\n]'
+    with pytest.raises(OverflowError):
+        jiter.to_json(value, indent=-1)
+    with pytest.raises(MemoryError, match='cannot allocate an indent of'):
+        jiter.to_json(1, indent=2 ** (struct.calcsize('P') * 8) - 1)
+
+
+def test_to_json_inf_nan():
+    value = [
+        inf,
+        -inf,
+        float('nan'),
+        None,
+        Decimal('NaN'),
+        Decimal('-Infinity'),
+        {inf: 1},
+    ]
+    json_data = jiter.to_json(value)
+    assert json_data == b'[Infinity,-Infinity,NaN,null,NaN,-Infinity,{"Infinity":1}]'
+    assert jiter.to_json([float('nan')], indent=1) == b'[\n NaN\n]'
+    assert jiter.from_json(json_data)[:4] == [inf, -inf, IsFloatNan(), None]
+
+    lossless = jiter.from_json(b'[NaN, -Infinity]', float_mode='lossless-float')
+    assert jiter.to_json(lossless) == b'[NaN,-Infinity]'
+
+
+@pytest.mark.parametrize(
+    'value,repr_',
+    [
+        (inf, 'inf'),
+        (-inf, '-inf'),
+        (float('nan'), 'nan'),
+        ([1, {'a': inf}], 'inf'),
+        ({float('nan'): 1}, 'nan'),
+        (Decimal('Infinity'), 'inf'),
+    ],
+)
+def test_to_json_inf_nan_disallowed(value: Any, repr_: str):
+    with pytest.raises(
+        ValueError, match=f'^Out of range float values are not JSON compliant: {repr_}$'
+    ):
+        jiter.to_json(value, allow_inf_nan=False)
+
+
+@pytest.mark.parametrize(
+    'value,exc_type,message',
+    [
+        (object(), TypeError, 'Object of type object is not JSON serializable'),
+        ([1, {2, 3}], TypeError, 'Object of type set is not JSON serializable'),
+        ({'a': b'x'}, TypeError, 'Object of type bytes is not JSON serializable'),
+        (
+            {(1,): 1},
+            TypeError,
+            'keys must be str, int, float, bool, None, datetime, date, time, UUID or Enum, not tuple',
+        ),
+        (Decimal('sNaN'), ValueError, '"sNaN" is not a JSON number'),
+        (Decimal('-NaN'), ValueError, '"-NaN" is not a JSON number'),
+        ({'\ud800': 1}, UnicodeEncodeError, 'surrogates not allowed'),
+        ('\ud800', UnicodeEncodeError, 'surrogates not allowed'),
+    ],
+)
+def test_to_json_errors(value: Any, exc_type: type[Exception], message: str):
+    with pytest.raises(exc_type, match=message):
+        jiter.to_json(value)
+
+
+@pytest.mark.parametrize('empty,expected', [([], b'[]'), ((), b'[]'), ({}, b'{}')])
+def test_to_json_empty_containers(empty: Any, expected: bytes):
+    assert jiter.to_json(empty) == expected
+    assert jiter.to_json(empty, indent=2) == expected
+    assert jiter.to_json([empty, {'a': empty}]) == b'[%s,{"a":%s}]' % (
+        expected,
+        expected,
+    )
+    assert jiter.to_json([empty], indent=1) == b'[\n %s\n]' % expected
+
+    # an empty container counts towards the depth limit as any other does
+    nested: Any = empty
+    for _ in range(199):
+        nested = [nested]
+    assert jiter.to_json(nested) == b'[' * 199 + expected + b']' * 199
+    with pytest.raises(RecursionError, match='nested more than 200 deep'):
+        jiter.to_json([nested])
+
+
+def test_to_json_recursion():
+    nested: Any = 1
+    for _ in range(200):
+        nested = [nested]
+    json_data = jiter.to_json(nested)
+    assert json_data == b'[' * 200 + b'1' + b']' * 200
+    assert jiter.from_json(json_data) == nested
+
+    with pytest.raises(RecursionError, match='nested more than 200 deep'):
+        jiter.to_json({'a': nested})
+
+    circular: list[Any] = []
+    circular.append(circular)
+    with pytest.raises(RecursionError, match='nested more than 200 deep'):
+        jiter.to_json(circular)
+
+
+class Color(enum.Enum):
+    RED = 'red'
+    DEPTH = 3
+    SHADES = ('light', 'dark')
+
+
+class Size(enum.IntEnum):
+    SMALL = 1
+
+
+class Nested(enum.Enum):
+    COLOR = Color.RED
+
+
+class NoOffset(tzinfo):
+    def utcoffset(self, dt: datetime | None) -> timedelta | None:
+        return None
+
+
+class Midnight(datetime):
+    pass
+
+
+class FarFuture(datetime):
+    @property
+    def year(self) -> int:  # type: ignore[override]
+        return 70_000
+
+
+class HugeOffset(tzinfo):
+    def __init__(self, offset: timedelta):
+        self.offset = offset
+
+    def utcoffset(self, dt: datetime | None) -> timedelta | None:
+        return self.offset
+
+
+@pytest.mark.parametrize(
+    'value,expected',
+    [
+        (datetime(2024, 1, 2, 3, 4, 5), b'"2024-01-02T03:04:05"'),  # noqa: DTZ001
+        (datetime(2024, 1, 2, 3, 4, 5, 123), b'"2024-01-02T03:04:05.000123"'),  # noqa: DTZ001
+        (datetime(2024, 1, 2, 3, 4, 5, tzinfo=UTC), b'"2024-01-02T03:04:05Z"'),
+        (
+            datetime(2024, 1, 2, 3, 4, 5, 600_000, tzinfo=timezone(timedelta(hours=1))),
+            b'"2024-01-02T03:04:05.600000+01:00"',
+        ),
+        (
+            datetime(2024, 1, 2, tzinfo=timezone(-timedelta(hours=5, minutes=30))),
+            b'"2024-01-02T00:00:00-05:30"',
+        ),
+        (
+            datetime(2024, 1, 2, tzinfo=timezone(timedelta(minutes=30, seconds=29))),
+            b'"2024-01-02T00:00:00+00:30"',
+        ),
+        # an offset is rounded to a whole second, then its seconds are dropped
+        (
+            datetime(2024, 1, 2, tzinfo=timezone(timedelta(minutes=59, seconds=59.5))),
+            b'"2024-01-02T00:00:00+01:00"',
+        ),
+        (
+            datetime(2024, 1, 2, tzinfo=timezone(timedelta(seconds=0.4))),
+            b'"2024-01-02T00:00:00Z"',
+        ),
+        (
+            datetime(2024, 1, 2, tzinfo=timezone(-timedelta(seconds=0.5))),
+            b'"2024-01-02T00:00:00-00:00"',
+        ),
+        (
+            datetime(2024, 1, 2, tzinfo=timezone(-timedelta(minutes=1, seconds=30))),
+            b'"2024-01-02T00:00:00-00:01"',
+        ),
+        (datetime(2024, 1, 2, tzinfo=NoOffset()), b'"2024-01-02T00:00:00"'),
+        (datetime(1, 1, 1), b'"0001-01-01T00:00:00"'),  # noqa: DTZ001
+        (Midnight(2024, 1, 2), b'"2024-01-02T00:00:00"'),
+        # a subclass can give a year that `datetime` does not hold
+        (FarFuture(2024, 1, 2), b'"70000-01-02T00:00:00"'),
+        (date(2024, 12, 31), b'"2024-12-31"'),
+        (date(1, 2, 3), b'"0001-02-03"'),
+        (time(23, 59), b'"23:59:00"'),
+        (time(1, 2, 3, 4), b'"01:02:03.000004"'),
+        (time(1, 2, 3, tzinfo=UTC), b'"01:02:03Z"'),
+        (time(1, 2, 3, tzinfo=timezone(-timedelta(hours=8))), b'"01:02:03-08:00"'),
+        # `time` does not check the offset its time zone gives, so it can be any `timedelta`
+        # a time zone that is not `timezone.utc` is asked for its offset
+        (time(1, tzinfo=HugeOffset(timedelta(0))), b'"01:00:00Z"'),
+        (
+            datetime(2024, 1, 2, tzinfo=HugeOffset(timedelta(0))),
+            b'"2024-01-02T00:00:00Z"',
+        ),
+        (time(1, tzinfo=HugeOffset(timedelta.max)), b'"01:00:00+596523:14"'),
+        (time(1, tzinfo=HugeOffset(timedelta.min)), b'"01:00:00-596523:14"'),
+        (
+            time(1, tzinfo=HugeOffset(timedelta(days=2, seconds=59.5))),
+            b'"01:00:00+48:01"',
+        ),
+        (uuid.UUID(int=5), b'"00000000-0000-0000-0000-000000000005"'),
+        (
+            uuid.UUID('12345678-9ABC-def0-1234-56789abcdef0'),
+            b'"12345678-9abc-def0-1234-56789abcdef0"',
+        ),
+        (Color.RED, b'"red"'),
+        (Color.DEPTH, b'3'),
+        (Color.SHADES, b'["light","dark"]'),
+        (Size.SMALL, b'1'),
+        (Nested.COLOR, b'"red"'),
+        ([Color.RED, date(2024, 1, 2)], b'["red","2024-01-02"]'),
+    ],
+)
+def test_to_json_other_types(value: Any, expected: bytes):
+    assert jiter.to_json(value) == expected
+
+
+def test_to_json_other_types_as_keys():
+    value = {
+        date(2020, 1, 1): 1,
+        datetime(2020, 1, 1, tzinfo=UTC): 2,
+        time(1): 3,
+        uuid.UUID(int=1): 4,
+        Color.RED: 5,
+        Color.DEPTH: 6,
+        Size.SMALL: 7,
+        Nested.COLOR: 8,
+    }
+    assert jiter.to_json(value) == (
+        b'{"2020-01-01":1,"2020-01-01T00:00:00Z":2,"01:00:00":3,'
+        b'"00000000-0000-0000-0000-000000000001":4,"red":5,"3":6,"1":7,"red":8}'
+    )
+    with pytest.raises(TypeError, match='^keys must be .* or Enum, not tuple$'):
+        jiter.to_json({Color.SHADES: 1})
+
+
+def test_to_json_enum_key_depth():
+    def chain(length: int) -> Any:
+        member: Any = 'a'
+        for _ in range(length):
+            member = enum.Enum('Link', {'A': member}).A  # type: ignore[attr-defined]
+        return member
+
+    assert jiter.to_json({chain(200): 1}) == b'{"a":1}'
+    with pytest.raises(
+        RecursionError,
+        match='^a dict key is more than 200 enum members or `fallback` results deep$',
+    ):
+        jiter.to_json({chain(201): 1})
+
+
+@dataclass
+class Point:
+    x: int
+    y: float
+    count: ClassVar[int] = 0
+    scale: InitVar[int] = 1
+    tags: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Line:
+    start: Point
+    end: Point
+    color: Color = Color.RED
+
+
+@dataclass
+class Rows(list):  # type: ignore[type-arg]
+    name: str = 'rows'
+
+
+def test_to_json_dataclass():
+    assert jiter.to_json(Point(1, 2.5, tags=['a'])) == b'{"x":1,"y":2.5,"tags":["a"]}'
+    line = Line(Point(0, 0.5), Point(1, 1.5))
+    assert jiter.to_json(line) == (
+        b'{"start":{"x":0,"y":0.5,"tags":[]},"end":{"x":1,"y":1.5,"tags":[]},"color":"red"}'
+    )
+    assert jiter.to_json([Point(1, 2.5)], indent=2) == (
+        b'[\n  {\n    "x": 1,\n    "y": 2.5,\n    "tags": []\n  }\n]'
+    )
+    # fields come before the type a dataclass inherits from
+    rows = Rows()
+    rows.append(1)
+    assert jiter.to_json(rows) == b'{"name":"rows"}'
+
+
+class Doubled:
+    """A descriptor that keeps what it is given in the instance's `__dict__` under its own name."""
+
+    def __set_name__(self, owner: type, name: str):
+        self.name = name
+
+    def __get__(self, instance: Any, owner: type) -> Any:
+        return self if instance is None else instance.__dict__[self.name] * 2
+
+    def __set__(self, instance: Any, value: int):
+        instance.__dict__[self.name] = value
+
+
+def test_to_json_dataclass_fields_as_getattr_gives_them():
+    @dataclass
+    class WithDescriptor:
+        a: int
+        b: int = Doubled()  # type: ignore[assignment]
+
+    value = WithDescriptor(1, 2)
+    assert value.__dict__ == {'a': 1, 'b': 2}
+    assert jiter.to_json([value, value]) == b'[{"a":1,"b":4},{"a":1,"b":4}]'
+
+    @dataclass
+    class WithProperty:
+        a: int
+
+        @property
+        def b(self) -> int:
+            return self.a + 1
+
+    # not a field, and a property that a subclass's field of the same name does not hide
+    assert jiter.to_json(WithProperty(1)) == b'{"a":1}'
+
+    @dataclass
+    class Upper:
+        a: str
+        b: str
+
+        def __getattribute__(self, name: str) -> Any:
+            found = super().__getattribute__(name)
+            return found.upper() if name == 'a' else found
+
+    assert jiter.to_json(Upper('x', 'y')) == b'{"a":"X","b":"y"}'
+
+    @dataclass
+    class Shadowed:
+        a: int = 1
+
+    # a class attribute that is not a descriptor is hidden by the instance's
+    value = Shadowed(2)
+    assert jiter.to_json(value) == b'{"a":2}'
+    del value.__dict__['a']
+    assert jiter.to_json(value) == b'{"a":1}'
+
+
+def test_to_json_dataclass_class_not_instance():
+    with pytest.raises(
+        TypeError, match='^Object of type type is not JSON serializable$'
+    ):
+        jiter.to_json(Point)
+    with pytest.raises(
+        TypeError, match='^Object of type EnumType is not JSON serializable$'
+    ):
+        jiter.to_json(Color)
+
+
+def test_to_json_dataclass_missing_field():
+    point = Point(1, 2.5)
+    del point.y
+    with pytest.raises(AttributeError, match="'Point' object has no attribute 'y'"):
+        jiter.to_json(point)
+
+
+def test_to_json_dataclass_circular():
+    @dataclass
+    class Node:
+        next: Any = None
+
+    node = Node()
+    node.next = node
+    with pytest.raises(RecursionError, match='nested more than 200 deep'):
+        jiter.to_json(node)
+
+
+def test_to_json_fallback():
+    def fallback(value: Any) -> Any:
+        if isinstance(value, set):
+            return sorted(value)
+        elif isinstance(value, bytes):
+            return value.decode()
+        elif isinstance(value, complex):
+            return Point(int(value.real), value.imag)
+        raise TypeError(f'cannot serialize {type(value).__name__}')
+
+    assert (
+        jiter.to_json({'a': {2, 1}, 'b': b'x'}, fallback=fallback)
+        == b'{"a":[1,2],"b":"x"}'
+    )
+    assert jiter.to_json([1 + 2j], fallback=fallback) == b'[{"x":1,"y":2.0,"tags":[]}]'
+    assert jiter.dumps(b'x', fallback=fallback) == b'"x"'
+    with pytest.raises(TypeError, match='^cannot serialize object$'):
+        jiter.to_json([object()], fallback=fallback)
+    # supported types do not reach it
+    assert jiter.to_json([1, 'a', Color.RED, date(2024, 1, 2)], fallback=fallback) == (
+        b'[1,"a","red","2024-01-02"]'
+    )
+
+
+def test_to_json_fallback_for_keys():
+    assert jiter.to_json({b'x': 1}, fallback=lambda value: value.decode()) == b'{"x":1}'
+    assert jiter.to_json({b'x': 1}, fallback=lambda value: Color.DEPTH) == b'{"3":1}'
+    with pytest.raises(TypeError, match='^keys must be .*, not bytes$'):
+        jiter.to_json({b'x': 1})
+    with pytest.raises(
+        RecursionError,
+        match='^a dict key is more than 200 enum members or `fallback` results deep$',
+    ):
+        jiter.to_json({b'x': 1}, fallback=lambda value: value)
+
+
+def test_to_json_fallback_never_supported():
+    with pytest.raises(RecursionError, match='nested more than 200 deep'):
+        jiter.to_json(object(), fallback=lambda value: value)
+
+
+def test_to_json_fallback_none():
+    with pytest.raises(
+        TypeError, match='^Object of type set is not JSON serializable$'
+    ):
+        jiter.to_json({1}, fallback=None)
+    with pytest.raises(TypeError, match="'int' object is not callable"):
+        jiter.to_json({1}, fallback=1)

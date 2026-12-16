@@ -29,23 +29,23 @@
 /// assert_eq!(json, br#"{"name":"jiter","versions":[1,2.5]}"#);
 /// ```
 #[derive(Debug)]
-pub struct JsonWriter<'a, F = CompactFormat> {
+pub struct JsonWriter<'a, F = CompactFormat, B = Vec<u8>> {
     /// Every byte of `buf` is initialized, the JSON written so far is `buf[..pos]`.
-    buf: &'a mut Vec<u8>,
+    buf: &'a mut B,
     pos: usize,
     /// The length `buf` had when the writer was created.
     start: usize,
     format: F,
 }
 
-impl<'a> JsonWriter<'a> {
+impl<'a, B: JsonBuffer> JsonWriter<'a, CompactFormat, B> {
     /// Create a writer which appends a compact JSON value to `buf`.
-    pub fn new(buf: &'a mut Vec<u8>) -> Self {
+    pub fn new(buf: &'a mut B) -> Self {
         Self::with_format(buf, CompactFormat)
     }
 }
 
-impl<'a> JsonWriter<'a, PrettyFormat> {
+impl<'a, B: JsonBuffer> JsonWriter<'a, PrettyFormat, B> {
     /// Create a writer which appends an indented JSON value to `buf`.
     ///
     /// Each array element and object member is on a line of its own and there is a space after
@@ -85,7 +85,7 @@ impl<'a> JsonWriter<'a, PrettyFormat> {
     /// }"#;
     /// assert_eq!(json, expected.as_bytes());
     /// ```
-    pub fn pretty(buf: &'a mut Vec<u8>, indent: usize) -> Self {
+    pub fn pretty(buf: &'a mut B, indent: usize) -> Self {
         Self::with_format(
             buf,
             PrettyFormat {
@@ -98,8 +98,8 @@ impl<'a> JsonWriter<'a, PrettyFormat> {
     }
 }
 
-impl<'a, F: JsonFormat> JsonWriter<'a, F> {
-    /// Leave the `Vec` holding what it held before, followed by the JSON written.
+impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
+    /// Leave the buffer holding what it held before, followed by the JSON written.
     pub fn finish(self) {
         // every value is written with a comma after it, the last one has to go
         let after = 1 + self.format.trailing();
@@ -195,6 +195,33 @@ impl<'a, F: JsonFormat> JsonWriter<'a, F> {
         self.after_value();
     }
 
+    /// Write `json` as it is, like [`write_raw`](Self::write_raw), from bytes that are ASCII and
+    /// so need no check that they are UTF-8 as a whole.
+    ///
+    /// # Panics
+    ///
+    /// If a byte of `json` is not ASCII.
+    pub fn write_raw_ascii(&mut self, json: &[u8]) {
+        // every byte together, which for a short value is quicker than looking for the first
+        let (chunks, rest) = json.as_chunks::<8>();
+        let chunks = chunks.iter().fold(0, |all, chunk| all | u64::from_le_bytes(*chunk));
+        let all = match json.last_chunk::<8>() {
+            // the last eight bytes, which take in those after the chunks
+            Some(last) => chunks | u64::from_le_bytes(*last),
+            None => rest.iter().fold(chunks, |all, &byte| all | u64::from(byte)),
+        };
+        assert!(
+            all & (ONES * 0x80) == 0,
+            "`write_raw_ascii` was given a byte that is not ASCII"
+        );
+        let len = json.len();
+        let dst = self.spare(len + 1);
+        dst[..len].copy_from_slice(json);
+        dst[len] = b',';
+        self.pos += len + 1;
+        self.after_value();
+    }
+
     #[inline(always)]
     pub fn write_u64(&mut self, value: u64) {
         self.integer(false, value, *b",\0\0\0", 1);
@@ -283,13 +310,23 @@ impl<'a, F: JsonFormat> JsonWriter<'a, F> {
         self.after_key();
     }
 
+    /// Write a float as the key of the next value of an object, as the shortest decimal which
+    /// parses back to the same `f64`. `NaN` and the infinities are written as `"null"`.
+    pub fn write_key_f64(&mut self, key: f64) {
+        if key.is_finite() {
+            self.write_key_float(key);
+        } else {
+            self.write_key("null");
+        }
+    }
+
     /// A writer which carries on from where this one is, for the values of one array or object.
     ///
     /// A writer that is a local variable can have its position kept in a register, while one
     /// behind a reference has it read from and written to memory for every value. The position
     /// has to be given back with [`resume`](Self::resume).
     #[inline(always)]
-    pub(crate) fn nested(&mut self) -> JsonWriter<'_, F> {
+    pub(crate) fn nested(&mut self) -> JsonWriter<'_, F, B> {
         JsonWriter {
             buf: self.buf,
             pos: self.pos,
@@ -301,7 +338,7 @@ impl<'a, F: JsonFormat> JsonWriter<'a, F> {
     /// Like [`nested`](Self::nested), with a reference to where the position has to be put back.
     #[cfg(feature = "serde")]
     #[inline(always)]
-    pub(crate) fn split(&mut self) -> (JsonWriter<'_, F>, &mut usize) {
+    pub(crate) fn split(&mut self) -> (JsonWriter<'_, F, B>, &mut usize) {
         let nested = JsonWriter {
             buf: self.buf,
             pos: self.pos,
@@ -324,7 +361,6 @@ impl<'a, F: JsonFormat> JsonWriter<'a, F> {
     }
 
     /// Write a float as the key of the next value of an object, `key` has to be finite.
-    #[cfg(feature = "serde")]
     pub(crate) fn write_key_float<T: zmij::Float>(&mut self, key: T) {
         self.put(*b"\"", 1);
         self.float(key, true, b'"');
@@ -332,7 +368,7 @@ impl<'a, F: JsonFormat> JsonWriter<'a, F> {
         self.after_key();
     }
 
-    fn with_format(buf: &'a mut Vec<u8>, format: F) -> Self {
+    fn with_format(buf: &'a mut B, format: F) -> Self {
         let pos = buf.len();
         Self {
             buf,
@@ -456,6 +492,17 @@ impl<'a, F: JsonFormat> JsonWriter<'a, F> {
         const GROUP: u64 = 100_000_000;
         if negative {
             self.put(*b"-", 1);
+        }
+        if value < 10_000 {
+            let n = value as u32;
+            let digits = four_digits(n);
+            let len = 1 + usize::from(n >= 10) + usize::from(n >= 100) + usize::from(n >= 1_000);
+            let shift = (4 - len) * 8;
+            let ascii = (digits >> shift) + (ASCII_ZEROS as u32 >> shift);
+            // mutants-equivalent: `| with ^` the digits and the suffix share no bits
+            let bytes = u64::from(ascii) | (u64::from(u32::from_le_bytes(suffix)) << (len * 8));
+            self.put(bytes.to_le_bytes(), len + suffix_len);
+            return;
         }
         let suffix = u128::from(u32::from_le_bytes(suffix));
         let last = if value < GROUP {
@@ -596,6 +643,32 @@ impl JsonFormat for PrettyFormat {
     }
 }
 
+/// Where a [`JsonWriter`] writes: bytes which are all initialized, and which can be made longer.
+///
+/// `Vec<u8>` is one. Another lets the JSON be written where it is wanted, without a copy.
+pub trait JsonBuffer: std::ops::DerefMut<Target = [u8]> {
+    /// The least length the buffer is made when it first has to be longer.
+    const MIN_LEN: usize = 1024;
+
+    /// Make the buffer `len` bytes long with zeros in the bytes that are new. `len` is more than
+    /// its length. Panics or aborts if the memory cannot be allocated.
+    fn extend_zeroed(&mut self, len: usize);
+
+    /// Make the buffer `len` bytes long, which is no more than its length.
+    fn truncate(&mut self, len: usize);
+}
+
+impl JsonBuffer for Vec<u8> {
+    fn extend_zeroed(&mut self, len: usize) {
+        // mutants-timeout: `extend_zeroed with ()` `put` never finds room
+        self.resize(len, 0);
+    }
+
+    fn truncate(&mut self, len: usize) {
+        Vec::truncate(self, len);
+    }
+}
+
 mod sealed {
     pub trait Sealed {}
     impl Sealed for super::CompactFormat {}
@@ -646,7 +719,7 @@ const NEWLINE: [u8; 32] = *b"\n                               ";
 /// Returns the position after them.
 #[cold]
 #[inline(never)]
-fn newline_deep(buf: &mut Vec<u8>, pos: usize, len: usize) -> usize {
+fn newline_deep<B: JsonBuffer>(buf: &mut B, pos: usize, len: usize) -> usize {
     // mutants-timeout: `+ with *` the position is wrong, tests fail and one hangs
     let end = pos + len;
     // mutants-equivalent: `> with >=` grows a byte before it has to
@@ -662,11 +735,11 @@ fn newline_deep(buf: &mut Vec<u8>, pos: usize, len: usize) -> usize {
 /// Make `buf` at least `len` long.
 #[cold]
 #[inline(never)]
-fn grow(buf: &mut Vec<u8>, len: usize) {
+fn grow<B: JsonBuffer>(buf: &mut B, len: usize) {
     // mutants-equivalent: `* with +`, `* with /` only how fast the buffer grows
     // mutants-timeout: `grow with ()` `put` never finds room
-    let len = len.max(buf.len() * 2).max(1024);
-    buf.resize(len, 0);
+    let len = len.max(buf.len() * 2).max(B::MIN_LEN);
+    buf.extend_zeroed(len);
 }
 
 /// Copy `src` to `dst`, which is the same length, as far as the first chunk of it that has a byte
@@ -740,7 +813,7 @@ fn copy_unescaped(dst: &mut [u8], src: &[u8]) -> Option<usize> {
 ///
 /// Returns the position after the string, its closing quote and `end`.
 #[inline(never)]
-fn string_escaped(buf: &mut Vec<u8>, pos: usize, src: &[u8], start: usize, end: u8) -> usize {
+fn string_escaped<B: JsonBuffer>(buf: &mut B, pos: usize, src: &[u8], start: usize, end: u8) -> usize {
     // the most that eight bytes can be written as, each of them as a `\u` escape, with the
     // eight bytes each write covers
     // mutants-equivalent: `+ with *` more room than a chunk needs

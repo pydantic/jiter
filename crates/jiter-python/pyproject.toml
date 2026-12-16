@@ -41,4 +41,4 @@ module-name = "jiter"
 bindings = "pyo3"
 features = []
 editable-profile = "dev"
-pgo-command = "python bench.py jiter jiter-cache"
+pgo-command = "python bench.py --mode both jiter jiter-cache"

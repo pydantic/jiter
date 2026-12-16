@@ -22,7 +22,7 @@ for p in BENCHES_DIR.glob('*.json'):
     CASES[p.stem] = p.read_bytes()
 
 
-def run_bench(func, d: bytes, fast: bool):
+def run_bench(func, d, fast: bool):
     timer = timeit.Timer(
         'func(json_data)', setup='', globals={'func': func, 'json_data': d}
     )
@@ -74,36 +74,125 @@ PARSERS = {
 }
 
 
+def setup_orjson_dumps():
+    import orjson
+
+    return lambda value: orjson.dumps(value)
+
+
+def setup_jiter_dumps():
+    import jiter
+
+    return lambda value: jiter.to_json(value)
+
+
+def setup_ujson_dumps():
+    import ujson
+
+    return lambda value: ujson.dumps(value)
+
+
+def setup_msgspec_dumps():
+    import msgspec
+
+    return lambda value: msgspec.json.encode(value)
+
+
+def setup_json_dumps():
+    import json
+
+    return lambda value: json.dumps(value)
+
+
+def setup_json_compact_dumps():
+    import json
+
+    return lambda value: json.dumps(
+        value, ensure_ascii=False, separators=(',', ':')
+    ).encode()
+
+
+# `json` is `json.dumps` as it is called by default, which returns a `str` with spaces after the
+# separators and non-ASCII characters escaped. `json-compact` is asked for what the others give:
+# compact UTF-8 bytes.
+DUMPERS = {
+    'orjson': setup_orjson_dumps,
+    'jiter': setup_jiter_dumps,
+    'msgspec': setup_msgspec_dumps,
+    'ujson': setup_ujson_dumps,
+    'json': setup_json_dumps,
+    'json-compact': setup_json_compact_dumps,
+}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--case', default='all', choices=[*CASES.keys(), 'all'])
     parser.add_argument('--fast', action='store_true', default=False)
     parser.add_argument(
-        'parsers', nargs='*', default='all', choices=[*PARSERS.keys(), 'all']
+        '--mode',
+        default='loads',
+        choices=['loads', 'dumps', 'both'],
+        help='benchmark parsing, serialization or one after the other',
+    )
+    parser.add_argument(
+        'packages',
+        nargs='*',
+        default='all',
+        choices=sorted({*PARSERS.keys(), *DUMPERS.keys(), 'all'}),
     )
     args = parser.parse_args()
 
-    parsers = [*PARSERS.keys()] if 'all' in args.parsers else args.parsers
     cases = [*CASES.keys()] if args.case == 'all' else [args.case]
-    slowdowns: dict[str, list[float]] = {parser: [] for parser in parsers}
+    if args.mode != 'dumps':
+        run_mode('loads', PARSERS, args.packages, cases, args.fast)
+    if args.mode != 'loads':
+        run_mode('dumps', DUMPERS, args.packages, cases, args.fast)
+
+
+def run_mode(mode: str, setups: dict, selected, cases: list[str], fast: bool) -> None:
+    """Benchmark every case with each selected package which `setups` has and which is installed.
+
+    Args:
+        mode: `'loads'` to time parsing each case, `'dumps'` to time serializing what it parses to
+        setups: the functions which build the callable to time, by package name
+        selected: the package names asked for, or `'all'`
+        cases: the names of the cases to run
+        fast: run each callable once, without repeating it for an accurate time
+    """
+    funcs = {}
+    for name, setup in setups.items():
+        if 'all' in selected or name in selected:
+            try:
+                funcs[name] = setup()
+            except ImportError:
+                print(f'{name}: not installed, skipped')
+    if not funcs:
+        print(f'{mode}: none of the packages asked for can be run, skipped')
+        return
+    slowdowns: dict[str, list[float]] = {name: [] for name in funcs}
 
     for name in cases:
-        print(f'Case: {name}')
+        print(f'Case: {name} ({mode})')
 
         json_data = CASES[name]
         if isinstance(json_data, str):
             json_data = json_data.encode()
-        expected = json.dumps(json.loads(json_data))
+        value = json.loads(json_data)
+        expected = json.dumps(value)
         times = []
-        for parser in parsers:
-            func = PARSERS[parser]()
+        for package, func in funcs.items():
             try:
-                time = run_bench(func, json_data, args.fast)
-                valid = json.dumps(func(json_data)) == expected
+                if mode == 'loads':
+                    time = run_bench(func, json_data, fast)
+                    valid = json.dumps(func(json_data)) == expected
+                else:
+                    time = run_bench(func, value, fast)
+                    valid = json.dumps(json.loads(func(value))) == expected
             except Exception:  # noqa: BLE001
-                times.append((parser, None, False))
+                times.append((package, None, False))
                 continue
-            times.append((parser, time, valid))
+            times.append((package, time, valid))
 
         times.sort(key=lambda x: (not x[2], x[1] or math.inf))
         best = times[0][1]
