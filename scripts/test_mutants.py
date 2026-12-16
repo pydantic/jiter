@@ -184,6 +184,9 @@ def test_output_dir():
     assert mutants.output_dir(['-o', 'a', '--', '-o', 'd'], {}) == Path('a')
 
 
+SECOND = 1_000_000_000
+
+
 def test_result_stamp(tmp_path: Path):
     out = tmp_path / 'mutants.out'
     assert mutants.result_stamp(out) is None
@@ -191,10 +194,10 @@ def test_result_stamp(tmp_path: Path):
     assert mutants.result_stamp(out) is None
     lock = out / 'lock.json'
     lock.write_text('{}')
-    os.utime(lock, ns=(1000, 1000))
-    assert mutants.result_stamp(out) == 1000
-    os.utime(lock, ns=(2000, 2000))
-    assert mutants.result_stamp(out) == 2000
+    os.utime(lock, ns=(SECOND, SECOND))
+    assert mutants.result_stamp(out) == SECOND
+    os.utime(lock, ns=(2 * SECOND, 2 * SECOND))
+    assert mutants.result_stamp(out) == 2 * SECOND
 
 
 def test_is_listing():
