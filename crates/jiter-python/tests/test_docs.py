@@ -13,7 +13,11 @@ DOCS = Path(__file__).parents[3] / 'docs'
 
 
 @pytest.mark.parametrize('example', list(find_examples(DOCS)), ids=str)
-def test_docs_examples(example: CodeExample, eval_example: EvalExample):
+def test_docs_examples(
+    example: CodeExample, eval_example: EvalExample, monkeypatch: pytest.MonkeyPatch
+):
+    # ruff takes modules in the working directory, such as `jiter.pyi`, as first-party
+    monkeypatch.chdir(DOCS.parent)
     eval_example.set_config(quotes='single', line_length=120, target_version='py311')
     eval_example.lint_ruff(example)
     if example.prefix_settings().get('test', '').startswith('skip'):
