@@ -208,8 +208,8 @@ The survivors and the timeouts that no comment accounts for are listed in the jo
 `mutants.out/` is uploaded as an artifact. The job fails when there are any. It is not required
 to merge.
 
-That job tests every mutant in the pull request's diff, so on a large pull request it takes a
-long time to report on a new commit. Before pushing, run `make mutants-commits` for the commits
+That job goes over the whole of the pull request's diff each time, so on a large pull request it
+takes a long time to report on a new commit. Before pushing, run `make mutants-commits` for the commits
 that are not pushed yet, which tests only the mutants on the lines they change:
 
 ```bash
