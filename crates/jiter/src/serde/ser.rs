@@ -40,8 +40,15 @@ pub fn to_vec<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Error> {
 
 /// Serialize `value` as compact JSON, see [`to_vec`].
 pub fn to_string<T: Serialize + ?Sized>(value: &T) -> Result<String, Error> {
-    let json = to_vec(value)?;
-    String::from_utf8(json).map_err(|_| Error::Message("serialized JSON is not UTF-8".to_owned()))
+    to_vec(value).map(into_string)
+}
+
+/// The JSON written by a [`JsonWriter`] as a `String`, without checking that it is UTF-8.
+fn into_string(json: Vec<u8>) -> String {
+    debug_assert!(std::str::from_utf8(&json).is_ok());
+    // SAFETY: a `JsonWriter` writes ASCII of its own and bytes copied from a `&str`, each `&str`
+    // whole or as the escapes of its characters, so what it writes into an empty `Vec` is UTF-8
+    unsafe { String::from_utf8_unchecked(json) }
 }
 
 /// Serialize `value` as compact JSON onto the end of `buf`, see [`to_vec`].
