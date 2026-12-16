@@ -7,7 +7,9 @@
 //! * the nativejson-benchmark documents, serialized from typed structs (`ser_twitter_struct_*`)
 //!   and from a parsed [`JsonValue`] (`ser_twitter_value_*`), each into a fresh `Vec`
 //! * `ser_micro_*`: synthetic payloads which each stress one part of a serializer, written into a
-//!   buffer that is reused between iterations so that allocation doesn't hide the part under test
+//!   buffer that is reused between iterations so that allocation doesn't hide the part under test,
+//!   apart from `ser_micro_strings_huge`, which is written into a fresh `Vec` because making the
+//!   buffer longer is the part under test
 mod documents;
 mod payloads;
 

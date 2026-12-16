@@ -674,6 +674,9 @@ pub trait JsonBuffer: std::ops::DerefMut<Target = [u8]> {
     /// New bytes are zeroed and then written, and a step that fits in the cache is written while
     /// it is still there. With a limit [`extend_zeroed`](Self::extend_zeroed) is called for each
     /// step, so it has to allocate ahead of the length it is given, as `Vec::resize` does.
+    ///
+    /// It has to be at least 1, a writer of strings to a buffer with a step of 0 does not
+    /// compile.
     const MAX_STEP: usize = usize::MAX;
 
     /// Make the buffer `len` bytes long with zeros in the bytes that are new. `len` is more than
@@ -878,6 +881,7 @@ fn copy_unescaped(dst: &mut [u8], src: &[u8]) -> Option<usize> {
 #[cold]
 #[inline(never)]
 fn string_long<B: JsonBuffer>(buf: &mut B, pos: usize, src: &[u8], end: u8) -> usize {
+    const { assert!(B::MAX_STEP > 0, "`JsonBuffer::MAX_STEP` has to be at least 1") };
     let mut copied = 0;
     for piece in src.chunks(B::MAX_STEP) {
         let start = pos + 1 + copied;
