@@ -685,6 +685,10 @@ def test_to_json_dict_resized_by_another_thread():
 @pytest.mark.skipif(
     sys.platform == 'emscripten', reason='threads not supported on pyodide'
 )
+@pytest.mark.skipif(
+    sys.implementation.name != 'cpython',
+    reason='the resizing thread does not stop on GraalPy, whatever the main thread does',
+)
 def test_to_json_list_resized_by_another_thread():
     value: list[int] = []
     stop = threading.Event()
