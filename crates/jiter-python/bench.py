@@ -167,6 +167,9 @@ def run_mode(mode: str, setups: dict, selected, cases: list[str], fast: bool) ->
                 funcs[name] = setup()
             except ImportError:
                 print(f'{name}: not installed, skipped')
+    if not funcs:
+        print(f'{mode}: none of the packages asked for can be run, skipped')
+        return
     slowdowns: dict[str, list[float]] = {name: [] for name in funcs}
 
     for name in cases:
