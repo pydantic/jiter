@@ -711,10 +711,36 @@ fn raw_ascii() {
     assert_eq!(pretty, "{\n  \"a\": \"x\"\n}");
 }
 
+/// A byte that is not ASCII is found wherever it is: in a value shorter than a chunk of eight
+/// bytes, in the first chunk, in one in the middle and in the bytes after the last.
 #[test]
-#[should_panic(expected = "not ASCII")]
 fn raw_ascii_not_ascii() {
-    write(|w| w.write_raw_ascii("\"é\"".as_bytes()));
+    for len in [1, 4, 7, 8, 9, 15, 16, 17, 31, 40] {
+        for at in 0..len {
+            let mut json = vec![b'1'; len];
+            json[at] = 0x80;
+            let caught = std::panic::catch_unwind(|| write(|w| w.write_raw_ascii(&json)));
+            let message = *caught.unwrap_err().downcast::<&str>().unwrap();
+            assert_eq!(
+                message, "`write_raw_ascii` was given a byte that is not ASCII",
+                "{len} {at}"
+            );
+        }
+        let json = vec![b'1'; len];
+        assert_eq!(write(|w| w.write_raw_ascii(&json)), "1".repeat(len));
+    }
+    // and however many there are: none hides another
+    for json in [
+        vec![0x80; 2],
+        vec![0x80; 7],
+        vec![0x80; 16],
+        [vec![0x80; 16], vec![b'1'; 8]].concat(),
+        [vec![0x80; 16], vec![b'1'; 3]].concat(),
+        [vec![b'1'; 8], vec![0x80; 16], vec![b'1'; 9]].concat(),
+    ] {
+        let caught = std::panic::catch_unwind(|| write(|w| w.write_raw_ascii(&json)));
+        assert!(caught.is_err(), "{json:?}");
+    }
 }
 
 #[test]

@@ -69,13 +69,13 @@ impl JsonBuffer for BytesBuffer<'_> {
     const MIN_LEN: usize = 256;
 
     fn extend_zeroed(&mut self, len: usize) {
-        let size = isize::try_from(len).expect("a buffer longer than `isize::MAX`");
+        let Ok(size) = isize::try_from(len) else {
+            AllocationError::unwind(PyMemoryError::new_err(()));
+        };
         // SAFETY: the writer is live, and no reference to its data is held across the call
         let resized = unsafe { PyBytesWriter_Resize(self.writer.as_ptr(), size) };
         if resized < 0 {
-            // a `JsonWriter` has nowhere to return an error to
-            let error = PyErr::take(self.py).unwrap_or_else(|| PyMemoryError::new_err(()));
-            panic!("cannot allocate {len} bytes for JSON: {error}");
+            AllocationError::unwind(PyErr::take(self.py).unwrap_or_else(|| PyMemoryError::new_err(())));
         }
         // SAFETY: the data is `len` bytes long, of which those after `self.len` are not
         // initialized until they are zeroed here
@@ -90,6 +90,18 @@ impl JsonBuffer for BytesBuffer<'_> {
     fn truncate(&mut self, len: usize) {
         debug_assert!(len <= self.len);
         self.len = len;
+    }
+}
+
+/// What a [`BytesBuffer`] unwinds with when it cannot be made longer: the error Python raised,
+/// which is `MemoryError`. A `JsonWriter` has nowhere to return an error to, so whoever made the
+/// buffer has to catch this.
+pub struct AllocationError(pub PyErr);
+
+impl AllocationError {
+    fn unwind(error: PyErr) -> ! {
+        // not a panic, so the panic hook does not report it
+        std::panic::resume_unwind(Box::new(Self(error)))
     }
 }
 

@@ -499,6 +499,7 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
             let len = 1 + usize::from(n >= 10) + usize::from(n >= 100) + usize::from(n >= 1_000);
             let shift = (4 - len) * 8;
             let ascii = (digits >> shift) + (ASCII_ZEROS as u32 >> shift);
+            // mutants-equivalent: `| with ^` the digits and the suffix share no bits
             let bytes = u64::from(ascii) | (u64::from(u32::from_le_bytes(suffix)) << (len * 8));
             self.put(bytes.to_le_bytes(), len + suffix_len);
             return;
@@ -659,6 +660,7 @@ pub trait JsonBuffer: std::ops::DerefMut<Target = [u8]> {
 
 impl JsonBuffer for Vec<u8> {
     fn extend_zeroed(&mut self, len: usize) {
+        // mutants-timeout: `extend_zeroed with ()` `put` never finds room
         self.resize(len, 0);
     }
 

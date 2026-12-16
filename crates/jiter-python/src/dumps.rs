@@ -12,7 +12,7 @@ use pyo3::types::{
 
 use jiter::{JsonFormat, JsonWriter, LosslessFloat};
 
-use crate::bytes_buffer::BytesBuffer;
+use crate::bytes_buffer::{AllocationError, BytesBuffer};
 
 /// A writer of JSON to the `bytes` object that `to_json` returns.
 type Writer<'a, 'py, F> = JsonWriter<'a, F, BytesBuffer<'py>>;
@@ -48,14 +48,32 @@ pub fn to_json<'py>(
             .try_reserve_exact(indent)
             .map_err(|_| PyMemoryError::new_err(format!("cannot allocate an indent of {indent} spaces")))?;
         let mut writer = JsonWriter::pretty(&mut buf, indent);
-        state.write(value, &mut writer)?;
+        write_all(&mut state, value, &mut writer)?;
         writer.finish();
     } else {
         let mut writer = JsonWriter::new(&mut buf);
-        state.write(value, &mut writer)?;
+        write_all(&mut state, value, &mut writer)?;
         writer.finish();
     }
     buf.finish()
+}
+
+/// Write `value`, with the error that Python raised if the `bytes` could not be made longer. A
+/// `JsonWriter` has nowhere to return that to, so [`BytesBuffer`] unwinds with it.
+fn write_all<'py, F: JsonFormat>(
+    state: &mut State<'_, 'py>,
+    value: &Bound<'py, PyAny>,
+    writer: &mut Writer<'_, '_, F>,
+) -> Result<(), PyErr> {
+    // nothing of the state or the writer is used again if this unwinds
+    let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| state.write(value, writer)));
+    match written {
+        Ok(result) => result,
+        Err(payload) => match payload.downcast::<AllocationError>() {
+            Ok(error) => Err(error.0),
+            Err(payload) => std::panic::resume_unwind(payload),
+        },
+    }
 }
 
 struct State<'a, 'py> {
@@ -77,6 +95,9 @@ struct Field<'py> {
     name: Bound<'py, PyString>,
     /// The name as it is written for a key, read from `name` once.
     key: Box<str>,
+    /// Whether `getattr` would give what the instance's `__dict__` holds for the name, which is
+    /// quicker to read.
+    in_dict: bool,
 }
 
 #[derive(Clone)]
@@ -84,7 +105,7 @@ enum Kind<'py> {
     Dataclass {
         /// The fields that `dataclasses.fields` gives.
         fields: Rc<[Field<'py>]>,
-        /// Whether instances have a `__dict__`, which one with `__slots__` does not.
+        /// Whether any field is read from the instance's `__dict__`.
         has_dict: bool,
     },
     Enum,
@@ -289,17 +310,19 @@ impl<'py> State<'_, 'py> {
         let class = value.get_type();
         let kind = if let Some(fields) = class.getattr_opt(pyo3::intern!(py, "__dataclass_fields__"))? {
             let marker = field_marker(py)?;
+            let has_dict = value.hasattr(pyo3::intern!(py, "__dict__"))? && usual_getattribute(&class)?;
             let mut names = Vec::new();
             for (name, field) in fields.cast_into::<PyDict>()? {
                 if field.getattr(pyo3::intern!(py, "_field_type"))?.is(marker) {
                     let name = name.cast_into::<PyString>()?;
                     let key = name.to_str()?.into();
-                    names.push(Field { name, key });
+                    let in_dict = has_dict && !data_descriptor(&class, &name)?;
+                    names.push(Field { name, key, in_dict });
                 }
             }
             Kind::Dataclass {
+                has_dict: names.iter().any(|field| field.in_dict),
                 fields: Rc::from(names),
-                has_dict: value.hasattr(pyo3::intern!(py, "__dict__"))?,
             }
         } else if value.is_instance(enum_type(py)?)? {
             Kind::Enum
@@ -319,8 +342,7 @@ impl<'py> State<'_, 'py> {
     ///
     /// * `value` - the instance
     /// * `fields` - the names of its fields
-    /// * `has_dict` - whether to look for a field in the instance's `__dict__` first, which is
-    ///   quicker than finding it through the class
+    /// * `has_dict` - whether any field is read from the instance's `__dict__`
     /// * `writer` - where to write it
     fn write_dataclass<F: JsonFormat>(
         &mut self,
@@ -341,8 +363,8 @@ impl<'py> State<'_, 'py> {
         for field in fields {
             writer.write_key(&field.key);
             let in_dict = match &dict {
-                Some(dict) => dict.get_item(&field.name)?,
-                None => None,
+                Some(dict) if field.in_dict => dict.get_item(&field.name)?,
+                _ => None,
             };
             match in_dict {
                 Some(in_dict) => self.write(&in_dict, writer)?,
@@ -607,7 +629,7 @@ fn subclass_text(value: &Bound<'_, PyAny>) -> Result<Option<Text>, PyErr> {
     };
     if date {
         text.date(
-            u32::from(value.getattr(pyo3::intern!(py, "year"))?.extract::<u16>()?),
+            value.getattr(pyo3::intern!(py, "year"))?.extract::<u32>()?,
             value.getattr(pyo3::intern!(py, "month"))?.extract()?,
             value.getattr(pyo3::intern!(py, "day"))?.extract()?,
         );
@@ -639,9 +661,8 @@ struct Text {
 }
 
 impl Text {
-    /// More than the longest there is: a `datetime` of a subclass, whose year can have five
-    /// digits and whose other parts three, with ten digits of microseconds and an offset of six
-    /// digits of hours.
+    /// More than the longest there is: a `datetime` of a subclass, whose year and microseconds
+    /// can have ten digits and whose other parts three, with an offset of six digits of hours.
     const CAPACITY: usize = 64;
 
     #[inline]
@@ -831,6 +852,32 @@ impl Text {
 #[inline]
 fn pair(number: u32) -> [u8; 2] {
     [b'0' + (number / 10 % 10) as u8, b'0' + (number % 10) as u8]
+}
+
+/// Whether `class` reads attributes as `object` does, so that an attribute which is not a data
+/// descriptor comes from the instance's `__dict__`.
+fn usual_getattribute(class: &Bound<'_, PyType>) -> Result<bool, PyErr> {
+    let py = class.py();
+    let name = pyo3::intern!(py, "__getattribute__");
+    let usual = py.get_type::<PyAny>().getattr(name)?;
+    Ok(class.getattr(name)?.is(&usual))
+}
+
+/// Whether `class` or a base of it has a data descriptor called `name`, such as a property or a
+/// slot, which `getattr` on an instance calls in preference to the instance's `__dict__`.
+fn data_descriptor(class: &Bound<'_, PyType>, name: &Bound<'_, PyString>) -> Result<bool, PyErr> {
+    let py = class.py();
+    for base in class.mro() {
+        let found = base
+            .getattr(pyo3::intern!(py, "__dict__"))?
+            .call_method1(pyo3::intern!(py, "get"), (name, py.NotImplemented()))?;
+        if !found.is(py.NotImplemented()) {
+            let kind = found.get_type();
+            // the first one found is the one `getattr` uses
+            return Ok(kind.hasattr(pyo3::intern!(py, "__set__"))? || kind.hasattr(pyo3::intern!(py, "__delete__"))?);
+        }
+    }
+    Ok(false)
 }
 
 /// The value of an enum member. `value` is a property which returns `_value_`, where it is kept.

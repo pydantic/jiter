@@ -847,6 +847,12 @@ class Midnight(datetime):
     pass
 
 
+class FarFuture(datetime):
+    @property
+    def year(self) -> int:  # type: ignore[override]
+        return 70_000
+
+
 class HugeOffset(tzinfo):
     def __init__(self, offset: timedelta):
         self.offset = offset
@@ -893,6 +899,8 @@ class HugeOffset(tzinfo):
         (datetime(2024, 1, 2, tzinfo=NoOffset()), b'"2024-01-02T00:00:00"'),
         (datetime(1, 1, 1), b'"0001-01-01T00:00:00"'),  # noqa: DTZ001
         (Midnight(2024, 1, 2), b'"2024-01-02T00:00:00"'),
+        # a subclass can give a year that `datetime` does not hold
+        (FarFuture(2024, 1, 2), b'"70000-01-02T00:00:00"'),
         (date(2024, 12, 31), b'"2024-12-31"'),
         (date(1, 2, 3), b'"0001-02-03"'),
         (time(23, 59), b'"23:59:00"'),
@@ -997,6 +1005,62 @@ def test_to_json_dataclass():
     rows = Rows()
     rows.append(1)
     assert jiter.to_json(rows) == b'{"name":"rows"}'
+
+
+class Doubled:
+    """A descriptor that keeps what it is given in the instance's `__dict__` under its own name."""
+
+    def __set_name__(self, owner: type, name: str):
+        self.name = name
+
+    def __get__(self, instance: Any, owner: type) -> Any:
+        return self if instance is None else instance.__dict__[self.name] * 2
+
+    def __set__(self, instance: Any, value: int):
+        instance.__dict__[self.name] = value
+
+
+def test_to_json_dataclass_fields_as_getattr_gives_them():
+    @dataclass
+    class WithDescriptor:
+        a: int
+        b: int = Doubled()  # type: ignore[assignment]
+
+    value = WithDescriptor(1, 2)
+    assert value.__dict__ == {'a': 1, 'b': 2}
+    assert jiter.to_json([value, value]) == b'[{"a":1,"b":4},{"a":1,"b":4}]'
+
+    @dataclass
+    class WithProperty:
+        a: int
+
+        @property
+        def b(self) -> int:
+            return self.a + 1
+
+    # not a field, and a property that a subclass's field of the same name does not hide
+    assert jiter.to_json(WithProperty(1)) == b'{"a":1}'
+
+    @dataclass
+    class Upper:
+        a: str
+        b: str
+
+        def __getattribute__(self, name: str) -> Any:
+            found = super().__getattribute__(name)
+            return found.upper() if name == 'a' else found
+
+    assert jiter.to_json(Upper('x', 'y')) == b'{"a":"X","b":"y"}'
+
+    @dataclass
+    class Shadowed:
+        a: int = 1
+
+    # a class attribute that is not a descriptor is hidden by the instance's
+    value = Shadowed(2)
+    assert jiter.to_json(value) == b'{"a":2}'
+    del value.__dict__['a']
+    assert jiter.to_json(value) == b'{"a":1}'
 
 
 def test_to_json_dataclass_class_not_instance():
