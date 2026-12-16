@@ -27,9 +27,6 @@ comment a mutant that hangs the tests, see `scripts/mutants_equivalent.py`.
           that was caught although a `mutants-equivalent` comment names it is listed. The
           default without --diff.
 
-cargo-mutants' own annotations are switched off, since it would warn about the mutants that a
-comment accounts for. In GitHub Actions the mutants that are left get a warning each instead.
-
 The exit status is 3 if a mutant that no comment accounts for timed out, otherwise 2 if one
 survived, and those are listed in `unexplained-timeout.txt` and `unexplained.txt`.
 """
@@ -93,9 +90,7 @@ def main(argv: list[str], env: Mapping[str, str]) -> int:
     out = output_dir(args, env) / 'mutants.out'
     before = result_stamp(out)
     status = subprocess.run(
-        ['cargo', 'mutants', '--annotations=none', *args],
-        env=child_env,
-        check=False,
+        ['cargo', 'mutants', *args], env=child_env, check=False
     ).returncode
     # 2 is a mutant that survived and 3 one that timed out; anything else is not a result
     if is_listing(args) or status not in (0, 2, 3):
@@ -103,7 +98,7 @@ def main(argv: list[str], env: Mapping[str, str]) -> int:
     if result_stamp(out) in (None, before):
         print('no mutants were run')
         return status
-    return mutants_equivalent.judge_run(out, env.get('GITHUB_ACTIONS') == 'true')
+    return mutants_equivalent.judge_run(out)
 
 
 class UsageError(Exception):

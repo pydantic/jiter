@@ -25,9 +25,6 @@ Reads `missed.txt`, `caught.txt` and `timeout.txt` from MUTANTS_OUT, writes the 
 timeouts that no comment accounts for to `unexplained.txt` and `unexplained-timeout.txt` there,
 and prints a summary. Paths in those files are relative to the current directory.
 
-In GitHub Actions, where `GITHUB_ACTIONS` is `true`, it also prints a workflow command for each
-of those mutants, which GitHub shows as a warning on the line of the pull request's diff.
-
 The exit status is the one cargo-mutants would give without the mutants that are accounted for:
 3 if a timeout is left, otherwise 2 if a survivor is left, otherwise 0. A comment or a result
 file that cannot be read exits with 1.
@@ -35,7 +32,6 @@ file that cannot be read exits with 1.
 
 from __future__ import annotations
 
-import os
 import re
 import sys
 from dataclasses import dataclass
@@ -50,16 +46,15 @@ def main(argv: list[str]) -> int:
     if len(argv) != 2:
         print(__doc__, file=sys.stderr)
         return 1
-    return judge_run(Path(argv[1]), os.environ.get('GITHUB_ACTIONS') == 'true')
+    return judge_run(Path(argv[1]))
 
 
-def judge_run(out_dir: Path, annotate: bool = False) -> int:
+def judge_run(out_dir: Path) -> int:
     """Write the mutants of a run that no comment accounts for to `unexplained.txt` and
     `unexplained-timeout.txt`, and print a summary.
 
     Args:
         out_dir: the `mutants.out` directory of the run.
-        annotate: whether to print a GitHub Actions warning for each of those mutants.
 
     Returns:
         The exit status the run has without the mutants that are accounted for.
@@ -99,9 +94,6 @@ def judge_run(out_dir: Path, annotate: bool = False) -> int:
             f'{count(stale, "mutant")} caught that a `{EQUIVALENT}` comment says cannot be:'
         )
         print(listing(stale), end='')
-    if annotate:
-        print(annotations(survivors.unexplained, 'Missed mutant'), end='')
-        print(annotations(hangs.unexplained, 'Mutant timed out'), end='')
     if survivors.unexplained:
         print(f'{count(survivors.unexplained, "survivor")} not accounted for:')
         print(listing(survivors.unexplained), end='')
@@ -273,31 +265,6 @@ def marker_names(
 
 def listing(mutants: list[Mutant], indent: str = '  ') -> str:
     return ''.join(f'{indent}{mutant}\n' for mutant in mutants)
-
-
-def annotations(mutants: list[Mutant], title: str) -> str:
-    """A GitHub Actions workflow command for each mutant, which puts a warning on its line.
-
-    Args:
-        mutants: the mutants to warn about.
-        title: the heading of each warning.
-    """
-    return ''.join(
-        f'::warning file={escape_property(mutant.path)},line={mutant.line},'
-        f'col={mutant.column},title={escape_property(title)}'
-        f'::{escape_data(mutant.description)}\n'
-        for mutant in mutants
-    )
-
-
-def escape_data(text: str) -> str:
-    """Escape the message of a workflow command."""
-    return text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-
-
-def escape_property(text: str) -> str:
-    """Escape a property of a workflow command, which `:` and `,` would end."""
-    return escape_data(text).replace(':', '%3A').replace(',', '%2C')
 
 
 def count(items: list[Mutant], noun: str) -> str:

@@ -204,11 +204,9 @@ write one. Two things are there for that:
   it a Python object to return from a function whose type is a `Bound`.
 
 CI runs `make mutants-diff` on every pull request against its base branch, in the `mutants` job.
-The survivors and the timeouts that no comment accounts for are listed in the job's summary and
-shown as warnings on their lines of the pull request's diff, and `mutants.out/` is uploaded as an
-artifact. The warnings are printed by `scripts/mutants_equivalent.py`, and cargo-mutants' own are
-switched off, since it would also warn about the mutants that a comment accounts for. The job
-fails when there are any. It is not required to merge.
+The survivors and the timeouts that no comment accounts for are listed in the job's summary, and
+`mutants.out/` is uploaded as an artifact. The job fails when there are any. It is not required
+to merge.
 
 That job tests every mutant in the pull request's diff, so on a large pull request it takes a
 long time to report on a new commit. Before pushing, run `make mutants-commits` for the commits
