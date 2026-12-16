@@ -1,8 +1,8 @@
 # jiter
 
-[![CI](https://github.com/pydantic/jiter/workflows/CI/badge.svg?event=push)](https://github.com/pydantic/jiter/actions?query=event%3Apush+branch%3Amain+workflow%3ACI)
-[![pypi](https://img.shields.io/pypi/v/jiter.svg)](https://pypi.python.org/pypi/jiter)
-[![versions](https://img.shields.io/pypi/pyversions/jiter.svg)](https://github.com/pydantic/jiter)
+[![CI](https://github.com/pydantic/jiter/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/pydantic/jiter/actions/workflows/ci.yml?query=branch%3Amain)
+[![PyPI](https://img.shields.io/pypi/v/jiter.svg)](https://pypi.org/project/jiter/)
+[![Python versions](https://img.shields.io/pypi/pyversions/jiter.svg)](https://pypi.org/project/jiter/)
 [![license](https://img.shields.io/github/license/pydantic/jiter.svg)](https://github.com/pydantic/jiter/blob/main/LICENSE)
 
 This is a standalone version of the JSON parser used in `pydantic-core`. The recommendation is to only use this package directly if you do not use `pydantic`.

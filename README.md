@@ -1,8 +1,11 @@
 # jiter
 
-[![CI](https://github.com/pydantic/jiter/actions/workflows/ci.yml/badge.svg?event=push)](https://github.com/pydantic/jiter/actions/workflows/ci.yml?query=branch%3Amain)
-[![Crates.io](https://img.shields.io/crates/v/jiter?color=green)](https://crates.io/crates/jiter)
-[![CodSpeed Badge](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json)](https://codspeed.io/pydantic/jiter)
+[![CI](https://github.com/pydantic/jiter/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/pydantic/jiter/actions/workflows/ci.yml?query=branch%3Amain)
+[![crates.io](https://img.shields.io/crates/v/jiter.svg)](https://crates.io/crates/jiter)
+[![PyPI](https://img.shields.io/pypi/v/jiter.svg)](https://pypi.org/project/jiter/)
+[![Python versions](https://img.shields.io/pypi/pyversions/jiter.svg)](https://pypi.org/project/jiter/)
+[![license](https://img.shields.io/github/license/pydantic/jiter.svg)](https://github.com/pydantic/jiter/blob/main/LICENSE)
+[![CodSpeed](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json)](https://codspeed.io/pydantic/jiter)
 
 Fast iterable JSON parser.
 
