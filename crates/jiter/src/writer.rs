@@ -618,9 +618,18 @@ mod sealed {
 fn short_decimal(value: f64) -> Option<u64> {
     // mutants-equivalent: `with None` the general algorithm writes the same digits
     let size = value.abs();
-    // mutants-equivalent: `* with +`, `* with /`, `+ with *`, `+ with -` another number either fails
-    // the test below or is the same decimal
-    let scaled = (size * DECIMAL_SCALE as f64 + 0.5) as u64;
+    // mutants-equivalent: `* with +`, `* with /` another number either fails the tests below or is
+    // the same decimal
+    let product = size * DECIMAL_SCALE as f64;
+    // mutants-equivalent: `+ with *`, `+ with -` as for `product`
+    let scaled = (product + 0.5) as u64;
+    // a float with more digits is almost never this close to a whole number, and most floats that
+    // are not short decimals are turned away here, for less than the division costs
+    // mutants-equivalent: `- with +`, `- with /`, `> with ==`, `> with <`, `> with >=`, `* with +`,
+    // `* with /` the division makes the same test, and the general algorithm writes the same digits
+    if (product - scaled as f64).abs() > product * ROUNDING {
+        return None;
+    }
     // the division is exact arithmetic rounded once, as parsing the decimal is
     // mutants-equivalent: `/ with %`, `/ with *` gives a whole number, which `size` is not
     let exact = scaled as f64 / DECIMAL_SCALE as f64 == size;
@@ -810,6 +819,11 @@ fn eight_digits(n: u32) -> u64 {
 const ASCII_ZEROS: u64 = ONES * b'0' as u64;
 
 const DECIMAL_SCALE: u64 = 100_000_000;
+
+/// How far `value * 10^8` can be from a whole number when `value` is a short decimal, as a
+/// fraction of it: the rounding of the decimal to a float and of the product, with room to spare.
+// mutants-equivalent: `* with +`, `* with /` only how many floats `short_decimal` turns away early
+const ROUNDING: f64 = 4.0 * f64::EPSILON;
 
 /// The most that [`JsonWriter::decimal`] writes: a sign, seven digits, a point, eight digits and
 /// a comma.
