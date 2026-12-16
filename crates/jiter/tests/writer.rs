@@ -739,7 +739,12 @@ fn raw_ascii_not_ascii() {
         [vec![b'1'; 8], vec![0x80; 16], vec![b'1'; 9]].concat(),
     ] {
         let caught = std::panic::catch_unwind(|| write(|w| w.write_raw_ascii(&json)));
-        assert!(caught.is_err(), "{json:?}");
+        // by the writer, and not when what it wrote turns out not to be UTF-8
+        let message = *caught.unwrap_err().downcast::<&str>().unwrap();
+        assert_eq!(
+            message, "`write_raw_ascii` was given a byte that is not ASCII",
+            "{json:?}"
+        );
     }
 }
 
