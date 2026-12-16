@@ -124,6 +124,7 @@ jobs:
         env:
           RUST_BACKTRACE: 1
 
+      # codecov.yml has the number of these uploads in a run, `after_n_builds`
       - uses: codecov/codecov-action@57e3a136b779b570ffcdbf80b3bdc90e7fab3de2 # v6.0.0
         with:
           env_vars: RUNS_ON,RUST_VERSION
@@ -186,6 +187,7 @@ jobs:
           source <(cargo llvm-cov show-env --export-prefix)
           cargo llvm-cov report --codecov --output-path codecov.json
 
+      # codecov.yml has the number of these uploads in a run, `after_n_builds`
       - uses: codecov/codecov-action@57e3a136b779b570ffcdbf80b3bdc90e7fab3de2 # v6.0.0
         with:
           files: codecov.json
