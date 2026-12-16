@@ -10,7 +10,7 @@ use smallvec::SmallVec;
 
 use crate::errors::{DEFAULT_RECURSION_LIMIT, JsonError, json_err, json_error};
 use crate::number_decoder::{AbstractNumberDecoder, NumberAny, NumberRange};
-use crate::parse::{Parser, Peek};
+use crate::parse::{Parser, Peek, looks_indented};
 use crate::py_lossless_float::{FloatMode, get_decimal_type};
 use crate::py_string_cache::{
     StringCacheAll, StringCacheGuard, StringCacheKeys, StringCacheMode, StringMaybeCache, StringNoCache,
@@ -49,12 +49,21 @@ impl PythonParse {
     pub fn python_parse<'py>(&self, py: Python<'py>, json_data: &[u8]) -> Result<Bound<'py, PyAny>, JsonError> {
         macro_rules! ppp {
             ($string_cache:ident, $key_check:ident, $parse_number:ident) => {
-                PythonParser::<$string_cache, $key_check, $parse_number>::parse(
-                    py,
-                    json_data,
-                    self.allow_inf_nan,
-                    self.partial_mode,
-                )
+                if looks_indented(json_data) {
+                    PythonParser::<$string_cache, $key_check, $parse_number, true>::parse(
+                        py,
+                        json_data,
+                        self.allow_inf_nan,
+                        self.partial_mode,
+                    )
+                } else {
+                    PythonParser::<$string_cache, $key_check, $parse_number, false>::parse(
+                        py,
+                        json_data,
+                        self.allow_inf_nan,
+                        self.partial_mode,
+                    )
+                }
             };
         }
         macro_rules! ppp_group {
@@ -83,11 +92,11 @@ pub fn map_json_error(json_data: &[u8], json_error: &JsonError) -> PyErr {
     PyValueError::new_err(json_error.description(json_data))
 }
 
-struct PythonParser<'j, StringCache, KeyCheck, ParseNumber> {
+struct PythonParser<'j, StringCache, KeyCheck, ParseNumber, const INDENTED: bool> {
     _string_cache: PhantomData<StringCache>,
     _key_check: PhantomData<KeyCheck>,
     _parse_number: PhantomData<ParseNumber>,
-    parser: Parser<'j>,
+    parser: Parser<'j, INDENTED>,
     tape: Tape,
     string_cache: StringCacheGuard,
     recursion_limit: u8,
@@ -96,8 +105,8 @@ struct PythonParser<'j, StringCache, KeyCheck, ParseNumber> {
     partial_eof: bool,
 }
 
-impl<StringCache: StringMaybeCache, KeyCheck: MaybeKeyCheck, ParseNumber: MaybeParseNumber>
-    PythonParser<'_, StringCache, KeyCheck, ParseNumber>
+impl<StringCache: StringMaybeCache, KeyCheck: MaybeKeyCheck, ParseNumber: MaybeParseNumber, const INDENTED: bool>
+    PythonParser<'_, StringCache, KeyCheck, ParseNumber, INDENTED>
 {
     fn parse<'py>(
         py: Python<'py>,
@@ -105,11 +114,11 @@ impl<StringCache: StringMaybeCache, KeyCheck: MaybeKeyCheck, ParseNumber: MaybeP
         allow_inf_nan: bool,
         partial_mode: PartialMode,
     ) -> Result<Bound<'py, PyAny>, JsonError> {
-        let mut slf = PythonParser {
+        let mut slf = PythonParser::<StringCache, KeyCheck, ParseNumber, INDENTED> {
             _string_cache: PhantomData::<StringCache>,
             _key_check: PhantomData::<KeyCheck>,
             _parse_number: PhantomData::<ParseNumber>,
-            parser: Parser::new(json_data),
+            parser: Parser::<INDENTED>::new(json_data),
             tape: Tape::default(),
             string_cache: StringCacheGuard::default(),
             recursion_limit: DEFAULT_RECURSION_LIMIT,
@@ -297,9 +306,9 @@ impl MaybeKeyCheck for DuplicateKeyCheck {
 }
 
 trait MaybeParseNumber {
-    fn parse_number<'py>(
+    fn parse_number<'py, const INDENTED: bool>(
         py: Python<'py>,
-        parser: &mut Parser,
+        parser: &mut Parser<'_, INDENTED>,
         peek: Peek,
         allow_inf_nan: bool,
     ) -> Result<Bound<'py, PyAny>, JsonError>;
@@ -308,9 +317,9 @@ trait MaybeParseNumber {
 struct ParseNumberLossy;
 
 impl MaybeParseNumber for ParseNumberLossy {
-    fn parse_number<'py>(
+    fn parse_number<'py, const INDENTED: bool>(
         py: Python<'py>,
-        parser: &mut Parser,
+        parser: &mut Parser<'_, INDENTED>,
         peek: Peek,
         allow_inf_nan: bool,
     ) -> Result<Bound<'py, PyAny>, JsonError> {
@@ -333,9 +342,9 @@ impl MaybeParseNumber for ParseNumberLossy {
 struct ParseNumberLossless;
 
 impl MaybeParseNumber for ParseNumberLossless {
-    fn parse_number<'py>(
+    fn parse_number<'py, const INDENTED: bool>(
         py: Python<'py>,
-        parser: &mut Parser,
+        parser: &mut Parser<'_, INDENTED>,
         peek: Peek,
         allow_inf_nan: bool,
     ) -> Result<Bound<'py, PyAny>, JsonError> {
@@ -369,9 +378,9 @@ impl MaybeParseNumber for ParseNumberLossless {
 struct ParseNumberDecimal;
 
 impl MaybeParseNumber for ParseNumberDecimal {
-    fn parse_number<'py>(
+    fn parse_number<'py, const INDENTED: bool>(
         py: Python<'py>,
-        parser: &mut Parser,
+        parser: &mut Parser<'_, INDENTED>,
         peek: Peek,
         allow_inf_nan: bool,
     ) -> Result<Bound<'py, PyAny>, JsonError> {

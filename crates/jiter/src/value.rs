@@ -331,6 +331,7 @@ fn parse_borrowed<'j, const REUSE: bool>(
 }
 
 /// [`parse_borrowed`] with the way whitespace is skipped chosen, see [`Parser`].
+#[inline(always)]
 fn parse_borrowed_as<'j, const REUSE: bool, const INDENTED: bool>(
     stacks: &mut Stacks<'j>,
     tape: &mut Tape,
@@ -373,6 +374,7 @@ fn parse_owned<const REUSE: bool>(
 }
 
 /// [`parse_owned`] with the way whitespace is skipped chosen, see [`Parser`].
+#[inline(always)]
 fn parse_owned_as<const REUSE: bool, const INDENTED: bool>(
     stacks: &mut Stacks<'static>,
     tape: &mut Tape,
@@ -399,15 +401,15 @@ fn parse_owned_as<const REUSE: bool, const INDENTED: bool>(
 
 /// Take the next value from `parser` as a value borrowing from its input; the entry point for
 /// [`Jiter`](crate::Jiter), which has its own parser and tape.
-pub(crate) fn take_value_borrowed<'j>(
+pub(crate) fn take_value_borrowed<'j, const INDENTED: bool>(
     peek: Peek,
-    parser: &mut Parser<'j>,
+    parser: &mut Parser<'j, INDENTED>,
     tape: &mut Tape,
     recursion_limit: u8,
     allow_inf_nan: bool,
     allow_partial: PartialMode,
 ) -> Result<JsonValue<'j>, JsonError> {
-    take_value::<false, false>(
+    take_value::<false, INDENTED>(
         peek,
         parser,
         tape,
@@ -420,15 +422,15 @@ pub(crate) fn take_value_borrowed<'j>(
 }
 
 /// [`take_value_borrowed`] for an owned value: strings are copied out of the input.
-pub(crate) fn take_value_owned<'j>(
+pub(crate) fn take_value_owned<'j, const INDENTED: bool>(
     peek: Peek,
-    parser: &mut Parser<'j>,
+    parser: &mut Parser<'j, INDENTED>,
     tape: &mut Tape,
     recursion_limit: u8,
     allow_inf_nan: bool,
     allow_partial: PartialMode,
 ) -> Result<JsonValue<'static>, JsonError> {
-    take_value::<false, false>(
+    take_value::<false, INDENTED>(
         peek,
         parser,
         tape,
@@ -897,9 +899,9 @@ fn take_value_recursive<'j, 's, const REUSE: bool, const INDENTED: bool>(
 
 /// like `take_value`, but nothing is returned, should be faster than `take_value`, useful when you don't care
 /// about the value, but just want to consume it
-pub(crate) fn take_value_skip(
+pub(crate) fn take_value_skip<const INDENTED: bool>(
     peek: Peek,
-    parser: &mut Parser,
+    parser: &mut Parser<'_, INDENTED>,
     tape: &mut Tape,
     recursion_limit: u8,
     allow_inf_nan: bool,
@@ -958,10 +960,10 @@ impl ContainerKinds {
 }
 
 #[inline(never)] // this is an iterative algo called only from take_value_skip, no point in inlining
-fn take_value_skip_recursive(
+fn take_value_skip_recursive<const INDENTED: bool>(
     mut peek: Peek,
     mut current_recursion: bool,
-    parser: &mut Parser,
+    parser: &mut Parser<'_, INDENTED>,
     tape: &mut Tape,
     recursion_limit: u8,
     allow_inf_nan: bool,

@@ -1579,3 +1579,41 @@ mod serialize {
         assert_eq!(jiter::serde::from_slice::<Person>(&json).unwrap(), person);
     }
 }
+
+/// `from_slice` reads indented JSON with the skipping meant for it, and either deserializer reads
+/// either kind of JSON to the same value and the same errors.
+#[test]
+fn indented_json() {
+    #[derive(Debug, Deserialize, PartialEq)]
+    struct Item<'a> {
+        id: u32,
+        name: &'a str,
+        tags: Vec<String>,
+        extra: Option<BTreeMap<String, f64>>,
+    }
+
+    let item = "{\n            \"id\": 7,\n            \"unknown\": [\n                1,\n                {\n                    \"deep\": null\n                }\n            ],\n            \"name\": \"seven\",\n            \"tags\": [\n                \"a\",\n                \"b\"\n            ],\n            \"extra\": {\n                \"x\": 1.5\n            }\n        }";
+    let pretty = format!("[\n        {item},\n        {item}\n]\n");
+    let compact: String = pretty.split_whitespace().collect();
+
+    let expected: Vec<Item> = serde_json::from_str(&pretty).unwrap();
+    assert_eq!(expected.len(), 2);
+    assert_eq!(from_str::<Vec<Item>>(&pretty).unwrap(), expected);
+    assert_eq!(from_str::<Vec<Item>>(&compact).unwrap(), expected);
+    for json in [&pretty, &compact] {
+        let mut de = JiterDeserializer::new_indented(json.as_bytes());
+        assert_eq!(Vec::<Item>::deserialize(&mut de).unwrap(), expected);
+        de.finish().unwrap();
+        let mut de = JiterDeserializer::new(json.as_bytes());
+        assert_eq!(Vec::<Item>::deserialize(&mut de).unwrap(), expected);
+        de.finish().unwrap();
+    }
+
+    let broken = pretty.replace("\"seven\"", "7");
+    let error = from_str::<Vec<Item>>(&broken).unwrap_err();
+    let mut de = JiterDeserializer::new(broken.as_bytes());
+    let plain_error = Vec::<Item>::deserialize(&mut de).unwrap_err();
+    assert_eq!(error.to_string(), plain_error.to_string());
+    assert_eq!(error.index(), plain_error.index());
+    assert!(error.index().is_some());
+}

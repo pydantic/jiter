@@ -64,7 +64,7 @@ use serde::forward_to_deserialize_any;
 
 use crate::errors::{DEFAULT_RECURSION_LIMIT, JsonError, JsonErrorType, LinePosition};
 use crate::number_decoder::{NumberAny, NumberFloat, NumberInt};
-use crate::parse::{Parser, Peek};
+use crate::parse::{Parser, Peek, looks_indented};
 use crate::string_decoder::{StringDecoder, StringOutput, StringOutputType, Tape};
 use crate::value::take_value_skip;
 
@@ -187,7 +187,17 @@ pub fn from_slice<'a, T>(data: &'a [u8]) -> Result<T, Error>
 where
     T: serde::Deserialize<'a>,
 {
-    let mut de = JiterDeserializer::new(data);
+    if looks_indented(data) {
+        from_deserializer(JiterDeserializer::new_indented(data))
+    } else {
+        from_deserializer(JiterDeserializer::new(data))
+    }
+}
+
+fn from_deserializer<'a, T, const INDENTED: bool>(mut de: JiterDeserializer<'a, INDENTED>) -> Result<T, Error>
+where
+    T: serde::Deserialize<'a>,
+{
     let result = T::deserialize(&mut de);
     // position any error that reached the boundary unpositioned, at where the parser stopped
     let value = result.map_err(|e| e.with_index(de.parser.index))?;
@@ -204,9 +214,13 @@ where
 }
 
 /// A [`serde::Deserializer`] backed by jiter's parser.
+///
+/// `INDENTED` chooses how whitespace is skipped, as it does for [`Jiter`](crate::Jiter):
+/// [`JiterDeserializer::new`] suits compact JSON and [`JiterDeserializer::new_indented`]
+/// pretty-printed JSON. [`from_slice`] chooses with [`looks_indented`].
 #[derive(Debug)]
-pub struct JiterDeserializer<'j> {
-    parser: Parser<'j>,
+pub struct JiterDeserializer<'j, const INDENTED: bool = false> {
+    parser: Parser<'j, INDENTED>,
     tape: Tape,
     allow_inf_nan: bool,
     /// Max nesting depth; `None` disables the check.
@@ -218,8 +232,21 @@ pub struct JiterDeserializer<'j> {
 impl<'j> JiterDeserializer<'j> {
     /// Construct a new `JiterDeserializer` from a slice of JSON bytes.
     pub fn new(data: &'j [u8]) -> Self {
+        Self::with_parser(Parser::new(data))
+    }
+}
+
+impl<'j> JiterDeserializer<'j, true> {
+    /// Like [`JiterDeserializer::new`], for JSON that is indented, see [`JiterDeserializer`].
+    pub fn new_indented(data: &'j [u8]) -> Self {
+        Self::with_parser(Parser::new(data))
+    }
+}
+
+impl<'j, const INDENTED: bool> JiterDeserializer<'j, INDENTED> {
+    fn with_parser(parser: Parser<'j, INDENTED>) -> Self {
         Self {
-            parser: Parser::new(data),
+            parser,
             tape: Tape::new(),
             allow_inf_nan: false,
             recursion_limit: Some(usize::from(DEFAULT_RECURSION_LIMIT)),
@@ -291,7 +318,7 @@ impl<'j> JiterDeserializer<'j> {
     }
 }
 
-impl<'de> de::Deserializer<'de> for &mut JiterDeserializer<'de> {
+impl<'de, const INDENTED: bool> de::Deserializer<'de> for &mut JiterDeserializer<'de, INDENTED> {
     type Error = Error;
 
     fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
@@ -435,8 +462,8 @@ impl<'de> de::Deserializer<'de> for &mut JiterDeserializer<'de> {
 /// # Arguments
 /// - `narrow`: Whether the target is an `f32`.
 #[allow(clippy::cast_possible_truncation)]
-fn deserialize_number<'de, V: Visitor<'de>>(
-    de: &mut JiterDeserializer<'de>,
+fn deserialize_number<'de, V: Visitor<'de>, const INDENTED: bool>(
+    de: &mut JiterDeserializer<'de, INDENTED>,
     visitor: V,
     narrow: bool,
 ) -> Result<V::Value, Error> {
@@ -477,8 +504,8 @@ fn deserialize_number<'de, V: Visitor<'de>>(
 /// Visit a number that narrows from `f64` to an infinite `f32`, parsing its text as an `f32`:
 /// rounding to `f64` first can turn a number whose nearest `f32` is `f32::MAX` into infinity.
 #[cold]
-fn visit_f32_near_max<'de, V: Visitor<'de>>(
-    de: &JiterDeserializer<'de>,
+fn visit_f32_near_max<'de, V: Visitor<'de>, const INDENTED: bool>(
+    de: &JiterDeserializer<'de, INDENTED>,
     visitor: V,
     start: usize,
 ) -> Result<V::Value, Error> {
@@ -544,14 +571,14 @@ fn visit_int<'de, V: Visitor<'de>>(int: NumberInt, visitor: V, start: usize) -> 
     }
 }
 
-struct JiterSeqAccess<'a, 'de> {
-    de: &'a mut JiterDeserializer<'de>,
+struct JiterSeqAccess<'a, 'de, const INDENTED: bool> {
+    de: &'a mut JiterDeserializer<'de, INDENTED>,
     first: bool,
     /// `true` once the closing `]` has been consumed.
     ended: bool,
 }
 
-impl JiterSeqAccess<'_, '_> {
+impl<const INDENTED: bool> JiterSeqAccess<'_, '_, INDENTED> {
     /// The next element's [`Peek`], or `None` (consuming `]`) at the end.
     fn step(&mut self) -> Result<Option<Peek>, Error> {
         // mutants-timeout: `with Ok(None)` the parser never finishes
@@ -580,7 +607,7 @@ impl JiterSeqAccess<'_, '_> {
     }
 }
 
-impl<'de> SeqAccess<'de> for &mut JiterSeqAccess<'_, 'de> {
+impl<'de, const INDENTED: bool> SeqAccess<'de> for &mut JiterSeqAccess<'_, 'de, INDENTED> {
     type Error = Error;
 
     fn next_element_seed<T: de::DeserializeSeed<'de>>(&mut self, seed: T) -> Result<Option<T::Value>, Self::Error> {
@@ -592,8 +619,8 @@ impl<'de> SeqAccess<'de> for &mut JiterSeqAccess<'_, 'de> {
     }
 }
 
-struct JiterMapAccess<'a, 'de> {
-    de: &'a mut JiterDeserializer<'de>,
+struct JiterMapAccess<'a, 'de, const INDENTED: bool> {
+    de: &'a mut JiterDeserializer<'de, INDENTED>,
     first: bool,
     /// `true` once the closing `}` has been consumed.
     ended: bool,
@@ -601,7 +628,7 @@ struct JiterMapAccess<'a, 'de> {
     pending_value: bool,
 }
 
-impl<'de> JiterMapAccess<'_, 'de> {
+impl<'de, const INDENTED: bool> JiterMapAccess<'_, 'de, INDENTED> {
     /// The next key, with its colon consumed, or `None` (consuming `}`) at the end.
     fn step(&mut self) -> Result<Option<StringOutput<'_, 'de>>, Error> {
         if std::mem::take(&mut self.pending_value) {
@@ -630,7 +657,7 @@ impl<'de> JiterMapAccess<'_, 'de> {
     }
 }
 
-impl<'de> MapAccess<'de> for &mut JiterMapAccess<'_, 'de> {
+impl<'de, const INDENTED: bool> MapAccess<'de> for &mut JiterMapAccess<'_, 'de, INDENTED> {
     type Error = Error;
 
     fn next_key_seed<K: de::DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>, Self::Error> {
@@ -750,15 +777,15 @@ impl<'de> de::Deserializer<'de> for MapKeyDeserializer<'_, 'de> {
     }
 }
 
-struct JiterEnumAccess<'a, 'de> {
-    de: &'a mut JiterDeserializer<'de>,
+struct JiterEnumAccess<'a, 'de, const INDENTED: bool> {
+    de: &'a mut JiterDeserializer<'de, INDENTED>,
     /// `true` for the bare-string (unit variant) form.
     unit: bool,
 }
 
-impl<'a, 'de> EnumAccess<'de> for JiterEnumAccess<'a, 'de> {
+impl<'a, 'de, const INDENTED: bool> EnumAccess<'de> for JiterEnumAccess<'a, 'de, INDENTED> {
     type Error = Error;
-    type Variant = JiterVariantAccess<'a, 'de>;
+    type Variant = JiterVariantAccess<'a, 'de, INDENTED>;
 
     fn variant_seed<V: de::DeserializeSeed<'de>>(self, seed: V) -> Result<(V::Value, Self::Variant), Self::Error> {
         let key = if self.unit {
@@ -790,12 +817,12 @@ impl<'a, 'de> EnumAccess<'de> for JiterEnumAccess<'a, 'de> {
     }
 }
 
-struct JiterVariantAccess<'a, 'de> {
-    de: &'a mut JiterDeserializer<'de>,
+struct JiterVariantAccess<'a, 'de, const INDENTED: bool> {
+    de: &'a mut JiterDeserializer<'de, INDENTED>,
     unit: bool,
 }
 
-impl JiterVariantAccess<'_, '_> {
+impl<const INDENTED: bool> JiterVariantAccess<'_, '_, INDENTED> {
     /// Error if the variant was a bare string, which carries no content for `expected` to read.
     fn content(&self, expected: &'static str) -> Result<(), Error> {
         if self.unit {
@@ -821,7 +848,7 @@ impl JiterVariantAccess<'_, '_> {
     }
 }
 
-impl<'de> VariantAccess<'de> for JiterVariantAccess<'_, 'de> {
+impl<'de, const INDENTED: bool> VariantAccess<'de> for JiterVariantAccess<'_, 'de, INDENTED> {
     type Error = Error;
 
     fn unit_variant(mut self) -> Result<(), Self::Error> {

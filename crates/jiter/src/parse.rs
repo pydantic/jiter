@@ -71,10 +71,13 @@ pub(crate) struct Parser<'j, const INDENTED: bool = false> {
 }
 
 /// Whether `data` starts the way pretty-printed JSON does, with a line break straight after
-/// the bracket that opens its root. A document indented in some other way is parsed correctly
-/// either way, only without the faster skipping.
-pub(crate) fn looks_indented(data: &[u8]) -> bool {
-    // mutants-equivalent: `with true`, `with false` only which way whitespace is skipped
+/// the bracket that opens its root.
+///
+/// This is how [`JsonValue`](crate::JsonValue) parsing, `jiter::serde::from_slice` and the Python
+/// parser choose how to skip whitespace, and what to choose between [`Jiter::new`](crate::Jiter::new)
+/// and [`Jiter::new_indented`](crate::Jiter::new_indented) by. The choice only affects speed: a
+/// document indented in some other way is read correctly, without the faster skipping.
+pub fn looks_indented(data: &[u8]) -> bool {
     matches!(data, [b'{' | b'[', b'\n' | b'\r', ..])
 }
 

@@ -7,7 +7,7 @@ use std::hint::black_box;
 use std::io::Read;
 use std::path::Path;
 
-use jiter::{Jiter, JsonValue, JsonValueScratch, PartialMode, Peek};
+use jiter::{Jiter, JsonValue, JsonValueScratch, PartialMode, Peek, looks_indented};
 use serde_json::Value;
 
 /// serde_json is the local comparison baseline; CodSpeed tracks jiter's own history, so the serde
@@ -69,8 +69,11 @@ fn jiter_skip(path: &str, c: &mut Criterion) {
 
     c.bench_function(&title, |bench| {
         bench.iter(|| {
-            let mut jiter = Jiter::new(json_data);
-            jiter.next_skip().unwrap();
+            if looks_indented(json_data) {
+                Jiter::new_indented(json_data).next_skip().unwrap();
+            } else {
+                Jiter::new(json_data).next_skip().unwrap();
+            }
         });
     });
 }

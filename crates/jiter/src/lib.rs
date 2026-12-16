@@ -227,7 +227,7 @@ mod writer;
 pub use errors::{JiterError, JiterErrorType, JsonError, JsonErrorType, JsonResult, JsonType, LinePosition};
 pub use jiter::{Jiter, JiterResult};
 pub use number_decoder::{NumberAny, NumberFloat, NumberInt};
-pub use parse::Peek;
+pub use parse::{Peek, looks_indented};
 pub use value::{JsonArray, JsonObject, JsonValue, JsonValueScratch};
 pub use writer::{CompactFormat, JsonBuffer, JsonFormat, JsonWriter, PrettyFormat};
 

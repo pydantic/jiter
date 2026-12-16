@@ -10,16 +10,22 @@ use crate::{JsonError, JsonErrorType, PartialMode};
 pub type JiterResult<T> = Result<T, JiterError>;
 
 /// A JSON iterator.
+///
+/// `INDENTED` chooses how whitespace is skipped. Without it, which is what [`Jiter::new`] gives,
+/// whitespace is taken a byte at a time, the least work for JSON that has little or none. With
+/// it, from [`Jiter::new_indented`], runs of spaces are skipped eight bytes at a time, which
+/// costs compact JSON a little and saves pretty-printed JSON a lot. Both read the same JSON.
+/// [`looks_indented`](crate::looks_indented) says which suits a document.
 #[derive(Debug)]
-pub struct Jiter<'j> {
+pub struct Jiter<'j, const INDENTED: bool = false> {
     data: &'j [u8],
-    parser: Parser<'j>,
+    parser: Parser<'j, INDENTED>,
     tape: Tape,
     allow_inf_nan: bool,
     allow_partial_strings: bool,
 }
 
-impl Clone for Jiter<'_> {
+impl<const INDENTED: bool> Clone for Jiter<'_, INDENTED> {
     /// Clone a `Jiter`. Like the default implementation, but a new empty `tape` is used.
     fn clone(&self) -> Self {
         Self {
@@ -60,7 +66,27 @@ impl<'j> Jiter<'j> {
             allow_partial_strings: false,
         }
     }
+}
 
+impl<'j> Jiter<'j, true> {
+    /// Like [`Jiter::new`], for JSON that is indented, see [`Jiter`].
+    pub fn new_indented(data: &'j [u8]) -> Self {
+        Self::with_tape_indented(data, Tape::default())
+    }
+
+    /// Like [`Jiter::with_tape`], for JSON that is indented, see [`Jiter`].
+    pub fn with_tape_indented(data: &'j [u8], tape: Vec<u8>) -> Self {
+        Self {
+            data,
+            parser: Parser::new(data),
+            tape,
+            allow_inf_nan: false,
+            allow_partial_strings: false,
+        }
+    }
+}
+
+impl<'j, const INDENTED: bool> Jiter<'j, INDENTED> {
     /// Returns the tape, for [`Jiter::with_tape`] on the next document.
     pub fn into_tape(self) -> Vec<u8> {
         self.tape

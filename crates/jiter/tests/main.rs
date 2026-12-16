@@ -11,7 +11,7 @@ use num_bigint::BigInt;
 
 use jiter::{
     Jiter, JiterError, JiterErrorType, JsonErrorType, JsonObject, JsonType, JsonValue, JsonValueScratch, LinePosition,
-    NumberAny, NumberFloat, NumberInt, PartialMode, Peek,
+    NumberAny, NumberFloat, NumberInt, PartialMode, Peek, looks_indented,
 };
 
 fn json_vec(jiter: &mut Jiter, peek: Option<Peek>) -> Result<Vec<String>, JiterError> {
@@ -2462,6 +2462,21 @@ fn whitespace_runs_between_tokens() {
                 let mut jiter = Jiter::new(json.as_bytes());
                 jiter.next_skip().unwrap();
                 jiter.finish().unwrap();
+                let mut jiter = Jiter::new_indented(json.as_bytes());
+                jiter.next_skip().unwrap();
+                jiter.finish().unwrap();
+
+                assert_eq!(Jiter::new(json.as_bytes()).next_value().unwrap(), value, "{json:?}");
+                assert_eq!(
+                    Jiter::new_indented(json.as_bytes()).next_value().unwrap(),
+                    value,
+                    "{json:?}"
+                );
+                assert_eq!(
+                    Jiter::new_indented(json.as_bytes()).next_value_owned().unwrap(),
+                    value,
+                    "{json:?}"
+                );
             }
         }
     }
@@ -2499,4 +2514,46 @@ fn whitespace_runs_before_an_error() {
             }
         }
     }
+}
+
+/// A bracket and then a line break, at the very start, is what says a document is indented.
+#[test]
+fn looks_indented_needs_a_bracket_and_a_line_break() {
+    for json in ["{\n}", "[\n1]", "{\r\n}", "[\r]"] {
+        assert!(looks_indented(json.as_bytes()), "{json:?}");
+    }
+    for json in [
+        "", "{", "{}", "[1,\n2]", " {\n}", "\n[\n]", "\"\n", "1\n", "{ \n}", "[\t]",
+    ] {
+        assert!(!looks_indented(json.as_bytes()), "{json:?}");
+    }
+}
+
+/// Both kinds of [`Jiter`] walk an indented document to the same tokens and positions.
+#[test]
+fn jiter_indented_iterates_like_jiter() {
+    fn walk<const INDENTED: bool>(mut jiter: Jiter<'_, INDENTED>) -> Vec<String> {
+        let mut seen = Vec::new();
+        seen.push(format!("key {:?}", jiter.next_object().unwrap()));
+        let mut peek = jiter.next_array().unwrap();
+        while let Some(p) = peek {
+            seen.push(format!("{p:?} at {}", jiter.current_index()));
+            jiter.known_skip(p).unwrap();
+            peek = jiter.array_step().unwrap();
+        }
+        seen.push(format!("key {:?}", jiter.next_key().unwrap()));
+        seen.push(format!("key {:?}", jiter.next_object().unwrap()));
+        jiter.next_null().unwrap();
+        seen.push(format!("key {:?}", jiter.next_key().unwrap()));
+        seen.push(format!("key {:?}", jiter.next_key().unwrap()));
+        jiter.finish().unwrap();
+        seen.push(format!("end {}", jiter.current_index()));
+        seen
+    }
+    let json = "{\n    \"a\": [\n        1,\n        2.5,\n        \"x\"\n    ],\n    \"b\": {\n        \"c\": null\n    }\n}\n";
+    let compact = walk(Jiter::new(json.as_bytes()));
+    assert_eq!(walk(Jiter::new_indented(json.as_bytes())), compact);
+    assert_eq!(walk(Jiter::with_tape_indented(json.as_bytes(), Vec::new())), compact);
+    assert_eq!(compact.len(), 9);
+    assert_eq!(compact.last().unwrap(), &format!("end {}", json.len()));
 }

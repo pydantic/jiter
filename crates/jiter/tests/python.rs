@@ -260,3 +260,30 @@ fn test_parsed_strings_match_their_ascii_flag() {
         jiter::cache_clear();
     });
 }
+
+/// Indented JSON takes a different way through the parser, to the same objects.
+#[test]
+fn test_python_parse_indented() {
+    let _guard = cache_lock();
+    let pretty = "{\n    \"a\": [\n        1,\n        2.5,\n        \"x\"\n    ],\n    \"b\": {\n        \"c\": null,\n        \"a\": true\n    }\n}\n";
+    let compact: String = pretty.split_whitespace().collect();
+    Python::attach(|py| {
+        for catch_duplicate_keys in [false, true] {
+            let parse = PythonParse {
+                catch_duplicate_keys,
+                ..Default::default()
+            };
+            let from_pretty = parse.python_parse(py, pretty.as_bytes()).unwrap();
+            let from_compact = parse.python_parse(py, compact.as_bytes()).unwrap();
+            assert!(from_pretty.eq(&from_compact).unwrap());
+            assert_eq!(
+                from_pretty.repr().unwrap().to_string(),
+                "{'a': [1, 2.5, 'x'], 'b': {'c': None, 'a': True}}"
+            );
+        }
+        let error = PythonParse::default()
+            .python_parse(py, b"[\n    1,\n    x\n]")
+            .unwrap_err();
+        assert_eq!(error.index, 13);
+    });
+}
