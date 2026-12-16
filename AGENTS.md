@@ -266,7 +266,7 @@ Nothing checks a comment under `skip`, so after writing one, run its mutants wit
 
 ```bash
 MUTANTS_COMMENTS=check make mutants-diff
-make mutants ARGS="-F 'in take_value_skip'"
+make mutants ARGS="-F 'in take_value_skip'"         # `check` is the default without --diff
 ```
 
 ## Conventions

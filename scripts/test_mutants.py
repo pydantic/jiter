@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -112,10 +113,17 @@ def test_judge_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
         f'  {unexplained}'
     )
 
-    # a mutant that survives is not accounted for by a comment that says it hangs
+    # a mutant that hangs is not accounted for by a `mutants-equivalent` comment
     (out / 'missed.txt').write_text('')
     (out / 'timeout.txt').write_text('src/decode.rs:3:31: replace - with + in decode\n')
     assert mutants_equivalent.judge_run(out) == 3
+
+    # nor one that survives by a `mutants-timeout` comment
+    (out / 'missed.txt').write_text(
+        'src/decode.rs:6:15: replace += with -= in decode\n'
+    )
+    (out / 'timeout.txt').write_text('')
+    assert mutants_equivalent.judge_run(out) == 2
 
 
 def test_comments_mode():
@@ -174,6 +182,19 @@ def test_output_dir():
     assert mutants.output_dir(['--output=c', '-F', 'x'], {}) == Path('c')
     # what follows `--` is for the test tool
     assert mutants.output_dir(['-o', 'a', '--', '-o', 'd'], {}) == Path('a')
+
+
+def test_result_stamp(tmp_path: Path):
+    out = tmp_path / 'mutants.out'
+    assert mutants.result_stamp(out) is None
+    out.mkdir()
+    assert mutants.result_stamp(out) is None
+    lock = out / 'lock.json'
+    lock.write_text('{}')
+    os.utime(lock, ns=(1000, 1000))
+    assert mutants.result_stamp(out) == 1000
+    os.utime(lock, ns=(2000, 2000))
+    assert mutants.result_stamp(out) == 2000
 
 
 def test_is_listing():

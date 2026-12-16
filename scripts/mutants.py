@@ -81,13 +81,18 @@ def main(argv: list[str], env: Mapping[str, str]) -> int:
         print(f'error: {e}', file=sys.stderr)
         return 1
 
+    out = output_dir(args, env) / 'mutants.out'
+    before = result_stamp(out)
     status = subprocess.run(
         ['cargo', 'mutants', *args], env=child_env, check=False
     ).returncode
     # 2 is a mutant that survived and 3 one that timed out; anything else is not a result
     if is_listing(args) or status not in (0, 2, 3):
         return status
-    return mutants_equivalent.judge_run(output_dir(args, env) / 'mutants.out')
+    if result_stamp(out) in (None, before):
+        print('no mutants were run')
+        return status
+    return mutants_equivalent.judge_run(out)
 
 
 class UsageError(Exception):
@@ -226,6 +231,18 @@ def output_dir(args: list[str], env: Mapping[str, str]) -> Path:
         elif previous in ('-o', '--output'):
             out = arg
     return Path(out)
+
+
+def result_stamp(out: Path) -> int | None:
+    """When cargo-mutants last started a result in `out`, the `mutants.out` directory, if it has.
+
+    It writes none when a diff leaves it no mutants, and the result of an earlier run may still
+    be there, so a run has a result of its own only if this changes over it.
+    """
+    try:
+        return (out / 'lock.json').stat().st_mtime_ns
+    except FileNotFoundError:
+        return None
 
 
 def own_arguments(args: list[str]) -> list[str]:
