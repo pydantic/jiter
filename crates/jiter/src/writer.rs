@@ -1,3 +1,5 @@
+use std::num::NonZeroUsize;
+
 /// A push-style JSON writer, appending JSON to a `Vec<u8>`.
 ///
 /// Values are written in document order: [`write_key`](Self::write_key) before each value of an
@@ -482,7 +484,7 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
         // mutants-equivalent: `> with >=` grows a byte before it has to
         if after > self.buf.len() {
             // mutants-equivalent: `> with ==`, `> with <`, `> with >=` either writes the same string
-            if len > B::MAX_STEP {
+            if len > B::MAX_STEP.get() {
                 self.pos = string_long(self.buf, self.pos, src, end);
                 return;
             }
@@ -674,10 +676,7 @@ pub trait JsonBuffer: std::ops::DerefMut<Target = [u8]> {
     /// New bytes are zeroed and then written, and a step that fits in the cache is written while
     /// it is still there. With a limit [`extend_zeroed`](Self::extend_zeroed) is called for each
     /// step, so it has to allocate ahead of the length it is given, as `Vec::resize` does.
-    ///
-    /// It has to be at least 1, a writer of strings to a buffer with a step of 0 does not
-    /// compile.
-    const MAX_STEP: usize = usize::MAX;
+    const MAX_STEP: NonZeroUsize = NonZeroUsize::MAX;
 
     /// Make the buffer `len` bytes long with zeros in the bytes that are new. `len` is more than
     /// its length. Panics or aborts if the memory cannot be allocated.
@@ -704,7 +703,7 @@ pub trait JsonBuffer: std::ops::DerefMut<Target = [u8]> {
 
 impl JsonBuffer for Vec<u8> {
     // mutants-equivalent: `* with +` only how fast the vec grows
-    const MAX_STEP: usize = 8 * 1024;
+    const MAX_STEP: NonZeroUsize = NonZeroUsize::new(8 * 1024).unwrap();
 
     fn extend_zeroed(&mut self, len: usize) {
         // mutants-timeout: `extend_zeroed with ()` `put` never finds room
@@ -801,7 +800,7 @@ fn grow<B: JsonBuffer>(buf: &mut B, len: usize) {
     let current = buf.len();
     // mutants-equivalent: `+ with -` only how fast the buffer grows
     // mutants-timeout: `+ with *` the buffer is made thousands of times too long
-    let ahead = len.max(current + current.min(B::MAX_STEP)).max(B::MIN_LEN);
+    let ahead = len.max(current + current.min(B::MAX_STEP.get())).max(B::MIN_LEN);
     let capacity = buf.capacity();
     // an allocation that holds what is written is not left for the sake of the bytes ahead
     let len = if len <= capacity { ahead.min(capacity) } else { ahead };
@@ -881,9 +880,8 @@ fn copy_unescaped(dst: &mut [u8], src: &[u8]) -> Option<usize> {
 #[cold]
 #[inline(never)]
 fn string_long<B: JsonBuffer>(buf: &mut B, pos: usize, src: &[u8], end: u8) -> usize {
-    const { assert!(B::MAX_STEP > 0, "`JsonBuffer::MAX_STEP` has to be at least 1") };
     let mut copied = 0;
-    for piece in src.chunks(B::MAX_STEP) {
+    for piece in src.chunks(B::MAX_STEP.get()) {
         let start = pos + 1 + copied;
         // with the closing quote and `end`, which follow the last piece
         // mutants-timeout: `+ with *` the buffer is made thousands of times too long

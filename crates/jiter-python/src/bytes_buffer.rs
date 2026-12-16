@@ -1,3 +1,4 @@
+use std::num::NonZeroUsize;
 use std::ops::{Deref, DerefMut};
 use std::ptr::NonNull;
 
@@ -69,7 +70,7 @@ impl JsonBuffer for BytesBuffer<'_> {
     const MIN_LEN: usize = 256;
 
     /// `PyBytesWriter_Resize` allocates ahead of the size it is given.
-    const MAX_STEP: usize = 8 * 1024;
+    const MAX_STEP: NonZeroUsize = NonZeroUsize::new(8 * 1024).unwrap();
 
     fn extend_zeroed(&mut self, len: usize) {
         let Ok(size) = isize::try_from(len) else {
