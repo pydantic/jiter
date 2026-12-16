@@ -65,6 +65,7 @@ The second is `ser_micro_*`, synthetic payloads that each stress one part of a s
 | payloads                     | what they isolate                                                                                                           |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `micro_ints_*`               | integer formatting: one or two digits, `u32`, 19 and 20 digits, lengths that can't be predicted, and signs                  |
+| `micro_scalars_ints`         | a writer made and finished for every value, where the others make one for the whole payload                                 |
 | `micro_floats_*`             | float formatting: integral values, two decimals, six decimals, full precision, the whole exponent range, and `f32`          |
 | `micro_strings_*`            | string escaping: short, medium and 8 kB ASCII, prose with line breaks, one escape per string, mostly escapes, and non-ASCII |
 | `micro_bools`, `micro_nulls` | the cost of an array element with next to nothing in it                                                                     |
