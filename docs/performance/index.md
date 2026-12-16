@@ -5,18 +5,46 @@ description: "Benchmarks of jiter against serde_json for parsing and for writing
 
 # Performance
 
-jiter's Rust benchmarks parse a set of documents with jiter and with [`serde_json`](https://docs.rs/serde_json), and
-report the time for each.
-A second set [writes JSON](#writing-json-in-rust) with both.
-They run on every commit with [CodSpeed](https://codspeed.io/pydantic/jiter), which records how jiter's own times
-change.
+jiter is measured against [`serde_json`](https://docs.rs/serde_json) in Rust, and against the standard library's
+`json` module in Python.
+This table and the chart under it are for the three documents of
+[nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark): `twitter` is mostly strings, many of them
+not ASCII, `citm_catalog` is mostly integers and object keys, and `canada` is nearly all floats.
+
+| document                       | read: `jiter` | read: other | faster | write: `jiter` | write: other | faster |
+| ------------------------------ | ------------: | ----------: | -----: | -------------: | -----------: | -----: |
+| **Rust, against `serde_json`** |               |             |        |                |              |        |
+| twitter                        |       422.5µs |      1.43ms |   3.4x |         82.8µs |      260.8µs |   3.1x |
+| citm_catalog                   |        1.39ms |      3.37ms |   2.4x |        143.3µs |      335.6µs |   2.3x |
+| canada                         |        3.82ms |     13.86ms |   3.6x |         1.29ms |       1.49ms |   1.2x |
+| **Python, against `json`**     |               |             |        |                |              |        |
+| twitter                        |       892.5µs |      2.22ms |   2.5x |        406.0µs |      753.3µs |   1.9x |
+| citm_catalog                   |        2.01ms |      4.60ms |   2.3x |        900.0µs |       1.75ms |   2.0x |
+| canada                         |        4.41ms |     21.08ms |   4.8x |         2.99ms |      31.14ms |  10.4x |
+
+![How many times faster jiter is than serde_json and than Python's json module](../img/performance.svg)
+
+What each column runs:
+
+- **Rust, read**: `JsonValue::parse` against `serde_json::from_slice` into a `serde_json::Value`.
+- **Rust, write**: `jiter::serde::to_vec` against `serde_json::to_vec`, for the same structs which derive `Serialize`.
+- **Python, read**: `jiter.from_json(data)` against `json.loads(data)`, where `data` is `bytes`.
+- **Python, write**: `jiter.to_json(value)` against `json.dumps(value)`.
+
+The figures were measured in December 2026 on an idle Apple M3 Max, with jiter 0.19.0, Rust 1.100 and CPython 3.15.
+Times depend on the machine, so compare the columns of a row with each other and not with times measured elsewhere.
+
+The sections below have more benchmarks from the same run.
+The Rust benchmarks also run on every commit with [CodSpeed](https://codspeed.io/pydantic/jiter), which records how
+jiter's own times change.
 
 ## Parsing in Rust
 
 Each row is one document, parsed three ways:
 
 - **`jiter` iter** reads the document with [`Jiter`](../rust/iterator.md), one value at a time, building nothing.
-- **`jiter` value** parses it into a [`JsonValue`](../rust/json-value.md).
+- **`jiter` value** parses it into a [`JsonValue`](../rust/json-value.md), with a
+  [`JsonValueScratch`](../rust/json-value.md#parsing-many-documents) which keeps its allocations between parses.
 - **`serde` value** parses it into a `serde_json::Value`.
 
 The last column is the `serde` value time divided by the `jiter` value time, so a figure above 1 means jiter is
@@ -30,43 +58,43 @@ The other rows are each one well formed document of a single shape.
 | benchmark               | `jiter` iter | `jiter` value | `serde` value | `serde`/`jiter` |
 | ----------------------- | -----------: | ------------: | ------------: | --------------: |
 | **strings**             |              |               |               |                 |
-| x100                    |          8ns |           9ns |          40ns |            4.4x |
-| sentence                |        232ns |         124ns |         293ns |            2.4x |
-| unicode                 |        268ns |         159ns |         308ns |            1.9x |
-| unicode_dense           |        152ns |         152ns |         177ns |            1.2x |
-| string_array            |        466ns |         751ns |         3.0µs |            4.0x |
-| pass2                   |        304ns |         785ns |         576ns |            0.7x |
-| json_cases_strings      |            - |       14.92ms |       58.85ms |            3.9x |
-| json_cases_escapes      |            - |        1.62ms |        2.44ms |            1.5x |
-| json_cases_non-ascii    |            - |       715.5µs |       995.3µs |            1.4x |
+| x100                    |         11ns |          12ns |          35ns |            2.9x |
+| sentence                |        108ns |         115ns |         282ns |            2.5x |
+| unicode                 |        140ns |         151ns |         295ns |            2.0x |
+| unicode_dense           |        152ns |         160ns |         182ns |            1.1x |
+| string_array            |        506ns |         774ns |         2.8µs |            3.6x |
+| pass2                   |        264ns |         626ns |         537ns |            0.9x |
+| json_cases_strings      |            - |       14.55ms |       57.80ms |            4.0x |
+| json_cases_escapes      |            - |        1.23ms |        2.51ms |            2.0x |
+| json_cases_non-ascii    |            - |        1.13ms |        2.35ms |            2.1x |
 | **numbers**             |              |               |               |                 |
-| short_numbers           |            - |        10.9µs |        37.6µs |            3.4x |
-| floats_array            |       15.2µs |        19.2µs |       117.2µs |            6.1x |
-| doubles_array           |       13.2µs |        17.6µs |       110.9µs |            6.3x |
-| short_floats            |        9.7µs |        12.6µs |        46.6µs |            3.7x |
-| long_significand_floats |       12.1µs |        13.9µs |        94.7µs |            6.8x |
-| bigints_array           |       12.2µs |        12.5µs |        69.3µs |            5.6x |
-| massive_ints_array      |       73.2µs |        77.9µs |       284.9µs |            3.7x |
-| big                     |       2.93ms |        3.96ms |       20.32ms |            5.1x |
-| json_cases_numbers      |            - |        7.81ms |       50.42ms |            6.5x |
-| json_cases_ints         |            - |        7.82ms |       50.27ms |            6.4x |
-| json_cases_floats       |            - |        3.04ms |       17.68ms |            5.8x |
+| short_numbers           |            - |        10.7µs |        32.7µs |            3.1x |
+| floats_array            |       15.3µs |        19.5µs |       105.1µs |            5.4x |
+| doubles_array           |       13.1µs |        17.5µs |       102.5µs |            5.8x |
+| short_floats            |        9.8µs |        13.1µs |        40.9µs |            3.1x |
+| long_significand_floats |       12.3µs |        14.3µs |        87.6µs |            6.1x |
+| bigints_array           |       10.8µs |        12.5µs |        63.8µs |            5.1x |
+| massive_ints_array      |       68.1µs |        73.0µs |       274.4µs |            3.8x |
+| big                     |       3.10ms |        4.00ms |       18.42ms |            4.6x |
+| json_cases_numbers      |            - |        7.20ms |       44.66ms |            6.2x |
+| json_cases_ints         |            - |        7.01ms |       43.19ms |            6.2x |
+| json_cases_floats       |            - |        2.58ms |       14.87ms |            5.8x |
 | **constants**           |              |               |               |                 |
-| true_array              |        194ns |         477ns |         1.1µs |            2.3x |
-| true_object             |        2.4µs |         1.4µs |         6.0µs |            4.2x |
-| json_cases_constants    |            - |        25.6µs |        66.3µs |            2.6x |
+| true_array              |        207ns |         457ns |         1.1µs |            2.4x |
+| true_object             |        1.9µs |         1.2µs |         5.5µs |            4.5x |
+| json_cases_constants    |            - |        20.0µs |        53.2µs |            2.7x |
 | **documents**           |              |               |               |                 |
-| pass1                   |            - |         1.8µs |         5.3µs |            3.0x |
-| medium_response         |            - |         2.2µs |         6.8µs |            3.1x |
-| json_cases_all          |            - |       22.15ms |       90.38ms |            4.1x |
-| json_cases_arrays       |            - |       10.78ms |       45.96ms |            4.3x |
-| json_cases_objects      |            - |       12.98ms |       53.66ms |            4.1x |
-| json_cases_deep         |            - |        4.63ms |       12.83ms |            2.8x |
-| json_cases_whitespace   |            - |        6.24ms |       16.58ms |            2.7x |
-| json_cases_error        |            - |        2.38ms |       11.87ms |            5.0x |
-
-The figures were measured for the 0.17.0 release.
-Times depend on the machine, so compare the columns of a row with each other and not with times measured elsewhere.
+| twitter                 |            - |       424.9µs |        1.43ms |            3.4x |
+| citm_catalog            |            - |        1.38ms |        3.37ms |            2.4x |
+| canada                  |            - |        3.84ms |       13.86ms |            3.6x |
+| pass1                   |            - |         1.8µs |         5.2µs |            2.8x |
+| medium_response         |            - |         1.9µs |         6.5µs |            3.4x |
+| json_cases_all          |            - |       22.03ms |       86.26ms |            3.9x |
+| json_cases_arrays       |            - |        9.49ms |       42.46ms |            4.5x |
+| json_cases_objects      |            - |       12.70ms |       51.90ms |            4.1x |
+| json_cases_deep         |            - |        4.62ms |       12.05ms |            2.6x |
+| json_cases_whitespace   |            - |        6.21ms |       16.33ms |            2.6x |
+| json_cases_error        |            - |        2.02ms |       10.05ms |            5.0x |
 
 The `serde` column builds a `serde_json::Value`, which is slower than deserializing into a struct with
 `serde_json::from_slice`, so it says nothing about [`jiter::serde`](../rust/serde.md) against `serde_json` for typed
@@ -91,22 +119,47 @@ is nearly all floats.
 | benchmark        | `jiter` | `serde_json` | `serde_json`/`jiter` |
 | ---------------- | ------: | -----------: | -------------------: |
 | **twitter**      |         |              |                      |
-| struct           |  88.8µs |      283.5µs |                 3.2x |
-| struct, indented | 121.5µs |      444.5µs |                 3.7x |
-| value            |  99.4µs |      311.6µs |                 3.1x |
-| value, indented  | 129.4µs |      477.3µs |                 3.7x |
+| struct           |  82.8µs |      260.8µs |                 3.1x |
+| struct, indented | 116.2µs |      417.9µs |                 3.6x |
+| value            |  94.1µs |      288.3µs |                 3.1x |
+| value, indented  | 119.7µs |      437.4µs |                 3.7x |
 | **citm_catalog** |         |              |                      |
-| struct           | 154.7µs |      349.0µs |                 2.3x |
-| struct, indented | 286.6µs |      978.7µs |                 3.4x |
-| value            | 248.8µs |      438.1µs |                 1.8x |
-| value, indented  | 347.8µs |       1.11ms |                 3.2x |
+| struct           | 143.3µs |      335.6µs |                 2.3x |
+| struct, indented | 279.0µs |      905.4µs |                 3.2x |
+| value            | 232.4µs |      418.8µs |                 1.8x |
+| value, indented  | 316.3µs |       1.03ms |                 3.3x |
 | **canada**       |         |              |                      |
-| struct           |  1.38ms |       1.61ms |                 1.2x |
-| struct, indented |  1.91ms |       4.70ms |                 2.5x |
-| value            |  1.38ms |       1.97ms |                 1.4x |
-| value, indented  |  1.99ms |       4.81ms |                 2.4x |
+| struct           |  1.29ms |       1.49ms |                 1.2x |
+| struct, indented |  1.83ms |       4.51ms |                 2.5x |
+| value            |  1.36ms |       2.05ms |                 1.5x |
+| value, indented  |  1.93ms |       4.82ms |                 2.5x |
 
-The figures were measured in December 2026 on an Apple M3 Max.
+## Python
+
+The same three documents, read and written by the Python package and by the standard library's `json` module.
+
+Reading, where the last column is `json` against `jiter` with its default settings:
+
+| document     | `jiter` | `jiter`, no cache |  `json` | `json`/`jiter` |
+| ------------ | ------: | ----------------: | ------: | -------------: |
+| twitter      | 892.5µs |            1.04ms |  2.22ms |           2.5x |
+| citm_catalog |  2.01ms |            2.26ms |  4.60ms |           2.3x |
+| canada       |  4.41ms |            4.43ms | 21.08ms |           4.8x |
+
+"no cache" is `from_json(data, cache_mode=False)`, which turns off the [string cache](../python/string-cache.md).
+
+Writing:
+
+| document     | `jiter` |  `json` | `json`, compact | `json`/`jiter` |
+| ------------ | ------: | ------: | --------------: | -------------: |
+| twitter      | 406.0µs | 753.3µs |          1.09ms |           1.9x |
+| citm_catalog | 900.0µs |  1.75ms |          2.05ms |           2.0x |
+| canada       |  2.99ms | 31.14ms |         31.03ms |          10.4x |
+
+`json.dumps(value)` returns a `str`, with a space after each `,` and `:` and with non-ASCII characters escaped.
+The compact column is `json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode()`, which gives the same
+bytes as `to_json`.
+The last column is against plain `json.dumps(value)`.
 
 ## Why it is fast
 
@@ -133,8 +186,10 @@ cargo bench -p jiter -F python,serde             # everything
 cargo bench -p jiter -F serde --bench serialize  # the serializer, against serde_json
 cargo bench -p jiter --bench json_cases          # the corpus, needs a built checkout of json-cases
 make python-bench                                # the Python package's parsing against json and orjson
-uv run --no-sync crates/jiter-python/bench.py --mode dumps   # and its serialization, after `make python-bench`
 ```
+
+`crates/jiter-python/bench.py --mode dumps` times serialization in Python, in the environment which
+`make python-bench` builds, and takes the names of the packages to run, such as `jiter json`.
 
 The corpus benchmark registers nothing unless [json-cases](https://github.com/samuelcolvin/json-cases) is cloned
 next to the repository and built with `make -C ../json-cases build`, or `JSON_CASES` is set to a built checkout.

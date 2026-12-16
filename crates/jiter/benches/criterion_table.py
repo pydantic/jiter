@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Convert criterion benchmark results into a markdown table for the README.
+"""Convert criterion benchmark results into the markdown table of parsing times in `docs/performance/index.md`.
 
 Reads estimates straight from criterion's data directory (`target/criterion`). criterion never
 removes results, so a directory that has seen more than one revision of the benchmarks still holds
 the ones since renamed or deleted, and they would get rows in the table as though they still ran.
 `make bench-table` clears the directory before benchmarking for that reason; run it rather than
-calling this directly, and paste the printed table into the README.
+calling this directly, and paste the printed table into that page.
 """
 
 from __future__ import annotations
@@ -56,6 +56,9 @@ GROUPS: list[tuple[str, list[str]]] = [
     (
         'documents',
         [
+            'twitter',
+            'citm_catalog',
+            'canada',
             'pass1',
             'medium_response',
             'json_cases_all',

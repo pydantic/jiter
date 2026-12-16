@@ -146,48 +146,33 @@ assert_eq!(json, expected);
 
 _There are lies, damned lies and benchmarks._
 
-In particular, serde-json benchmarks use `serde_json::Value` which is significantly slower than deserializing
-to a string.
+Reading and writing the three documents of
+[nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark), with jiter and with `serde_json` in Rust,
+and with jiter and the standard library's `json` module in Python:
 
-For more details, see [the benchmarks](https://github.com/pydantic/jiter/tree/main/crates/jiter/benches).
+| document                       | read: `jiter` | read: other | faster | write: `jiter` | write: other | faster |
+| ------------------------------ | ------------: | ----------: | -----: | -------------: | -----------: | -----: |
+| **Rust, against `serde_json`** |               |             |        |                |              |        |
+| twitter                        |       422.5µs |      1.43ms |   3.4x |         82.8µs |      260.8µs |   3.1x |
+| citm_catalog                   |        1.39ms |      3.37ms |   2.4x |        143.3µs |      335.6µs |   2.3x |
+| canada                         |        3.82ms |     13.86ms |   3.6x |         1.29ms |       1.49ms |   1.2x |
+| **Python, against `json`**     |               |             |        |                |              |        |
+| twitter                        |       892.5µs |      2.22ms |   2.5x |        406.0µs |      753.3µs |   1.9x |
+| citm_catalog                   |        2.01ms |      4.60ms |   2.3x |        900.0µs |       1.75ms |   2.0x |
+| canada                         |        4.41ms |     21.08ms |   4.8x |         2.99ms |      31.14ms |  10.4x |
 
-| benchmark               | `jiter` iter | `jiter` value | `serde` value | `serde`/`jiter` |
-| ----------------------- | -----------: | ------------: | ------------: | --------------: |
-| **strings**             |              |               |               |                 |
-| x100                    |          8ns |           9ns |          40ns |            4.4x |
-| sentence                |        232ns |         124ns |         293ns |            2.4x |
-| unicode                 |        268ns |         159ns |         308ns |            1.9x |
-| unicode_dense           |        152ns |         152ns |         177ns |            1.2x |
-| string_array            |        466ns |         751ns |         3.0µs |            4.0x |
-| pass2                   |        304ns |         785ns |         576ns |            0.7x |
-| json_cases_strings      |            - |       14.92ms |       58.85ms |            3.9x |
-| json_cases_escapes      |            - |        1.62ms |        2.44ms |            1.5x |
-| json_cases_non-ascii    |            - |       715.5µs |       995.3µs |            1.4x |
-| **numbers**             |              |               |               |                 |
-| short_numbers           |            - |        10.9µs |        37.6µs |            3.4x |
-| floats_array            |       15.2µs |        19.2µs |       117.2µs |            6.1x |
-| doubles_array           |       13.2µs |        17.6µs |       110.9µs |            6.3x |
-| short_floats            |        9.7µs |        12.6µs |        46.6µs |            3.7x |
-| long_significand_floats |       12.1µs |        13.9µs |        94.7µs |            6.8x |
-| bigints_array           |       12.2µs |        12.5µs |        69.3µs |            5.6x |
-| massive_ints_array      |       73.2µs |        77.9µs |       284.9µs |            3.7x |
-| big                     |       2.93ms |        3.96ms |       20.32ms |            5.1x |
-| json_cases_numbers      |            - |        7.81ms |       50.42ms |            6.5x |
-| json_cases_ints         |            - |        7.82ms |       50.27ms |            6.4x |
-| json_cases_floats       |            - |        3.04ms |       17.68ms |            5.8x |
-| **constants**           |              |               |               |                 |
-| true_array              |        194ns |         477ns |         1.1µs |            2.3x |
-| true_object             |        2.4µs |         1.4µs |         6.0µs |            4.2x |
-| json_cases_constants    |            - |        25.6µs |        66.3µs |            2.6x |
-| **documents**           |              |               |               |                 |
-| pass1                   |            - |         1.8µs |         5.3µs |            3.0x |
-| medium_response         |            - |         2.2µs |         6.8µs |            3.1x |
-| json_cases_all          |            - |       22.15ms |       90.38ms |            4.1x |
-| json_cases_arrays       |            - |       10.78ms |       45.96ms |            4.3x |
-| json_cases_objects      |            - |       12.98ms |       53.66ms |            4.1x |
-| json_cases_deep         |            - |        4.63ms |       12.83ms |            2.8x |
-| json_cases_whitespace   |            - |        6.24ms |       16.58ms |            2.7x |
-| json_cases_error        |            - |        2.38ms |       11.87ms |            5.0x |
+![How many times faster jiter is than serde_json and than Python's json module](https://raw.githubusercontent.com/pydantic/jiter/main/docs/img/performance.svg)
+
+- **Rust, read**: `JsonValue::parse` against `serde_json::from_slice` into a `serde_json::Value`, which is slower
+  than deserializing into a struct.
+- **Rust, write**: `jiter::serde::to_vec` against `serde_json::to_vec`, for the same structs.
+- **Python, read**: `jiter.from_json(data)` against `json.loads(data)`.
+- **Python, write**: `jiter.to_json(value)` against `json.dumps(value)`.
+
+Measured in December 2026 on an Apple M3 Max, with jiter 0.19.0, Rust 1.100 and CPython 3.15.
+[Performance](https://pydantic.dev/docs/jiter/performance/) in the documentation has the rest of the measurements
+and how to run them, and [the benchmarks](https://github.com/pydantic/jiter/tree/main/crates/jiter/benches)
+describes what each one does.
 
 ## Part of the Pydantic Stack
 
