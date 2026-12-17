@@ -26,20 +26,20 @@ assert_eq!(json, br#"{"name":"John Doe","age":43,"phones":["+44 1234567","+44 23
 ```
 
 To serialize a type which implements serde's `Serialize`, use [`jiter::serde::to_vec`](serde.md#serializing).
-To serialize a [`JsonValue`](json-value.md#writing-a-value-back), use `JsonValue::to_json` or `to_json_pretty`.
+To serialize a [`JsonValue`](json-value.md#writing-a-value-back), use [`JsonValue::to_json`](api/value.md#to_json) or [`to_json_pretty`](api/value.md#to_json_pretty).
 
 ## The rules
 
-- Call `write_key` before each value of an object, and put the items of an array between `start_array` and
-  `end_array`.
+- Call [`write_key`](api/writer.md#write_key) before each value of an object, and put the items of an array between
+  [`start_array`](api/writer.md#start_array) and [`end_array`](api/writer.md#end_array).
   The writer adds the commas and colons.
-- Call `finish` when the value is complete.
+- Call [`finish`](api/writer.md#finish) when the value is complete.
   Until then the contents of the `Vec` are not specified.
 - The writer does not check that the calls describe a valid document.
   A value in an object with no key before it, or an `end_array` with no `start_array`, gives malformed JSON and no
   error.
 
-`JsonWriter::new` appends, so anything already in the `Vec` is kept in front of the JSON.
+[`JsonWriter::new`](api/writer.md#new) appends, so anything already in the `Vec` is kept in front of the JSON.
 
 ## Errors
 
@@ -53,19 +53,20 @@ After an error the document is incomplete, and the writer should not be written 
 `finish` can still be called, and leaves the buffer holding what was in it before the writer was made, followed by
 some part of the JSON.
 
-`JsonValue::to_json` and `to_json_pretty` have no error to return, and panic if the memory cannot be allocated.
-`JsonValue::write_json` returns the error.
+[`JsonValue::to_json`](api/value.md#to_json) and [`to_json_pretty`](api/value.md#to_json_pretty) have no error to return, and panic if the memory
+cannot be allocated.
+[`JsonValue::write_json`](api/value.md#write_json) returns the error.
 
 ## Values
 
-| Method                                               | Writes                               |
-| ---------------------------------------------------- | ------------------------------------ |
-| `write_null`                                         | `null`                               |
-| `write_bool`                                         | `true` or `false`                    |
-| `write_i64`, `write_u64`, `write_i128`, `write_u128` | an integer                           |
-| `write_f64`, `write_f32`                             | a float                              |
-| `write_str`                                          | a string, with quotes and escapes    |
-| `write_raw`                                          | text which is already JSON, as it is |
+| Method                                                                                                                                                             | Writes                               |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------ |
+| [`write_null`](api/writer.md#write_null)                                                                                                                           | `null`                               |
+| [`write_bool`](api/writer.md#write_bool)                                                                                                                           | `true` or `false`                    |
+| [`write_i64`](api/writer.md#write_i64), [`write_u64`](api/writer.md#write_u64), [`write_i128`](api/writer.md#write_i128), [`write_u128`](api/writer.md#write_u128) | an integer                           |
+| [`write_f64`](api/writer.md#write_f64), [`write_f32`](api/writer.md#write_f32)                                                                                     | a float                              |
+| [`write_str`](api/writer.md#write_str)                                                                                                                             | a string, with quotes and escapes    |
+| [`write_raw`](api/writer.md#write_raw)                                                                                                                             | text which is already JSON, as it is |
 
 A float is written as the shortest decimal which parses back to the same value.
 
@@ -92,7 +93,7 @@ Characters outside ASCII are written as UTF-8, not as `\u` escapes.
 
 ### Raw JSON
 
-`write_raw` copies text into the output without looking at it, for JSON you already have as text.
+[`write_raw`](api/writer.md#write_raw) copies text into the output without looking at it, for JSON you already have as text.
 It has to be one complete JSON value.
 
 ```rust
@@ -116,7 +117,8 @@ assert_eq!(json, br#"{"count":1,"item":{"id":7,"tags":["a","b"]}}"#);
 ### Integer keys
 
 JSON object keys are strings.
-`write_key_u64` and `write_key_i64` write an integer as a key, in quotes, without making a `String` of it first.
+[`write_key_u64`](api/writer.md#write_key_u64) and [`write_key_i64`](api/writer.md#write_key_i64) write an integer as a key, in quotes, without making a `String` of it
+first.
 
 ```rust
 use jiter::JsonWriter;
@@ -134,15 +136,16 @@ assert_eq!(json, br#"{"404":"not found"}"#);
 
 ## Empty containers
 
-`end_array` and `end_object` find out for themselves whether anything was written since the matching start.
-`end_array_of(empty)` and `end_object_of(empty)` take that from you instead, which saves the check when you already
+[`end_array`](api/writer.md#end_array) and [`end_object`](api/writer.md#end_object) find out for themselves whether anything was written since the
+matching start.
+[`end_array_of(empty)`](api/writer.md#end_array_of) and [`end_object_of(empty)`](api/writer.md#end_object_of) take that from you instead, which saves the check when you already
 know, for example from the length of the collection you are writing.
 Passing the wrong value gives malformed JSON.
 
 ## Indented output
 
-`JsonWriter::new` writes compact JSON, with no whitespace anywhere.
-`JsonWriter::pretty(buf, indent)` writes each array item and object member on a line of its own, indented by `indent`
+[`JsonWriter::new`](api/writer.md#new) writes compact JSON, with no whitespace anywhere.
+[`JsonWriter::pretty(buf, indent)`](api/writer.md#pretty) writes each array item and object member on a line of its own, indented by `indent`
 spaces for each level of nesting, with a space after the colon of a key.
 The calls are the same.
 
@@ -185,18 +188,18 @@ A function which takes either is generic over [`JsonFormat`](api/writer.md#jsonf
 
 ## Another layout
 
-[`CustomFormat`](api/writer.md#customformat) is for JSON that has to match what another library writes.
-It starts as compact JSON, and each of its methods changes one thing:
+[`CustomFormat`](api/writer.md#customformat) changes how the JSON is written: the separators, the indentation and the escaping.
+[`CustomFormat::new()`](api/writer.md#new_3) writes compact JSON, and each of its methods changes one thing:
 
-- `separators(item, key)` sets what goes between two items and between a key and its value.
-- `indent(indent)` puts each item on a line of its own, after `indent` repeated once for each level of nesting.
-  It can be any string, a tab for example.
-- `ensure_ascii(true)` writes each character of a string that is not ASCII as a `\uXXXX` escape, or as a pair of them
-  for a character outside the basic multilingual plane.
-- `escape_delete(true)` also writes U+007F as `\u007f` when `ensure_ascii` is on.
+- [`separators(item, key)`](api/writer.md#separators) sets what goes between two items, and between a key and its value.
+- [`indent(indent)`](api/writer.md#indent) puts each item on a line of its own, after `indent` repeated once for each level of
+  nesting. It can be any string, a tab for example.
+- [`ensure_ascii(true)`](api/writer.md#ensure_ascii) writes each character of a string that is not ASCII as a `\uXXXX` escape, or a
+  pair of them for a character outside the basic multilingual plane.
+- [`escape_delete(true)`](api/writer.md#escape_delete_1) also writes U+007F as `\u007f` when `ensure_ascii` is on.
 
-A writer is made from one with `JsonWriter::with_format`.
-This is what Python's `json.dumps` writes by default:
+Make a writer from it with [`JsonWriter::with_format`](api/writer.md#with_format).
+This writes what Python's `json.dumps` writes by default:
 
 ```rust
 use jiter::{CustomFormat, JsonWriter};
@@ -219,20 +222,21 @@ writer.finish();
 assert_eq!(json, br#"{"name": "Zo\u00eb", "ids": [1, 2]}"#);
 ```
 
-The separators are written as they are given, and the writer does not check that they leave the output valid JSON.
-Numbers are written as every writer writes them, so a float that has to look as another library prints it goes
-through `write_raw`.
+The separators are written exactly as given, and nothing checks that the result is valid JSON.
+Numbers are written the same way in every format. To write a float differently, format it yourself and write it with
+[`write_raw`](api/writer.md#write_raw).
 
-A writer with a `CustomFormat` is slower than one made with `JsonWriter::new` or `JsonWriter::pretty`.
-Use those where they give the output you want.
+A `CustomFormat` writer is slower than one from [`JsonWriter::new`](api/writer.md#new) or [`JsonWriter::pretty`](api/writer.md#pretty), so use
+those when they give the output you want.
 
 ### ASCII output
 
-If the escaping is all that has to differ, wrap the compact or pretty format in an
+When only the escaping needs to change, wrap the compact or indented format in an
 [`AsciiFormat`](api/writer.md#asciiformat).
-It writes the layout of the format inside it, with each character that is not ASCII as a `\uXXXX` escape, and a
-string that is all ASCII is written almost as quickly as without it.
-`escape_delete(true)` escapes U+007F as well.
+The JSON is laid out exactly as the wrapped format lays it out, and every character that is not ASCII is written as a
+`\uXXXX` escape.
+Strings that are already ASCII are written almost as fast as without the wrapper.
+[`escape_delete(true)`](api/writer.md#escape_delete) escapes U+007F as well.
 
 ```rust
 use jiter::{AsciiFormat, CompactFormat, JsonWriter, PrettyFormat};
@@ -258,9 +262,9 @@ Code that writes the items of an array or object in a loop is quicker with a wri
 A writer held in a local variable keeps its position in a register, where one behind a `&mut` reads and stores it
 for every value.
 
-`nested` gives a writer which carries on from where another is.
-When the loop is done, its `position` goes back to the first writer with `resume`.
-[`JsonValue::to_json`](json-value.md#writing-a-value-back) and the serde serializer are written this way.
+[`nested`](api/writer.md#nested) gives a writer which carries on from where another is.
+When the loop is done, give its [`position`](api/writer.md#position) back to the first writer with [`resume`](api/writer.md#resume).
+[`JsonValue::to_json`](api/value.md#to_json) and the serde serializer are written this way.
 
 ```rust
 use jiter::JsonWriter;
@@ -287,7 +291,7 @@ assert_eq!(json, b"[1,2,3]");
 
 The nested writer has to end every array and object it starts, and is not finished.
 If its position is not given back, what it wrote is overwritten by the next value.
-`split` is `nested` with a reference to store the position through, for a nested writer kept in a struct.
+[`split`](api/writer.md#split) is `nested` with a reference to store the position through, for a nested writer kept in a struct.
 
 ## Buffers
 
@@ -346,10 +350,10 @@ The Python package uses it to write straight into the `bytes` object that `to_js
 
 An implementation dereferences to its bytes, and has an error type and two methods:
 
-- `Error` is what the writer's methods return when the buffer cannot be made longer.
-- `extend_zeroed(len)` makes the buffer `len` bytes long, with zeros in the new bytes, or returns an error and
-  leaves the buffer as it was.
-- `truncate(len)` makes it shorter.
+- [`Error`](api/writer.md#error) is what the writer's methods return when the buffer cannot be made longer.
+- [`extend_zeroed(len)`](api/writer.md#extend_zeroed) makes the buffer `len` bytes long, with zeros in the new bytes, or returns an
+  error and leaves the buffer as it was.
+- [`truncate(len)`](api/writer.md#truncate) makes it shorter.
 
 This buffer holds no more than a limit it is given:
 
@@ -411,17 +415,17 @@ assert_eq!(writer.write_str(&"long ".repeat(10)), Err(TooLong));
 
 The trait's other items have defaults, and set how the buffer grows:
 
-- `MIN_LEN`, 1024 by default, is the least length the buffer is made when it has to be longer.
+- [`MIN_LEN`](api/writer.md#min_len), 1024 by default, is the least length the buffer is made when it has to be longer.
   A `Vec<u8>` which has to be reallocated is given at least that much more capacity.
-- `MAX_STEP` is the most it is made longer by at a time, beyond what a write needs.
+- [`MAX_STEP`](api/writer.md#max_step) is the most it is made longer by at a time, beyond what a write needs.
   Up to that the length doubles.
   It has no limit by default, and is 8 kB for a `Vec<u8>`.
   With a limit, `extend_zeroed` is called once for each step, so it has to allocate ahead of the length it is given, as
   `Vec::resize` does.
-- `capacity` returns the length the buffer can be given without allocating.
+- [`capacity`](api/writer.md#capacity) returns the length the buffer can be given without allocating.
   While it writes, the writer does not make the buffer longer than that if the JSON fits.
   The default returns the buffer's length.
-- `make_room` is called when a writer is created, and makes the buffer longer by `ROOM` bytes or more, so that a
+- [`make_room`](api/writer.md#make_room) is called when a writer is created, and makes the buffer longer by `ROOM` bytes or more, so that a
   writer of one number or a short string does not have to make it longer again.
   The default makes the buffer at least `MIN_LEN` long whatever `capacity` returns, so a buffer with a `capacity` of
   its own should have a `make_room` of its own, as `Vec<u8>` has.

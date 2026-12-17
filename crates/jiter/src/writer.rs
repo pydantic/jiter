@@ -790,6 +790,8 @@ pub trait JsonFormat: Copy + sealed::Sealed {
     #[doc(hidden)]
     #[inline(always)]
     fn ensure_ascii(&self) -> bool {
+        // mutants-equivalent: `ensure_ascii -> bool with true` only read where `ASCII` is true, which
+        // a format that has this default is not
         false
     }
 
@@ -1063,11 +1065,11 @@ impl JsonFormat for PrettyFormat {
     }
 }
 
-/// [`CompactFormat`] or [`PrettyFormat`] with every character of a string or key that is not
-/// ASCII written as a `\uXXXX` escape, or a pair of them for a character outside the basic
-/// multilingual plane. The rest of the layout is the format it wraps.
+/// Wraps [`CompactFormat`] or [`PrettyFormat`] to write every character of a string or key that is
+/// not ASCII as a `\uXXXX` escape, or a pair of them for a character outside the basic
+/// multilingual plane. Everything else is written as the wrapped format writes it.
 ///
-/// A string that is ASCII is written as quickly as without this.
+/// Strings that are already ASCII are written almost as fast as without the wrapper.
 ///
 /// ```
 /// use jiter::{AsciiFormat, JsonWriter, PrettyFormat};
@@ -1180,13 +1182,12 @@ impl<F: JsonFormat> JsonFormat for AsciiFormat<F> {
     }
 }
 
-/// JSON with separators, indentation and escaping that the caller chooses, for output that has to
-/// match another JSON library's, such as that of Python's `json.dumps`.
+/// Changes how JSON is written: the separators, the indentation and the escaping.
 ///
-/// [`new`](Self::new) gives the layout of [`CompactFormat`], and each method changes one thing
-/// about it. A writer is made with [`JsonWriter::with_format`]. It is slower than a writer of
-/// [`CompactFormat`] or [`PrettyFormat`], which should be used where they give the same output,
-/// inside an [`AsciiFormat`] if that is all that differs.
+/// [`new`](Self::new) writes compact JSON, and each method changes one thing. Make a writer with
+/// [`JsonWriter::with_format`]. It is slower than a writer of [`CompactFormat`] or [`PrettyFormat`],
+/// so use those when they give the output you want, wrapped in an [`AsciiFormat`] if only the
+/// escaping differs.
 ///
 /// ```
 /// use jiter::{CustomFormat, JsonWriter};
@@ -1772,6 +1773,7 @@ impl Escape {
     fn mask_pair<F: JsonFormat>(self, first: u64, second: u64) -> u64 {
         // mutants-equivalent: `mask_pair -> u64 with 1` every string is written by the slow path
         let mut mask = escape_mask(first) | escape_mask(second);
+        // mutants-equivalent: `&& with ||` the slow path writes a string as it is unless `ascii`
         if F::ASCII && self.ascii {
             // one test of the high bits for the two words
             // mutants-equivalent: `& with |`, `& with ^` more strings are written by the slow path
@@ -1804,7 +1806,7 @@ fn string_ascii<B: JsonBuffer>(
     let mut index = 0;
     while index < src.len() {
         // with the closing quote and `end`, which follow the last character
-        // mutants-equivalent: `< with <=` grows sooner than it has to
+        // mutants-equivalent: `< with <=`, `+ with *` grows sooner than it has to
         if buf.len() < pos + CHAR_MAX + 2 {
             grow(buf, pos + CHAR_MAX + 2)?;
         }
@@ -1847,6 +1849,7 @@ fn string_ascii<B: JsonBuffer>(
             pos = unicode_escape(buf, pos, 0xd800 + (offset >> 10));
             pos = unicode_escape(buf, pos, 0xdc00 + (offset & 0x3ff));
         }
+        // mutants-timeout: `+= with *=` the index stays at zero
         index += len;
     }
     buf[pos] = b'"';

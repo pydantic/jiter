@@ -1417,20 +1417,31 @@ fn other_formats_fail<E: Fail>() {
         .indent("                                        ");
     let compact = AsciiFormat::new(CompactFormat).escape_delete(true);
     let pretty = AsciiFormat::new(PrettyFormat::new(40));
-    check_limits::<E, _>(|buf| JsonWriter::with_format(buf, custom));
-    check_limits::<E, _>(|buf| JsonWriter::with_format(buf, long));
-    check_limits::<E, _>(|buf| JsonWriter::with_format(buf, compact));
-    check_limits::<E, _>(|buf| JsonWriter::with_format(buf, pretty));
+    // what follows a value, a separator and a line at the deepest level of `write_everything`, is
+    // written before it is known whether it stays
+    let deepest = 4;
+    check_limits::<E, _>(3 + 1 + 2 * deepest, |buf| JsonWriter::with_format(buf, custom));
+    check_limits::<E, _>(19 + 1 + 40 * deepest, |buf| JsonWriter::with_format(buf, long));
+    check_limits::<E, _>(0, |buf| JsonWriter::with_format(buf, compact));
+    check_limits::<E, _>(1 + 40 * deepest, |buf| JsonWriter::with_format(buf, pretty));
 }
 
-fn check_limits<E: Fail, F: jiter::JsonFormat>(writer: impl Fn(&mut Limited<E>) -> JsonWriter<'_, F, Limited<E>>) {
+/// Write [`write_everything`] at every limit up to more than it needs, where a write fails only
+/// when the limit leaves no more than the writer's room and `ahead` bytes after the JSON.
+fn check_limits<E: Fail, F: jiter::JsonFormat>(
+    ahead: usize,
+    writer: impl Fn(&mut Limited<E>) -> JsonWriter<'_, F, Limited<E>>,
+) {
     let whole = write_limited::<F, E>(usize::MAX, &writer).unwrap();
     serde_json::from_slice::<serde_json::Value>(&whole).unwrap();
     let mut failed = 0;
     for limit in 0..whole.len() + 200 {
-        match write_limited::<F, E>(limit, &writer) {
-            Some(json) => assert_eq!(json, whole, "limit {limit}"),
-            None => failed += 1,
+        if let Some(json) = write_limited::<F, E>(limit, &writer) {
+            assert_eq!(json, whole, "limit {limit}");
+        } else {
+            // the room a writer keeps beyond the JSON, after the six bytes of the prefix
+            assert!(limit < 6 + whole.len() + 64 + ahead, "limit {limit}");
+            failed += 1;
         }
     }
     assert!(failed > whole.len());
@@ -1602,4 +1613,23 @@ fn buffer_made_only_as_long_as_asked() {
             .ensure_ascii(true)
             .escape_delete(true),
     );
+}
+
+/// A string longer than the step a `Vec` is made longer by, with a character to escape and one
+/// that is not ASCII, from a format that can escape what is not ASCII but does not.
+#[test]
+fn long_string_not_escaped_to_ascii() {
+    let mut string = "é".repeat(10_000);
+    string.push('\n');
+    let value = JsonValue::Str(string.into());
+    let custom = Layout {
+        item: ",",
+        key: ":",
+        indent: None,
+        ascii: false,
+        escape_delete: false,
+    };
+    assert_eq!(custom.write(&value).as_bytes(), value.to_json());
+    let ascii = Layout { ascii: true, ..custom };
+    assert_eq!(ascii.write(&value), ascii.reference(&value));
 }
