@@ -52,6 +52,7 @@
 //! `serde_json`'s `RawValue`, and its `Number` under the `arbitrary_precision` feature, rely on
 //! a private arrangement with `serde_json`'s own serializer and are not written as it writes them.
 
+use std::collections::TryReserveError;
 use std::fmt::{self, Display};
 
 mod ser;
@@ -85,7 +86,8 @@ impl Display for EnumError {
     }
 }
 
-/// An error from deserializing JSON with [`JiterDeserializer`].
+/// An error from deserializing JSON with [`JiterDeserializer`], or from serializing a value as
+/// JSON.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// A JSON syntax error from the parser.
@@ -96,6 +98,15 @@ pub enum Error {
     Data { message: String, index: usize },
     /// A malformed enum encoding.
     Enum { kind: EnumError, index: usize },
+    /// The memory for the JSON being written could not be allocated.
+    Allocation(TryReserveError),
+}
+
+impl From<TryReserveError> for Error {
+    #[cold]
+    fn from(error: TryReserveError) -> Self {
+        Self::Allocation(error)
+    }
 }
 
 impl Error {
@@ -104,7 +115,7 @@ impl Error {
         match self {
             Self::Syntax(err) => Some(err.index),
             Self::Data { index, .. } | Self::Enum { index, .. } => Some(*index),
-            Self::Message(_) => None,
+            Self::Message(_) | Self::Allocation(_) => None,
         }
     }
 
@@ -120,6 +131,7 @@ impl Error {
             Self::Data { message, index } => format!("{message} at {}", LinePosition::find(data, *index)),
             Self::Enum { kind, index } => format!("{kind} at {}", LinePosition::find(data, *index)),
             Self::Message(message) => message.clone(),
+            Self::Allocation(_) => self.to_string(),
         }
     }
 
@@ -142,6 +154,7 @@ impl Display for Error {
             Self::Data { message, index } => write!(f, "{message} at index {index}"),
             Self::Enum { kind, index } => write!(f, "{kind} at index {index}"),
             Self::Message(message) => f.write_str(message),
+            Self::Allocation(err) => write!(f, "cannot allocate the memory for the JSON: {err}"),
         }
     }
 }
@@ -150,6 +163,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Syntax(err) => Some(err),
+            Self::Allocation(err) => Some(err),
             Self::Data { .. } | Self::Enum { .. } | Self::Message(_) => None,
         }
     }

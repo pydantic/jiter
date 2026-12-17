@@ -9,17 +9,17 @@ use jiter::JsonWriter;
 
 let mut json = Vec::new();
 let mut writer = JsonWriter::new(&mut json);
-writer.start_object();
-writer.write_key("name");
-writer.write_str("John Doe");
-writer.write_key("age");
-writer.write_u64(43);
-writer.write_key("phones");
-writer.start_array();
-writer.write_str("+44 1234567");
-writer.write_str("+44 2345678");
-writer.end_array();
-writer.end_object();
+writer.start_object().unwrap();
+writer.write_key("name").unwrap();
+writer.write_str("John Doe").unwrap();
+writer.write_key("age").unwrap();
+writer.write_u64(43).unwrap();
+writer.write_key("phones").unwrap();
+writer.start_array().unwrap();
+writer.write_str("+44 1234567").unwrap();
+writer.write_str("+44 2345678").unwrap();
+writer.end_array().unwrap();
+writer.end_object().unwrap();
 writer.finish();
 
 assert_eq!(json, br#"{"name":"John Doe","age":43,"phones":["+44 1234567","+44 2345678"]}"#);
@@ -41,6 +41,21 @@ To serialize a [`JsonValue`](json-value.md#writing-a-value-back), use `JsonValue
 
 `JsonWriter::new` appends, so anything already in the `Vec` is kept in front of the JSON.
 
+## Errors
+
+Every method that writes returns a `Result`, and the only error is that the buffer could not be made longer.
+For a `Vec<u8>` that is a [`TryReserveError`](https://doc.rust-lang.org/std/collections/struct.TryReserveError.html),
+when the memory cannot be allocated.
+[Another buffer](#other-buffers) has an error type of its own, and can refuse to grow for a reason of its own, such
+as a limit on its size.
+
+After an error the document is incomplete, and the writer should not be written to again.
+`finish` can still be called, and leaves the buffer holding what was in it before the writer was made, followed by
+some part of the JSON.
+
+`JsonValue::to_json` and `to_json_pretty` have no error to return, and panic if the memory cannot be allocated.
+`JsonValue::write_json` returns the error.
+
 ## Values
 
 | Method                                               | Writes                               |
@@ -61,12 +76,12 @@ use jiter::JsonWriter;
 
 let mut json = Vec::new();
 let mut writer = JsonWriter::new(&mut json);
-writer.start_array();
-writer.write_f64(0.1 + 0.2);
-writer.write_f64(1e21);
-writer.write_f64(f64::NAN);
-writer.write_str("tab\t \"quoted\" é");
-writer.end_array();
+writer.start_array().unwrap();
+writer.write_f64(0.1 + 0.2).unwrap();
+writer.write_f64(1e21).unwrap();
+writer.write_f64(f64::NAN).unwrap();
+writer.write_str("tab\t \"quoted\" é").unwrap();
+writer.end_array().unwrap();
 writer.finish();
 
 assert_eq!(String::from_utf8(json).unwrap(), r#"[0.30000000000000004,1e+21,null,"tab\t \"quoted\" é"]"#);
@@ -87,12 +102,12 @@ let cached = r#"{"id":7,"tags":["a","b"]}"#;
 
 let mut json = Vec::new();
 let mut writer = JsonWriter::new(&mut json);
-writer.start_object();
-writer.write_key("count");
-writer.write_u64(1);
-writer.write_key("item");
-writer.write_raw(cached);
-writer.end_object();
+writer.start_object().unwrap();
+writer.write_key("count").unwrap();
+writer.write_u64(1).unwrap();
+writer.write_key("item").unwrap();
+writer.write_raw(cached).unwrap();
+writer.end_object().unwrap();
 writer.finish();
 
 assert_eq!(json, br#"{"count":1,"item":{"id":7,"tags":["a","b"]}}"#);
@@ -108,10 +123,10 @@ use jiter::JsonWriter;
 
 let mut json = Vec::new();
 let mut writer = JsonWriter::new(&mut json);
-writer.start_object();
-writer.write_key_u64(404);
-writer.write_str("not found");
-writer.end_object();
+writer.start_object().unwrap();
+writer.write_key_u64(404).unwrap();
+writer.write_str("not found").unwrap();
+writer.end_object().unwrap();
 writer.finish();
 
 assert_eq!(json, br#"{"404":"not found"}"#);
@@ -136,18 +151,18 @@ use jiter::JsonWriter;
 
 let mut json = Vec::new();
 let mut writer = JsonWriter::pretty(&mut json, 2);
-writer.start_object();
-writer.write_key("name");
-writer.write_str("jiter");
-writer.write_key("versions");
-writer.start_array();
-writer.write_u64(1);
-writer.write_f64(2.5);
-writer.end_array();
-writer.write_key("tags");
-writer.start_array();
-writer.end_array();
-writer.end_object();
+writer.start_object().unwrap();
+writer.write_key("name").unwrap();
+writer.write_str("jiter").unwrap();
+writer.write_key("versions").unwrap();
+writer.start_array().unwrap();
+writer.write_u64(1).unwrap();
+writer.write_f64(2.5).unwrap();
+writer.end_array().unwrap();
+writer.write_key("tags").unwrap();
+writer.start_array().unwrap();
+writer.end_array().unwrap();
+writer.end_object().unwrap();
 writer.finish();
 
 let expected = r#"{
@@ -183,10 +198,10 @@ let mut json = Vec::with_capacity(b"[1,2]".len() + <Vec<u8> as JsonBuffer>::ROOM
 let allocation = json.as_ptr();
 
 let mut writer = JsonWriter::new(&mut json);
-writer.start_array();
-writer.write_u64(1);
-writer.write_u64(2);
-writer.end_array();
+writer.start_array().unwrap();
+writer.write_u64(1).unwrap();
+writer.write_u64(2).unwrap();
+writer.end_array().unwrap();
 writer.finish();
 
 assert_eq!(json, b"[1,2]");
@@ -204,10 +219,10 @@ let mut lengths = Vec::new();
 for id in [1, 22, 333] {
     json.clear();
     let mut writer = JsonWriter::new(&mut json);
-    writer.start_object();
-    writer.write_key("id");
-    writer.write_u64(id);
-    writer.end_object();
+    writer.start_object().unwrap();
+    writer.write_key("id").unwrap();
+    writer.write_u64(id).unwrap();
+    writer.end_object().unwrap();
     writer.finish();
     lengths.push(json.len());
 }
@@ -223,24 +238,30 @@ The trait is for a buffer whose bytes are all initialized and which can be made 
 where it is wanted without a copy.
 The Python package uses it to write straight into the `bytes` object that `to_json` returns.
 
-An implementation dereferences to its bytes, and has two methods:
+An implementation dereferences to its bytes, and has an error type and two methods:
 
-- `extend_zeroed(len)` makes the buffer `len` bytes long, with zeros in the new bytes.
+- `Error` is what the writer's methods return when the buffer cannot be made longer.
+- `extend_zeroed(len)` makes the buffer `len` bytes long, with zeros in the new bytes, or returns an error and
+  leaves the buffer as it was.
 - `truncate(len)` makes it shorter.
+
+This buffer holds no more than a limit it is given:
 
 ```rust
 use std::ops::{Deref, DerefMut};
 
 use jiter::{JsonBuffer, JsonWriter};
 
-/// Counts how many times the writer made it longer.
-#[derive(Default)]
-struct Counted {
+/// Bytes that are not made longer than `limit`.
+struct Limited {
     bytes: Vec<u8>,
-    extended: usize,
+    limit: usize,
 }
 
-impl Deref for Counted {
+#[derive(Debug, PartialEq)]
+struct TooLong;
+
+impl Deref for Limited {
     type Target = [u8];
 
     fn deref(&self) -> &[u8] {
@@ -248,16 +269,23 @@ impl Deref for Counted {
     }
 }
 
-impl DerefMut for Counted {
+impl DerefMut for Limited {
     fn deref_mut(&mut self) -> &mut [u8] {
         &mut self.bytes
     }
 }
 
-impl JsonBuffer for Counted {
-    fn extend_zeroed(&mut self, len: usize) {
-        self.extended += 1;
+impl JsonBuffer for Limited {
+    type Error = TooLong;
+
+    const MIN_LEN: usize = 16;
+
+    fn extend_zeroed(&mut self, len: usize) -> Result<(), TooLong> {
+        if len > self.limit {
+            return Err(TooLong);
+        }
         self.bytes.resize(len, 0);
+        Ok(())
     }
 
     fn truncate(&mut self, len: usize) {
@@ -265,13 +293,14 @@ impl JsonBuffer for Counted {
     }
 }
 
-let mut buffer = Counted::default();
+let mut buffer = Limited { bytes: Vec::new(), limit: 32 };
 let mut writer = JsonWriter::new(&mut buffer);
-writer.write_str("hello");
+writer.write_str("hello").unwrap();
 writer.finish();
-
 assert_eq!(buffer.bytes, br#""hello""#);
-assert_eq!(buffer.extended, 1);
+
+let mut writer = JsonWriter::new(&mut buffer);
+assert_eq!(writer.write_str(&"long ".repeat(10)), Err(TooLong));
 ```
 
 The trait's other items have defaults, and set how the buffer grows:
@@ -290,6 +319,8 @@ The trait's other items have defaults, and set how the buffer grows:
   writer of one number or a short string does not have to make it longer again.
   The default makes the buffer at least `MIN_LEN` long whatever `capacity` returns, so a buffer with a `capacity` of
   its own should have a `make_room` of its own, as `Vec<u8>` has.
+  A writer made with a buffer that fails here is still usable, and a method that writes returns an error only if the
+  buffer still cannot be made longer when that method needs the room.
 
 ## Matching `serde_json`
 

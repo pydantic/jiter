@@ -382,7 +382,7 @@ fn micro_scalars(c: &mut Criterion) {
         buf.clear();
         expected.clear();
         let mut writer = JsonWriter::new(&mut buf);
-        writer.write_i64(int);
+        writer.write_i64(int).unwrap();
         writer.finish();
         serde_json::to_writer(&mut expected, &int).unwrap();
         assert_eq!(buf, expected);
@@ -393,7 +393,7 @@ fn micro_scalars(c: &mut Criterion) {
             for &int in black_box(&ints) {
                 buf.clear();
                 let mut writer = JsonWriter::new(&mut buf);
-                writer.write_i64(int);
+                writer.write_i64(int).unwrap();
                 writer.finish();
                 total += black_box(&buf[..]).len();
             }

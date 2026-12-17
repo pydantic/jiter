@@ -89,12 +89,12 @@ fn without_key(json: &[u8], remove: &str) -> Result<Vec<u8>, JiterError> {
     let mut writer = JsonWriter::new(&mut out);
     let mut jiter = Jiter::new(json);
 
-    writer.start_object();
+    writer.start_object().unwrap();
     let mut next = jiter.next_object()?;
     while let Some(key) = next {
         let keep = key != remove;
         if keep {
-            writer.write_key(key);
+            writer.write_key(key).unwrap();
         }
         // move to the first byte of the value, then past the value
         jiter.peek()?;
@@ -102,11 +102,11 @@ fn without_key(json: &[u8], remove: &str) -> Result<Vec<u8>, JiterError> {
         jiter.next_skip()?;
         if keep {
             let value = std::str::from_utf8(jiter.slice_to_current(start)).expect("the input is UTF-8");
-            writer.write_raw(value);
+            writer.write_raw(value).unwrap();
         }
         next = jiter.next_key()?;
     }
-    writer.end_object();
+    writer.end_object().unwrap();
     writer.finish();
     jiter.finish()?;
     Ok(out)
@@ -203,21 +203,21 @@ use jiter::JsonWriter;
 
 fn write_page(json: &mut Vec<u8>, rows: impl Iterator<Item = (u64, f64)>, summary: &str) {
     let mut writer = JsonWriter::new(json);
-    writer.start_object();
-    writer.write_key("rows");
-    writer.start_array();
+    writer.start_object().unwrap();
+    writer.write_key("rows").unwrap();
+    writer.start_array().unwrap();
     for (id, score) in rows {
-        writer.start_object();
-        writer.write_key("id");
-        writer.write_u64(id);
-        writer.write_key("score");
-        writer.write_f64(score);
-        writer.end_object();
+        writer.start_object().unwrap();
+        writer.write_key("id").unwrap();
+        writer.write_u64(id).unwrap();
+        writer.write_key("score").unwrap();
+        writer.write_f64(score).unwrap();
+        writer.end_object().unwrap();
     }
-    writer.end_array();
-    writer.write_key("summary");
-    writer.write_raw(summary);
-    writer.end_object();
+    writer.end_array().unwrap();
+    writer.write_key("summary").unwrap();
+    writer.write_raw(summary).unwrap();
+    writer.end_object().unwrap();
     writer.finish();
 }
 

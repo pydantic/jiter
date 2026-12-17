@@ -52,6 +52,10 @@ required-features = ["python"]
 name = "serde"
 required-features = ["serde"]
 
+[[test]]
+name = "allocation"
+required-features = ["serde"]
+
 [[bench]]
 name = "main"
 harness = false
