@@ -2,8 +2,9 @@
 
 The times come from the run behind the tables in `docs/performance/index.md`: `cargo bench -p jiter -F python,serde`
 for Rust, where reading a document is its `*_jiter_value_parse` benchmark and any other task its `*_jiter_value`
-one, and `crates/jiter-python/bench.py --mode both jiter jiter-cache json orjson ujson` for Python, where jiter's
-reading time is `jiter-cache`, `from_json` with its default settings. Change them together, then run this script.
+one, and `crates/jiter-python/bench.py --mode both jiter jiter-cache jiter-keys json orjson ujson` with a PGO build
+for Python, where jiter's reading time is the fastest of its three cache modes, which the task's note names.
+Change them together, then run this script.
 
 Each chart has a column of tasks for reading JSON and one for writing it. A task has a bar for each library,
 whose length is its time as a share of the slowest library's time for that task, so a shorter bar is faster and
@@ -19,8 +20,9 @@ from pathlib import Path
 
 IMG = Path(__file__).parent.parent / 'docs' / 'img'
 
-# a task is (name, times in microseconds in the order of the chart's libraries)
-Task = tuple[str, tuple[float, ...]]
+# a task is (name, times in microseconds in the order of the chart's libraries, and a note shown before jiter's
+# name, such as the cache mode its time is for, or '')
+Task = tuple[str, tuple[float, ...], str]
 
 
 @dataclass
@@ -37,20 +39,20 @@ PYTHON = Chart(
     title="Time to read and to write JSON in Python, with jiter, orjson, ujson and the standard library's json",
     libraries=('jiter', 'orjson', 'ujson', 'json'),
     reading=[
-        ('twitter', (720.74, 554.88, 1132.77, 2378.86)),
-        ('citm_catalog', (1750.16, 1353.51, 2219.39, 4858.14)),
-        ('canada', (4206.22, 3470.76, 7311.44, 18105.86)),
-        ('medium_response', (2.79, 2.6, 4.87, 7.13)),
-        ('floats_array', (24.14, 16.8, 67.63, 160.13)),
-        ('string_array_unique', (250.13, 168.76, 194.34, 233.16)),
+        ('twitter', (731.26, 555.32, 1145.48, 2397.21), 'cache=all'),
+        ('citm_catalog', (1735.72, 1363.56, 2246.63, 4894.78), 'cache=all'),
+        ('canada', (4076.83, 3477.94, 7330.37, 18126.69), 'cache=keys'),
+        ('medium_response', (2.73, 2.54, 4.87, 7.02), 'cache=all'),
+        ('floats_array', (23.53, 16.55, 66.63, 156.24), 'cache=keys'),
+        ('string_array_unique', (168.84, 173.79, 198.3, 236.13), 'cache=keys'),
     ],
     writing=[
-        ('twitter', (196.89, 161.22, 749.97, 889.69)),
-        ('citm_catalog', (452.39, 320.79, 1475.61, 1903.6)),
-        ('canada', (1688.79, 2586.53, 8969.51, 32076.89)),
-        ('medium_response', (1.13, 0.91, 3.65, 5.44)),
-        ('floats_array', (12.82, 21.49, 71.15, 276.58)),
-        ('string_array_unique', (53.29, 46.67, 133.11, 180.89)),
+        ('twitter', (195.65, 162.29, 748.36, 896.6), ''),
+        ('citm_catalog', (446.33, 319.33, 1495.69, 1902.95), ''),
+        ('canada', (1700.49, 2236.4, 8924.94, 31922.88), ''),
+        ('medium_response', (1.09, 0.89, 3.61, 5.4), ''),
+        ('floats_array', (12.45, 14.79, 69.73, 271.08), ''),
+        ('string_array_unique', (55.29, 47.14, 134.04, 189.21), ''),
     ],
 )
 
@@ -59,24 +61,24 @@ RUST = Chart(
     title='Time to read and to write JSON in Rust, with jiter and serde_json',
     libraries=('jiter', 'serde_json'),
     reading=[
-        ('twitter', (422.47, 1426.0)),
-        ('citm_catalog', (1385.4, 3365.1)),
-        ('canada', (3823.2, 13859.0)),
-        ('medium_response', (1.9177, 6.4664)),
-        ('string_array', (0.7742, 2.7758)),
-        ('floats_array', (19.495, 105.08)),
-        ('bigints_array', (12.534, 63.772)),
-        ('json_cases_all', (22025.0, 86262.0)),
+        ('twitter', (422.47, 1426.0), ''),
+        ('citm_catalog', (1385.4, 3365.1), ''),
+        ('canada', (3823.2, 13859.0), ''),
+        ('medium_response', (1.9177, 6.4664), ''),
+        ('string_array', (0.7742, 2.7758), ''),
+        ('floats_array', (19.495, 105.08), ''),
+        ('bigints_array', (12.534, 63.772), ''),
+        ('json_cases_all', (22025.0, 86262.0), ''),
     ],
     writing=[
-        ('twitter', (82.844, 260.76)),
-        ('citm_catalog', (143.32, 335.57)),
-        ('canada', (1290.5, 1489.0)),
-        ('micro_ints_mixed', (45.819, 73.728)),
-        ('micro_floats_short', (63.988, 131.31)),
-        ('micro_strings_medium', (13.845, 65.47)),
-        ('micro_strings_non_ascii', (11.727, 56.417)),
-        ('micro_struct_records', (74.488, 207.2)),
+        ('twitter', (82.844, 260.76), ''),
+        ('citm_catalog', (143.32, 335.57), ''),
+        ('canada', (1290.5, 1489.0), ''),
+        ('micro_ints_mixed', (45.819, 73.728), ''),
+        ('micro_floats_short', (63.988, 131.31), ''),
+        ('micro_strings_medium', (13.845, 65.47), ''),
+        ('micro_strings_non_ascii', (11.727, 56.417), ''),
+        ('micro_struct_records', (74.488, 207.2), ''),
     ],
 )
 
@@ -134,14 +136,16 @@ def render(chart: Chart) -> str:
                 size=11,
             )
         )
-        for index, (name, times) in enumerate(tasks):
-            parts.extend(task(chart, x, MARGIN_TOP + index * task_height, name, times))
+        for index, (name, times, note) in enumerate(tasks):
+            parts.extend(
+                task(chart, x, MARGIN_TOP + index * task_height, name, times, note)
+            )
     parts.append('</svg>')
     return '\n'.join(parts) + '\n'
 
 
 def task(
-    chart: Chart, x: float, y: float, name: str, times: tuple[float, ...]
+    chart: Chart, x: float, y: float, name: str, times: tuple[float, ...], note: str
 ) -> list[str]:
     """One task: its name, then a labelled bar for each library."""
     parts = [text(x + LABEL_WIDTH, y + 13, name, size=12, weight=600)]
@@ -152,6 +156,8 @@ def task(
         label = library
         if library in TAGS:
             label = f"<tspan fill='{TAG}' font-size='9' font-weight='600'>{TAGS[library]}</tspan> {library}"
+        elif library == 'jiter' and note:
+            label = f"<tspan font-size='9'>{note}</tspan> {library}"
         parts.append(text(x + LABEL_WIDTH - 8, baseline, label, anchor='end'))
         width = max(2.0, BAR_WIDTH * time / slowest)
         parts.append(bar(x + LABEL_WIDTH, y, width, jiter=library == 'jiter'))

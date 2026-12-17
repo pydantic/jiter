@@ -3,161 +3,161 @@
 <text x='126.0' y='18.0' text-anchor='start' fill='#8a8f98' font-size='15' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>Reading JSON</text>
 <text x='126.0' y='36.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>shorter is faster, 2.0x is twice the time jiter takes</text>
 <text x='126.0' y='65.0' text-anchor='start' fill='#8a8f98' font-size='12' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>twitter</text>
-<text x='118.0' y='84.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>jiter</text>
-<path d='M126,74 H167.5 A3.0,3.0 0 0 1 170.5,77.0 V83.0 A3.0,3.0 0 0 1 167.5,86 H126 Z' fill='#e520e9'/>
-<text x='176.5' y='84.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>721 µs</text>
+<text x='118.0' y='84.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan font-size='9'>cache=all</tspan> jiter</text>
+<path d='M126,74 H167.8 A3.0,3.0 0 0 1 170.8,77.0 V83.0 A3.0,3.0 0 0 1 167.8,86 H126 Z' fill='#e520e9'/>
+<text x='176.8' y='84.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>731 µs</text>
 <text x='118.0' y='100.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> orjson</text>
-<path d='M126,90 H157.3 A3.0,3.0 0 0 1 160.3,93.0 V99.0 A3.0,3.0 0 0 1 157.3,102 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='166.3' y='100.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>555 µs <tspan font-weight='700'>0.8x</tspan></text>
+<path d='M126,90 H157.1 A3.0,3.0 0 0 1 160.1,93.0 V99.0 A3.0,3.0 0 0 1 157.1,102 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='166.1' y='100.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>555 µs <tspan font-weight='700'>0.8x</tspan></text>
 <text x='118.0' y='116.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> ujson</text>
-<path d='M126,106 H193.0 A3.0,3.0 0 0 1 196.0,109.0 V115.0 A3.0,3.0 0 0 1 193.0,118 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='202.0' y='116.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>1.13 ms <tspan font-weight='700'>1.6x</tspan></text>
+<path d='M126,106 H193.2 A3.0,3.0 0 0 1 196.2,109.0 V115.0 A3.0,3.0 0 0 1 193.2,118 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='202.2' y='116.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>1.15 ms <tspan font-weight='700'>1.6x</tspan></text>
 <text x='118.0' y='132.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>json</text>
 <path d='M126,122 H270.0 A3.0,3.0 0 0 1 273.0,125.0 V131.0 A3.0,3.0 0 0 1 270.0,134 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='279.0' y='132.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>2.38 ms <tspan font-weight='700'>3.3x</tspan></text>
+<text x='279.0' y='132.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>2.4 ms <tspan font-weight='700'>3.3x</tspan></text>
 <text x='126.0' y='161.0' text-anchor='start' fill='#8a8f98' font-size='12' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>citm_catalog</text>
-<text x='118.0' y='180.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>jiter</text>
-<path d='M126,170 H176.0 A3.0,3.0 0 0 1 179.0,173.0 V179.0 A3.0,3.0 0 0 1 176.0,182 H126 Z' fill='#e520e9'/>
-<text x='185.0' y='180.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>1.75 ms</text>
+<text x='118.0' y='180.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan font-size='9'>cache=all</tspan> jiter</text>
+<path d='M126,170 H175.1 A3.0,3.0 0 0 1 178.1,173.0 V179.0 A3.0,3.0 0 0 1 175.1,182 H126 Z' fill='#e520e9'/>
+<text x='184.1' y='180.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>1.74 ms</text>
 <text x='118.0' y='196.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> orjson</text>
 <path d='M126,186 H164.0 A3.0,3.0 0 0 1 167.0,189.0 V195.0 A3.0,3.0 0 0 1 164.0,198 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='173.0' y='196.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>1.35 ms <tspan font-weight='700'>0.8x</tspan></text>
+<text x='173.0' y='196.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>1.36 ms <tspan font-weight='700'>0.8x</tspan></text>
 <text x='118.0' y='212.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> ujson</text>
-<path d='M126,202 H190.2 A3.0,3.0 0 0 1 193.2,205.0 V211.0 A3.0,3.0 0 0 1 190.2,214 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='199.2' y='212.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>2.22 ms <tspan font-weight='700'>1.3x</tspan></text>
+<path d='M126,202 H190.5 A3.0,3.0 0 0 1 193.5,205.0 V211.0 A3.0,3.0 0 0 1 190.5,214 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='199.5' y='212.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>2.25 ms <tspan font-weight='700'>1.3x</tspan></text>
 <text x='118.0' y='228.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>json</text>
 <path d='M126,218 H270.0 A3.0,3.0 0 0 1 273.0,221.0 V227.0 A3.0,3.0 0 0 1 270.0,230 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='279.0' y='228.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>4.86 ms <tspan font-weight='700'>2.8x</tspan></text>
+<text x='279.0' y='228.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>4.89 ms <tspan font-weight='700'>2.8x</tspan></text>
 <text x='126.0' y='257.0' text-anchor='start' fill='#8a8f98' font-size='12' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>canada</text>
-<text x='118.0' y='276.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>jiter</text>
-<path d='M126,266 H157.1 A3.0,3.0 0 0 1 160.1,269.0 V275.0 A3.0,3.0 0 0 1 157.1,278 H126 Z' fill='#e520e9'/>
-<text x='166.1' y='276.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>4.21 ms</text>
+<text x='118.0' y='276.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan font-size='9'>cache=keys</tspan> jiter</text>
+<path d='M126,266 H156.1 A3.0,3.0 0 0 1 159.1,269.0 V275.0 A3.0,3.0 0 0 1 156.1,278 H126 Z' fill='#e520e9'/>
+<text x='165.1' y='276.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>4.08 ms</text>
 <text x='118.0' y='292.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> orjson</text>
 <path d='M126,282 H151.2 A3.0,3.0 0 0 1 154.2,285.0 V291.0 A3.0,3.0 0 0 1 151.2,294 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='160.2' y='292.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>3.47 ms <tspan font-weight='700'>0.8x</tspan></text>
+<text x='160.2' y='292.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>3.48 ms <tspan font-weight='700'>0.9x</tspan></text>
 <text x='118.0' y='308.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> ujson</text>
 <path d='M126,298 H182.4 A3.0,3.0 0 0 1 185.4,301.0 V307.0 A3.0,3.0 0 0 1 182.4,310 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='191.4' y='308.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>7.31 ms <tspan font-weight='700'>1.7x</tspan></text>
+<text x='191.4' y='308.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>7.33 ms <tspan font-weight='700'>1.8x</tspan></text>
 <text x='118.0' y='324.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>json</text>
 <path d='M126,314 H270.0 A3.0,3.0 0 0 1 273.0,317.0 V323.0 A3.0,3.0 0 0 1 270.0,326 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='279.0' y='324.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>18.1 ms <tspan font-weight='700'>4.3x</tspan></text>
+<text x='279.0' y='324.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>18.1 ms <tspan font-weight='700'>4.4x</tspan></text>
 <text x='126.0' y='353.0' text-anchor='start' fill='#8a8f98' font-size='12' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>medium_response</text>
-<text x='118.0' y='372.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>jiter</text>
-<path d='M126,362 H180.5 A3.0,3.0 0 0 1 183.5,365.0 V371.0 A3.0,3.0 0 0 1 180.5,374 H126 Z' fill='#e520e9'/>
-<text x='189.5' y='372.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>2.79 µs</text>
+<text x='118.0' y='372.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan font-size='9'>cache=all</tspan> jiter</text>
+<path d='M126,362 H180.2 A3.0,3.0 0 0 1 183.2,365.0 V371.0 A3.0,3.0 0 0 1 180.2,374 H126 Z' fill='#e520e9'/>
+<text x='189.2' y='372.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>2.73 µs</text>
 <text x='118.0' y='388.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> orjson</text>
-<path d='M126,378 H176.6 A3.0,3.0 0 0 1 179.6,381.0 V387.0 A3.0,3.0 0 0 1 176.6,390 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='185.6' y='388.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>2.6 µs <tspan font-weight='700'>0.9x</tspan></text>
+<path d='M126,378 H176.2 A3.0,3.0 0 0 1 179.2,381.0 V387.0 A3.0,3.0 0 0 1 176.2,390 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='185.2' y='388.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>2.54 µs <tspan font-weight='700'>0.9x</tspan></text>
 <text x='118.0' y='404.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> ujson</text>
-<path d='M126,394 H223.4 A3.0,3.0 0 0 1 226.4,397.0 V403.0 A3.0,3.0 0 0 1 223.4,406 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='232.4' y='404.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>4.87 µs <tspan font-weight='700'>1.7x</tspan></text>
+<path d='M126,394 H225.0 A3.0,3.0 0 0 1 228.0,397.0 V403.0 A3.0,3.0 0 0 1 225.0,406 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='234.0' y='404.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>4.87 µs <tspan font-weight='700'>1.8x</tspan></text>
 <text x='118.0' y='420.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>json</text>
 <path d='M126,410 H270.0 A3.0,3.0 0 0 1 273.0,413.0 V419.0 A3.0,3.0 0 0 1 270.0,422 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='279.0' y='420.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>7.13 µs <tspan font-weight='700'>2.6x</tspan></text>
+<text x='279.0' y='420.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>7.02 µs <tspan font-weight='700'>2.6x</tspan></text>
 <text x='126.0' y='449.0' text-anchor='start' fill='#8a8f98' font-size='12' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>floats_array</text>
-<text x='118.0' y='468.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>jiter</text>
-<path d='M126,458 H145.2 A3.0,3.0 0 0 1 148.2,461.0 V467.0 A3.0,3.0 0 0 1 145.2,470 H126 Z' fill='#e520e9'/>
-<text x='154.2' y='468.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>24.1 µs</text>
+<text x='118.0' y='468.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan font-size='9'>cache=keys</tspan> jiter</text>
+<path d='M126,458 H145.1 A3.0,3.0 0 0 1 148.1,461.0 V467.0 A3.0,3.0 0 0 1 145.1,470 H126 Z' fill='#e520e9'/>
+<text x='154.1' y='468.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>23.5 µs</text>
 <text x='118.0' y='484.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> orjson</text>
-<path d='M126,474 H138.4 A3.0,3.0 0 0 1 141.4,477.0 V483.0 A3.0,3.0 0 0 1 138.4,486 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='147.4' y='484.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>16.8 µs <tspan font-weight='700'>0.7x</tspan></text>
+<path d='M126,474 H138.6 A3.0,3.0 0 0 1 141.6,477.0 V483.0 A3.0,3.0 0 0 1 138.6,486 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='147.6' y='484.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>16.6 µs <tspan font-weight='700'>0.7x</tspan></text>
 <text x='118.0' y='500.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> ujson</text>
-<path d='M126,490 H185.1 A3.0,3.0 0 0 1 188.1,493.0 V499.0 A3.0,3.0 0 0 1 185.1,502 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='194.1' y='500.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>67.6 µs <tspan font-weight='700'>2.8x</tspan></text>
+<path d='M126,490 H185.7 A3.0,3.0 0 0 1 188.7,493.0 V499.0 A3.0,3.0 0 0 1 185.7,502 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='194.7' y='500.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>66.6 µs <tspan font-weight='700'>2.8x</tspan></text>
 <text x='118.0' y='516.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>json</text>
 <path d='M126,506 H270.0 A3.0,3.0 0 0 1 273.0,509.0 V515.0 A3.0,3.0 0 0 1 270.0,518 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='279.0' y='516.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>160 µs <tspan font-weight='700'>6.6x</tspan></text>
+<text x='279.0' y='516.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>156 µs <tspan font-weight='700'>6.6x</tspan></text>
 <text x='126.0' y='545.0' text-anchor='start' fill='#8a8f98' font-size='12' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>string_array_unique</text>
-<text x='118.0' y='564.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>jiter</text>
-<path d='M126,554 H270.0 A3.0,3.0 0 0 1 273.0,557.0 V563.0 A3.0,3.0 0 0 1 270.0,566 H126 Z' fill='#e520e9'/>
-<text x='279.0' y='564.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>250 µs</text>
+<text x='118.0' y='564.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan font-size='9'>cache=keys</tspan> jiter</text>
+<path d='M126,554 H228.1 A3.0,3.0 0 0 1 231.1,557.0 V563.0 A3.0,3.0 0 0 1 228.1,566 H126 Z' fill='#e520e9'/>
+<text x='237.1' y='564.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>169 µs</text>
 <text x='118.0' y='580.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> orjson</text>
-<path d='M126,570 H222.2 A3.0,3.0 0 0 1 225.2,573.0 V579.0 A3.0,3.0 0 0 1 222.2,582 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='231.2' y='580.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>169 µs <tspan font-weight='700'>0.7x</tspan></text>
+<path d='M126,570 H231.2 A3.0,3.0 0 0 1 234.2,573.0 V579.0 A3.0,3.0 0 0 1 231.2,582 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='240.2' y='580.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>174 µs <tspan font-weight='700'>1.0x</tspan></text>
 <text x='118.0' y='596.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> ujson</text>
-<path d='M126,586 H237.2 A3.0,3.0 0 0 1 240.2,589.0 V595.0 A3.0,3.0 0 0 1 237.2,598 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='246.2' y='596.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>194 µs <tspan font-weight='700'>0.8x</tspan></text>
+<path d='M126,586 H246.4 A3.0,3.0 0 0 1 249.4,589.0 V595.0 A3.0,3.0 0 0 1 246.4,598 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='255.4' y='596.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>198 µs <tspan font-weight='700'>1.2x</tspan></text>
 <text x='118.0' y='612.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>json</text>
-<path d='M126,602 H260.0 A3.0,3.0 0 0 1 263.0,605.0 V611.0 A3.0,3.0 0 0 1 260.0,614 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='269.0' y='612.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>233 µs <tspan font-weight='700'>0.9x</tspan></text>
+<path d='M126,602 H270.0 A3.0,3.0 0 0 1 273.0,605.0 V611.0 A3.0,3.0 0 0 1 270.0,614 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='279.0' y='612.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>236 µs <tspan font-weight='700'>1.4x</tspan></text>
 <text x='521.0' y='18.0' text-anchor='start' fill='#8a8f98' font-size='15' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>Writing JSON</text>
 <text x='521.0' y='36.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>shorter is faster, 2.0x is twice the time jiter takes</text>
 <text x='521.0' y='65.0' text-anchor='start' fill='#8a8f98' font-size='12' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>twitter</text>
 <text x='513.0' y='84.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>jiter</text>
-<path d='M521,74 H550.5 A3.0,3.0 0 0 1 553.5,77.0 V83.0 A3.0,3.0 0 0 1 550.5,86 H521 Z' fill='#e520e9'/>
-<text x='559.5' y='84.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>197 µs</text>
+<path d='M521,74 H550.1 A3.0,3.0 0 0 1 553.1,77.0 V83.0 A3.0,3.0 0 0 1 550.1,86 H521 Z' fill='#e520e9'/>
+<text x='559.1' y='84.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>196 µs</text>
 <text x='513.0' y='100.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> orjson</text>
 <path d='M521,90 H544.6 A3.0,3.0 0 0 1 547.6,93.0 V99.0 A3.0,3.0 0 0 1 544.6,102 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='553.6' y='100.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>161 µs <tspan font-weight='700'>0.8x</tspan></text>
+<text x='553.6' y='100.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>162 µs <tspan font-weight='700'>0.8x</tspan></text>
 <text x='513.0' y='116.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> ujson</text>
-<path d='M521,106 H641.9 A3.0,3.0 0 0 1 644.9,109.0 V115.0 A3.0,3.0 0 0 1 641.9,118 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='650.9' y='116.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>750 µs <tspan font-weight='700'>3.8x</tspan></text>
+<path d='M521,106 H640.7 A3.0,3.0 0 0 1 643.7,109.0 V115.0 A3.0,3.0 0 0 1 640.7,118 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='649.7' y='116.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>748 µs <tspan font-weight='700'>3.8x</tspan></text>
 <text x='513.0' y='132.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>json</text>
 <path d='M521,122 H665.0 A3.0,3.0 0 0 1 668.0,125.0 V131.0 A3.0,3.0 0 0 1 665.0,134 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='674.0' y='132.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>890 µs <tspan font-weight='700'>4.5x</tspan></text>
+<text x='674.0' y='132.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>897 µs <tspan font-weight='700'>4.6x</tspan></text>
 <text x='521.0' y='161.0' text-anchor='start' fill='#8a8f98' font-size='12' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>citm_catalog</text>
 <text x='513.0' y='180.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>jiter</text>
-<path d='M521,170 H552.9 A3.0,3.0 0 0 1 555.9,173.0 V179.0 A3.0,3.0 0 0 1 552.9,182 H521 Z' fill='#e520e9'/>
-<text x='561.9' y='180.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>452 µs</text>
+<path d='M521,170 H552.5 A3.0,3.0 0 0 1 555.5,173.0 V179.0 A3.0,3.0 0 0 1 552.5,182 H521 Z' fill='#e520e9'/>
+<text x='561.5' y='180.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>446 µs</text>
 <text x='513.0' y='196.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> orjson</text>
-<path d='M521,186 H542.8 A3.0,3.0 0 0 1 545.8,189.0 V195.0 A3.0,3.0 0 0 1 542.8,198 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='551.8' y='196.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>321 µs <tspan font-weight='700'>0.7x</tspan></text>
+<path d='M521,186 H542.7 A3.0,3.0 0 0 1 545.7,189.0 V195.0 A3.0,3.0 0 0 1 542.7,198 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='551.7' y='196.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>319 µs <tspan font-weight='700'>0.7x</tspan></text>
 <text x='513.0' y='212.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> ujson</text>
-<path d='M521,202 H631.9 A3.0,3.0 0 0 1 634.9,205.0 V211.0 A3.0,3.0 0 0 1 631.9,214 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='640.9' y='212.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>1.48 ms <tspan font-weight='700'>3.3x</tspan></text>
+<path d='M521,202 H633.5 A3.0,3.0 0 0 1 636.5,205.0 V211.0 A3.0,3.0 0 0 1 633.5,214 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='642.5' y='212.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>1.5 ms <tspan font-weight='700'>3.4x</tspan></text>
 <text x='513.0' y='228.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>json</text>
 <path d='M521,218 H665.0 A3.0,3.0 0 0 1 668.0,221.0 V227.0 A3.0,3.0 0 0 1 665.0,230 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='674.0' y='228.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>1.9 ms <tspan font-weight='700'>4.2x</tspan></text>
+<text x='674.0' y='228.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>1.9 ms <tspan font-weight='700'>4.3x</tspan></text>
 <text x='521.0' y='257.0' text-anchor='start' fill='#8a8f98' font-size='12' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>canada</text>
 <text x='513.0' y='276.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>jiter</text>
-<path d='M521,266 H525.7 A3.0,3.0 0 0 1 528.7,269.0 V275.0 A3.0,3.0 0 0 1 525.7,278 H521 Z' fill='#e520e9'/>
-<text x='534.7' y='276.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>1.69 ms</text>
+<path d='M521,266 H525.8 A3.0,3.0 0 0 1 528.8,269.0 V275.0 A3.0,3.0 0 0 1 525.8,278 H521 Z' fill='#e520e9'/>
+<text x='534.8' y='276.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>1.7 ms</text>
 <text x='513.0' y='292.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> orjson</text>
-<path d='M521,282 H529.9 A3.0,3.0 0 0 1 532.9,285.0 V291.0 A3.0,3.0 0 0 1 529.9,294 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='538.9' y='292.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>2.59 ms <tspan font-weight='700'>1.5x</tspan></text>
+<path d='M521,282 H528.3 A3.0,3.0 0 0 1 531.3,285.0 V291.0 A3.0,3.0 0 0 1 528.3,294 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='537.3' y='292.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>2.24 ms <tspan font-weight='700'>1.3x</tspan></text>
 <text x='513.0' y='308.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> ujson</text>
 <path d='M521,298 H559.1 A3.0,3.0 0 0 1 562.1,301.0 V307.0 A3.0,3.0 0 0 1 559.1,310 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='568.1' y='308.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>8.97 ms <tspan font-weight='700'>5.3x</tspan></text>
+<text x='568.1' y='308.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>8.92 ms <tspan font-weight='700'>5.2x</tspan></text>
 <text x='513.0' y='324.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>json</text>
 <path d='M521,314 H665.0 A3.0,3.0 0 0 1 668.0,317.0 V323.0 A3.0,3.0 0 0 1 665.0,326 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='674.0' y='324.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>32.1 ms <tspan font-weight='700'>19.0x</tspan></text>
+<text x='674.0' y='324.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>31.9 ms <tspan font-weight='700'>18.8x</tspan></text>
 <text x='521.0' y='353.0' text-anchor='start' fill='#8a8f98' font-size='12' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>medium_response</text>
 <text x='513.0' y='372.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>jiter</text>
-<path d='M521,362 H548.5 A3.0,3.0 0 0 1 551.5,365.0 V371.0 A3.0,3.0 0 0 1 548.5,374 H521 Z' fill='#e520e9'/>
-<text x='557.5' y='372.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>1.13 µs</text>
+<path d='M521,362 H547.7 A3.0,3.0 0 0 1 550.7,365.0 V371.0 A3.0,3.0 0 0 1 547.7,374 H521 Z' fill='#e520e9'/>
+<text x='556.7' y='372.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>1.09 µs</text>
 <text x='513.0' y='388.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> orjson</text>
-<path d='M521,378 H542.6 A3.0,3.0 0 0 1 545.6,381.0 V387.0 A3.0,3.0 0 0 1 542.6,390 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='551.6' y='388.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>910 ns <tspan font-weight='700'>0.8x</tspan></text>
+<path d='M521,378 H542.2 A3.0,3.0 0 0 1 545.2,381.0 V387.0 A3.0,3.0 0 0 1 542.2,390 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='551.2' y='388.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>890 ns <tspan font-weight='700'>0.8x</tspan></text>
 <text x='513.0' y='404.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> ujson</text>
-<path d='M521,394 H616.6 A3.0,3.0 0 0 1 619.6,397.0 V403.0 A3.0,3.0 0 0 1 616.6,406 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='625.6' y='404.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>3.65 µs <tspan font-weight='700'>3.2x</tspan></text>
+<path d='M521,394 H616.3 A3.0,3.0 0 0 1 619.3,397.0 V403.0 A3.0,3.0 0 0 1 616.3,406 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='625.3' y='404.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>3.61 µs <tspan font-weight='700'>3.3x</tspan></text>
 <text x='513.0' y='420.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>json</text>
 <path d='M521,410 H665.0 A3.0,3.0 0 0 1 668.0,413.0 V419.0 A3.0,3.0 0 0 1 665.0,422 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='674.0' y='420.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>5.44 µs <tspan font-weight='700'>4.8x</tspan></text>
+<text x='674.0' y='420.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>5.4 µs <tspan font-weight='700'>5.0x</tspan></text>
 <text x='521.0' y='449.0' text-anchor='start' fill='#8a8f98' font-size='12' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>floats_array</text>
 <text x='513.0' y='468.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>jiter</text>
 <path d='M521,458 H524.8 A3.0,3.0 0 0 1 527.8,461.0 V467.0 A3.0,3.0 0 0 1 524.8,470 H521 Z' fill='#e520e9'/>
-<text x='533.8' y='468.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>12.8 µs</text>
+<text x='533.8' y='468.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>12.4 µs</text>
 <text x='513.0' y='484.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> orjson</text>
-<path d='M521,474 H529.4 A3.0,3.0 0 0 1 532.4,477.0 V483.0 A3.0,3.0 0 0 1 529.4,486 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='538.4' y='484.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>21.5 µs <tspan font-weight='700'>1.7x</tspan></text>
+<path d='M521,474 H526.0 A3.0,3.0 0 0 1 529.0,477.0 V483.0 A3.0,3.0 0 0 1 526.0,486 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='535.0' y='484.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>14.8 µs <tspan font-weight='700'>1.2x</tspan></text>
 <text x='513.0' y='500.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> ujson</text>
 <path d='M521,490 H555.8 A3.0,3.0 0 0 1 558.8,493.0 V499.0 A3.0,3.0 0 0 1 555.8,502 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='564.8' y='500.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>71.2 µs <tspan font-weight='700'>5.5x</tspan></text>
+<text x='564.8' y='500.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>69.7 µs <tspan font-weight='700'>5.6x</tspan></text>
 <text x='513.0' y='516.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>json</text>
 <path d='M521,506 H665.0 A3.0,3.0 0 0 1 668.0,509.0 V515.0 A3.0,3.0 0 0 1 665.0,518 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='674.0' y='516.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>277 µs <tspan font-weight='700'>21.6x</tspan></text>
+<text x='674.0' y='516.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>271 µs <tspan font-weight='700'>21.8x</tspan></text>
 <text x='521.0' y='545.0' text-anchor='start' fill='#8a8f98' font-size='12' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>string_array_unique</text>
 <text x='513.0' y='564.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>jiter</text>
-<path d='M521,554 H561.3 A3.0,3.0 0 0 1 564.3,557.0 V563.0 A3.0,3.0 0 0 1 561.3,566 H521 Z' fill='#e520e9'/>
-<text x='570.3' y='564.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>53.3 µs</text>
+<path d='M521,554 H561.0 A3.0,3.0 0 0 1 564.0,557.0 V563.0 A3.0,3.0 0 0 1 561.0,566 H521 Z' fill='#e520e9'/>
+<text x='570.0' y='564.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>55.3 µs</text>
 <text x='513.0' y='580.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> orjson</text>
-<path d='M521,570 H555.9 A3.0,3.0 0 0 1 558.9,573.0 V579.0 A3.0,3.0 0 0 1 555.9,582 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='564.9' y='580.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>46.7 µs <tspan font-weight='700'>0.9x</tspan></text>
+<path d='M521,570 H554.6 A3.0,3.0 0 0 1 557.6,573.0 V579.0 A3.0,3.0 0 0 1 554.6,582 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='563.6' y='580.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>47.1 µs <tspan font-weight='700'>0.9x</tspan></text>
 <text x='513.0' y='596.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> ujson</text>
-<path d='M521,586 H626.2 A3.0,3.0 0 0 1 629.2,589.0 V595.0 A3.0,3.0 0 0 1 626.2,598 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='635.2' y='596.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>133 µs <tspan font-weight='700'>2.5x</tspan></text>
+<path d='M521,586 H622.1 A3.0,3.0 0 0 1 625.1,589.0 V595.0 A3.0,3.0 0 0 1 622.1,598 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='631.1' y='596.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>134 µs <tspan font-weight='700'>2.4x</tspan></text>
 <text x='513.0' y='612.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>json</text>
 <path d='M521,602 H665.0 A3.0,3.0 0 0 1 668.0,605.0 V611.0 A3.0,3.0 0 0 1 665.0,614 H521 Z' fill='#8a8f98' fill-opacity='0.55'/>
-<text x='674.0' y='612.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>181 µs <tspan font-weight='700'>3.4x</tspan></text>
+<text x='674.0' y='612.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>189 µs <tspan font-weight='700'>3.4x</tspan></text>
 </svg>

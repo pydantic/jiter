@@ -14,10 +14,12 @@ The [tables](#tables) further down have every measurement.
 ![Time to read and to write JSON in Python, with jiter, orjson, ujson and json](../img/performance-python.svg)
 
 Each task reads or writes one document, with `jiter.from_json` and `jiter.to_json`, `orjson.loads` and
-`orjson.dumps`, `ujson.loads` and `ujson.dumps`, and the standard library's `json.loads` and `json.dumps`, all with
-their default settings.
+`orjson.dumps`, `ujson.loads` and `ujson.dumps`, and the standard library's `json.loads` and `json.dumps`.
+For reading, jiter's time is for the fastest of its three [cache modes](../python/string-cache.md) on that document,
+which is named beside it.
+The other libraries, and jiter's writing, use their default settings.
 The figure after a bar is that library's time divided by jiter's, so a figure above 1x means jiter is faster.
-They were measured with orjson 3.13.0 and ujson 6.1.0, from PyPI like jiter.
+They were measured with orjson 3.13.0 and ujson 6.1.0 from PyPI.
 
 ## Rust
 
@@ -29,8 +31,9 @@ The figure after a `serde_json` bar is its time divided by jiter's.
 
 The figures were measured in December 2026 on an idle Apple M3 Max.
 The Rust figures are for jiter 0.19.0 built with Rust 1.100.
-The Python figures are for the jiter 0.20.1 wheel from PyPI, which is built with profile-guided optimization, on
-CPython 3.15.2 with the GIL, not the free-threaded build.
+The Python figures are for jiter 0.20.1 built with profile-guided optimization, trained on the test suite, the
+benchmarks, the json-cases corpus and every type `to_json` writes, on CPython 3.15.2 with the GIL, not the
+free-threaded build.
 Times depend on the machine, so compare the columns of a row with each other and not with times measured elsewhere.
 
 ## Tables
@@ -49,36 +52,37 @@ not ASCII, `citm_catalog` is mostly integers and object keys, and `canada` is ne
 | citm_catalog                   |        1.39ms |      3.37ms |   2.4x |        143.3µs |      335.6µs |   2.3x |
 | canada                         |        3.82ms |     13.86ms |   3.6x |         1.29ms |       1.49ms |   1.2x |
 | **Python, against `json`**     |               |             |        |                |              |        |
-| twitter                        |       720.7µs |      2.38ms |   3.3x |        196.9µs |      889.7µs |   4.5x |
-| citm_catalog                   |        1.75ms |      4.86ms |   2.8x |        452.4µs |       1.90ms |   4.2x |
-| canada                         |        4.21ms |     18.11ms |   4.3x |         1.69ms |      32.08ms |  19.0x |
+| twitter                        |       731.3µs |      2.40ms |   3.3x |        195.7µs |      896.6µs |   4.6x |
+| citm_catalog                   |        1.74ms |      4.89ms |   2.8x |        446.3µs |       1.90ms |   4.3x |
+| canada                         |        4.08ms |     18.13ms |   4.4x |         1.70ms |      31.92ms |  18.8x |
 
 What each column runs:
 
 - **Rust, read**: `JsonValue::parse` against `serde_json::from_slice` into a `serde_json::Value`.
 - **Rust, write**: `jiter::serde::to_vec` against `serde_json::to_vec`, for the same structs which derive `Serialize`.
-- **Python, read**: `jiter.from_json(data)` against `json.loads(data)`, where `data` is `bytes`.
+- **Python, read**: `jiter.from_json(data)`, with the fastest `cache_mode` for each document, against
+  `json.loads(data)`, where `data` is `bytes`.
 - **Python, write**: `jiter.to_json(value)` against `json.dumps(value)`.
 
 ### Python, against `json`
 
-Reading, where the last column is `json` against `jiter` with its default settings:
+Reading, with jiter in each of its cache modes, where the last column is `json` against the fastest of them:
 
-| document     | `jiter` | `jiter`, no cache |  `json` | `json`/`jiter` |
-| ------------ | ------: | ----------------: | ------: | -------------: |
-| twitter      | 720.7µs |           947.8µs |  2.38ms |           3.3x |
-| citm_catalog |  1.75ms |            2.15ms |  4.86ms |           2.8x |
-| canada       |  4.21ms |            4.03ms | 18.11ms |           4.3x |
+| document     | `cache_mode='all'` | `cache_mode='keys'` | `cache_mode='none'` |  `json` | `json`/`jiter` |
+| ------------ | -----------------: | ------------------: | ------------------: | ------: | -------------: |
+| twitter      |            731.3µs |             756.9µs |             971.0µs |  2.40ms |           3.3x |
+| citm_catalog |             1.74ms |              1.74ms |              2.06ms |  4.89ms |           2.8x |
+| canada       |             4.13ms |              4.08ms |              4.10ms | 18.13ms |           4.4x |
 
-"no cache" is `from_json(data, cache_mode=False)`, which turns off the [string cache](../python/string-cache.md).
+`'all'` is the default, and `True` and `False` are other names for `'all'` and `'none'`.
 
 Writing:
 
 | document     | `jiter` |  `json` | `json`, compact | `json`/`jiter` |
 | ------------ | ------: | ------: | --------------: | -------------: |
-| twitter      | 196.9µs | 889.7µs |          1.32ms |           4.5x |
-| citm_catalog | 452.4µs |  1.90ms |          2.29ms |           4.2x |
-| canada       |  1.69ms | 32.08ms |         31.52ms |          19.0x |
+| twitter      | 195.7µs | 896.6µs |          1.33ms |           4.6x |
+| citm_catalog | 446.3µs |  1.90ms |          2.27ms |           4.3x |
+| canada       |  1.70ms | 31.92ms |         31.91ms |          18.8x |
 
 `json.dumps(value)` returns a `str`, with a space after each `,` and `:` and with non-ASCII characters escaped.
 The compact column is `json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode()`, which gives the same
@@ -212,15 +216,16 @@ cargo bench -p jiter --bench json_cases          # the corpus, needs a built che
 make python-bench                                # the Python package's parsing against json and orjson
 ```
 
-`make python-bench` builds the checkout, without profile-guided optimization.
-The Python figures on this page are for the wheel from PyPI instead, in an environment of a CPython which is not
-free-threaded:
+`make python-bench` builds the checkout without profile-guided optimization.
+The Python figures on this page are for a build with it, the way the release wheels are built, in an environment of
+a CPython which is not free-threaded.
+The training runs the json-cases corpus too when `JSON_CASES` points at a built checkout of it:
 
 ```bash
-python3 crates/jiter/benches/prepare_documents.py   # extracts twitter.json, citm_catalog.json and canada.json
 uv venv --python 3.15+gil bench-env
-uv pip install --python bench-env jiter==0.20.1
-bench-env/bin/python crates/jiter-python/bench.py --mode both jiter jiter-cache json json-compact
+(cd crates/jiter-python && uvx maturin build --release --pgo --out ../../dist --interpreter ../../bench-env/bin/python)
+uv pip install --python bench-env dist/*.whl orjson ujson
+bench-env/bin/python crates/jiter-python/bench.py --mode both jiter jiter-cache jiter-keys json json-compact orjson ujson
 ```
 
 `--mode` is `loads`, `dumps` or `both`, and the names after it are the packages to run.

@@ -160,9 +160,9 @@ and with jiter and the standard library's `json` module in Python:
 | citm_catalog                   |        1.39ms |      3.37ms |   2.4x |        143.3µs |      335.6µs |   2.3x |
 | canada                         |        3.82ms |     13.86ms |   3.6x |         1.29ms |       1.49ms |   1.2x |
 | **Python, against `json`**     |               |             |        |                |              |        |
-| twitter                        |       720.7µs |      2.38ms |   3.3x |        196.9µs |      889.7µs |   4.5x |
-| citm_catalog                   |        1.75ms |      4.86ms |   2.8x |        452.4µs |       1.90ms |   4.2x |
-| canada                         |        4.21ms |     18.11ms |   4.3x |         1.69ms |      32.08ms |  19.0x |
+| twitter                        |       731.3µs |      2.40ms |   3.3x |        195.7µs |      896.6µs |   4.6x |
+| citm_catalog                   |        1.74ms |      4.89ms |   2.8x |        446.3µs |       1.90ms |   4.3x |
+| canada                         |        4.08ms |     18.13ms |   4.4x |         1.70ms |      31.92ms |  18.8x |
 
 ![Time to read and to write JSON in Python, with jiter, orjson, ujson and json](https://raw.githubusercontent.com/pydantic/jiter/main/docs/img/performance-python.svg)
 
@@ -171,11 +171,12 @@ and with jiter and the standard library's `json` module in Python:
 - **Rust, read**: `JsonValue::parse` against `serde_json::from_slice` into a `serde_json::Value`, which is slower
   than deserializing into a struct.
 - **Rust, write**: `jiter::serde::to_vec` against `serde_json::to_vec`, for the same structs.
-- **Python, read**: `jiter.from_json(data)` against `json.loads(data)`.
+- **Python, read**: `jiter.from_json(data)`, with the fastest `cache_mode` for each document, against
+  `json.loads(data)`.
 - **Python, write**: `jiter.to_json(value)` against `json.dumps(value)`.
 
-Measured in December 2026 on an Apple M3 Max: jiter 0.19.0 with Rust 1.100, and the jiter 0.20.1 wheel from PyPI on
-CPython 3.15.2 with the GIL, not the free-threaded build.
+Measured in December 2026 on an Apple M3 Max: jiter 0.19.0 with Rust 1.100, and jiter 0.20.1 built with
+profile-guided optimization on CPython 3.15.2 with the GIL, not the free-threaded build.
 [Performance](https://pydantic.dev/docs/jiter/performance/) in the documentation has the rest of the measurements
 and how to run them, and [the benchmarks](https://github.com/pydantic/jiter/tree/main/crates/jiter/benches)
 describes what each one does.
