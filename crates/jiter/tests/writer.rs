@@ -1686,7 +1686,8 @@ impl jiter::JsonBuffer for Bounded {
 /// the next character needs.
 #[test]
 fn ascii_string_in_a_bounded_buffer() {
-    let value = "é😀\x01a".repeat(200);
+    // with the delete character, which `escape_delete` decides the writing of
+    let value = "é😀\x01\x7fa".repeat(200);
     for delete in [false, true] {
         let format = AsciiFormat::new(CompactFormat).escape_delete(delete);
         let mut expected = Vec::new();
