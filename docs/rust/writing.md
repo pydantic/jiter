@@ -226,6 +226,32 @@ through `write_raw`.
 A writer with a `CustomFormat` is slower than one made with `JsonWriter::new` or `JsonWriter::pretty`.
 Use those where they give the output you want.
 
+### ASCII output
+
+If the escaping is all that has to differ, wrap the compact or pretty format in an
+[`AsciiFormat`](api/writer.md#asciiformat).
+It writes the layout of the format inside it, with each character that is not ASCII as a `\uXXXX` escape, and a
+string that is all ASCII is written almost as quickly as without it.
+`escape_delete(true)` escapes U+007F as well.
+
+```rust
+use jiter::{AsciiFormat, CompactFormat, JsonWriter, PrettyFormat};
+
+let mut json = Vec::new();
+let mut writer = JsonWriter::with_format(&mut json, AsciiFormat::new(CompactFormat));
+writer.write_str("Zoë").unwrap();
+writer.finish();
+assert_eq!(json, br#""Zo\u00eb""#);
+
+let mut json = Vec::new();
+let mut writer = JsonWriter::with_format(&mut json, AsciiFormat::new(PrettyFormat::new(2)));
+writer.start_array().unwrap();
+writer.write_str("Zoë").unwrap();
+writer.end_array().unwrap();
+writer.finish();
+assert_eq!(json, b"[\n  \"Zo\\u00eb\"\n]");
+```
+
 ## Nested writers
 
 Code that writes the items of an array or object in a loop is quicker with a writer of its own for the loop.

@@ -2,7 +2,7 @@
 use std::collections::TryReserveError;
 use std::convert::Infallible;
 
-use jiter::{CustomFormat, JsonValue, JsonWriter, PrettyFormat};
+use jiter::{AsciiFormat, CompactFormat, CustomFormat, JsonValue, JsonWriter, PrettyFormat};
 
 /// What a closure given to [`write`] returns: nothing, or the result of the one value it wrote.
 trait Written {
@@ -1421,4 +1421,81 @@ fn split_writer() {
     writer.end_array().unwrap();
     writer.finish();
     assert_eq!(json, br#"["a","b"]"#);
+}
+
+/// An [`AsciiFormat`] writes what a [`CustomFormat`] with the same layout does, which the tests
+/// above check.
+#[test]
+fn ascii_format() {
+    fn check(value: &JsonValue) {
+        for delete in [false, true] {
+            let custom = Layout {
+                item: ",",
+                key: ":",
+                indent: None,
+                ascii: true,
+                escape_delete: delete,
+            };
+            let mut json = b"prefix".to_vec();
+            let format = AsciiFormat::new(CompactFormat).escape_delete(delete);
+            let mut writer = JsonWriter::with_format(&mut json, format);
+            value.write_json(&mut writer).unwrap();
+            writer.finish();
+            assert_eq!(std::str::from_utf8(&json[6..]).unwrap(), custom.write(value));
+
+            let custom = Layout {
+                key: ": ",
+                indent: Some("   "),
+                ..custom
+            };
+            let mut json = Vec::new();
+            let format = AsciiFormat::new(PrettyFormat::new(3)).escape_delete(delete);
+            let mut writer = JsonWriter::with_format(&mut json, format);
+            value.write_json(&mut writer).unwrap();
+            writer.finish();
+            assert_eq!(std::str::from_utf8(&json).unwrap(), custom.write(value));
+        }
+    }
+
+    for name in [
+        "pass1",
+        "pass2",
+        "medium_response",
+        "sentence",
+        "unicode",
+        "string_array",
+    ] {
+        let json = std::fs::read(format!("./benches/{name}.json")).unwrap();
+        check(&JsonValue::parse(&json, false).unwrap());
+    }
+    // each kind of character at each place in strings of each length, so in each part of every
+    // way a string is copied
+    let special = ['\x7f', '\u{e9}', '\u{800}', '\u{10000}', '"', '\n', '\x01'];
+    for len in 0..70 {
+        let plain = "a".repeat(len);
+        let mut strings = vec![JsonValue::Str(plain.clone().into())];
+        for at in 0..=len {
+            for c in special {
+                let mut string = plain.clone();
+                string.insert(at, c);
+                strings.push(JsonValue::Str(string.into()));
+            }
+        }
+        // as values and as keys
+        let object = strings.iter().map(|s| match s {
+            JsonValue::Str(s) => (s.clone(), JsonValue::Null),
+            _ => unreachable!(),
+        });
+        let object = JsonValue::Object(std::sync::Arc::new(object.collect()));
+        check(&object);
+        check(&JsonValue::Array(std::sync::Arc::new(strings)));
+    }
+    // longer than the step a `Vec` is made longer by
+    for c in special {
+        for at in [0, 5_000, 20_000, 39_999] {
+            let mut string = "b".repeat(40_000);
+            string.insert(at, c);
+            check(&JsonValue::Str(string.into()));
+        }
+    }
 }

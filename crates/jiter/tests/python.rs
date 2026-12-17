@@ -270,7 +270,7 @@ mod custom_format_matches_json_dumps {
     use pyo3::prelude::*;
     use pyo3::types::{PyDict, PyTuple};
 
-    use jiter::{CustomFormat, JsonFormat, JsonValue, JsonWriter};
+    use jiter::{AsciiFormat, CompactFormat, CustomFormat, JsonFormat, JsonValue, JsonWriter, PrettyFormat};
 
     /// SplitMix64, the cases have to be the same on every run.
     struct Rng(u64);
@@ -378,8 +378,12 @@ mod custom_format_matches_json_dumps {
             let mut rng = Rng(1);
             for case in 0..3000 {
                 let value = rng.value(0);
-                let item = rng.pick(&ITEM_SEPARATORS);
-                let key = rng.pick(&KEY_SEPARATORS);
+                // one case in four has the separators of the compact and pretty formats
+                let (item, key) = match rng.below(8) {
+                    0 => (",", ":"),
+                    1 => (",", ": "),
+                    _ => (rng.pick(&ITEM_SEPARATORS), rng.pick(&KEY_SEPARATORS)),
+                };
                 let indent = if case % 50 == 0 {
                     Some(long_indent.as_str())
                 } else {
@@ -410,6 +414,28 @@ mod custom_format_matches_json_dumps {
                 value.write_json(&mut writer).unwrap();
                 writer.finish();
                 assert_eq!(std::str::from_utf8(&json[6..]).unwrap(), expected, "{context}");
+
+                // the layouts of the other formats, which an `AsciiFormat` can wrap
+                if ensure_ascii && (item, key, indent) == (",", ":", None) {
+                    let mut json = Vec::new();
+                    let format = AsciiFormat::new(CompactFormat).escape_delete(true);
+                    let mut writer = JsonWriter::with_format(&mut json, format);
+                    write_detecting(&value, &mut writer);
+                    writer.finish();
+                    assert_eq!(std::str::from_utf8(&json).unwrap(), expected, "compact, {context}");
+                }
+                if let Some(indent) = indent
+                    && ensure_ascii
+                    && (item, key) == (",", ": ")
+                    && indent.bytes().all(|byte| byte == b' ')
+                {
+                    let mut json = Vec::new();
+                    let format = AsciiFormat::new(PrettyFormat::new(indent.len())).escape_delete(true);
+                    let mut writer = JsonWriter::with_format(&mut json, format);
+                    write_detecting(&value, &mut writer);
+                    writer.finish();
+                    assert_eq!(std::str::from_utf8(&json).unwrap(), expected, "pretty, {context}");
+                }
 
                 // an item separator that ends in a bracket is the one that cannot be told from a
                 // container with nothing in it

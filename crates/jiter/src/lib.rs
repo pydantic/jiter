@@ -229,7 +229,7 @@ pub use jiter::{Jiter, JiterResult};
 pub use number_decoder::{NumberAny, NumberFloat, NumberInt};
 pub use parse::Peek;
 pub use value::{JsonArray, JsonObject, JsonValue, JsonValueScratch};
-pub use writer::{CompactFormat, CustomFormat, JsonBuffer, JsonFormat, JsonWriter, PrettyFormat};
+pub use writer::{AsciiFormat, CompactFormat, CustomFormat, JsonBuffer, JsonFormat, JsonWriter, PrettyFormat};
 
 #[cfg(feature = "python")]
 pub use py_lossless_float::{FloatMode, LosslessFloat};
