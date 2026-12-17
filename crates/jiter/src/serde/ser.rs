@@ -111,6 +111,10 @@ pub fn write_to_vec_pretty<T: Serialize + ?Sized>(buf: &mut Vec<u8>, value: &T) 
 
 /// A [`JsonWriter`] is a `serde` serializer, each value serialized into it is written as the
 /// next JSON value.
+///
+/// The methods of the serializer and of [`Compound`] are always inlined. Where one is not, the
+/// key of a struct's field is not a constant where it is written, and the [`Compound`] it is
+/// called on is in memory and not in registers, for all of the writes to it.
 impl<'a, F: JsonFormat> ser::Serializer for &'a mut JsonWriter<'_, F> {
     type Ok = ();
     type Error = Error;
@@ -123,31 +127,31 @@ impl<'a, F: JsonFormat> ser::Serializer for &'a mut JsonWriter<'_, F> {
     type SerializeStruct = Compound<'a, F>;
     type SerializeStructVariant = Variant<'a, F>;
 
-    #[inline]
+    #[inline(always)]
     fn serialize_bool(self, v: bool) -> Result<(), Error> {
         self.write_bool(v)?;
         Ok(())
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_i8(self, v: i8) -> Result<(), Error> {
         self.write_i64(v.into())?;
         Ok(())
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_i16(self, v: i16) -> Result<(), Error> {
         self.write_i64(v.into())?;
         Ok(())
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_i32(self, v: i32) -> Result<(), Error> {
         self.write_i64(v.into())?;
         Ok(())
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_i64(self, v: i64) -> Result<(), Error> {
         self.write_i64(v)?;
         Ok(())
@@ -158,25 +162,25 @@ impl<'a, F: JsonFormat> ser::Serializer for &'a mut JsonWriter<'_, F> {
         Ok(())
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_u8(self, v: u8) -> Result<(), Error> {
         self.write_u64(v.into())?;
         Ok(())
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_u16(self, v: u16) -> Result<(), Error> {
         self.write_u64(v.into())?;
         Ok(())
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_u32(self, v: u32) -> Result<(), Error> {
         self.write_u64(v.into())?;
         Ok(())
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_u64(self, v: u64) -> Result<(), Error> {
         self.write_u64(v)?;
         Ok(())
@@ -187,25 +191,25 @@ impl<'a, F: JsonFormat> ser::Serializer for &'a mut JsonWriter<'_, F> {
         Ok(())
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_f32(self, v: f32) -> Result<(), Error> {
         self.write_f32(v)?;
         Ok(())
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_f64(self, v: f64) -> Result<(), Error> {
         self.write_f64(v)?;
         Ok(())
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_char(self, v: char) -> Result<(), Error> {
         self.write_str(v.encode_utf8(&mut [0; 4]))?;
         Ok(())
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_str(self, v: &str) -> Result<(), Error> {
         self.write_str(v)?;
         Ok(())
@@ -220,41 +224,41 @@ impl<'a, F: JsonFormat> ser::Serializer for &'a mut JsonWriter<'_, F> {
         Ok(())
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_none(self) -> Result<(), Error> {
         self.write_null()?;
         Ok(())
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_some<T: Serialize + ?Sized>(self, value: &T) -> Result<(), Error> {
         value.serialize(self)
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_unit(self) -> Result<(), Error> {
         self.write_null()?;
         Ok(())
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_unit_struct(self, _name: &'static str) -> Result<(), Error> {
         self.write_null()?;
         Ok(())
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_unit_variant(self, _name: &'static str, _index: u32, variant: &'static str) -> Result<(), Error> {
         self.write_str(variant)?;
         Ok(())
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_newtype_struct<T: Serialize + ?Sized>(self, _name: &'static str, value: &T) -> Result<(), Error> {
         value.serialize(self)
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_newtype_variant<T: Serialize + ?Sized>(
         self,
         _name: &'static str,
@@ -269,22 +273,22 @@ impl<'a, F: JsonFormat> ser::Serializer for &'a mut JsonWriter<'_, F> {
         Ok(())
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_seq(self, _len: Option<usize>) -> Result<Compound<'a, F>, Error> {
         Compound::array(self)
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_tuple(self, _len: usize) -> Result<Compound<'a, F>, Error> {
         Compound::array(self)
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_tuple_struct(self, _name: &'static str, _len: usize) -> Result<Compound<'a, F>, Error> {
         Compound::array(self)
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_tuple_variant(
         self,
         _name: &'static str,
@@ -298,17 +302,17 @@ impl<'a, F: JsonFormat> ser::Serializer for &'a mut JsonWriter<'_, F> {
         Ok(Variant(compound))
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_map(self, _len: Option<usize>) -> Result<Compound<'a, F>, Error> {
         Compound::object(self)
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_struct(self, _name: &'static str, _len: usize) -> Result<Compound<'a, F>, Error> {
         Compound::object(self)
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_struct_variant(
         self,
         _name: &'static str,
@@ -368,13 +372,13 @@ impl<F: JsonFormat> ser::SerializeSeq for Compound<'_, F> {
     type Ok = ();
     type Error = Error;
 
-    #[inline]
+    #[inline(always)]
     fn serialize_element<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
         self.empty = false;
         value.serialize(&mut self.writer)
     }
 
-    #[inline]
+    #[inline(always)]
     fn end(mut self) -> Result<(), Error> {
         self.writer.end_array_of(self.empty)?;
         self.finish();
@@ -386,13 +390,13 @@ impl<F: JsonFormat> ser::SerializeTuple for Compound<'_, F> {
     type Ok = ();
     type Error = Error;
 
-    #[inline]
+    #[inline(always)]
     fn serialize_element<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
         self.empty = false;
         value.serialize(&mut self.writer)
     }
 
-    #[inline]
+    #[inline(always)]
     fn end(mut self) -> Result<(), Error> {
         self.writer.end_array_of(self.empty)?;
         self.finish();
@@ -404,13 +408,13 @@ impl<F: JsonFormat> ser::SerializeTupleStruct for Compound<'_, F> {
     type Ok = ();
     type Error = Error;
 
-    #[inline]
+    #[inline(always)]
     fn serialize_field<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
         self.empty = false;
         value.serialize(&mut self.writer)
     }
 
-    #[inline]
+    #[inline(always)]
     fn end(mut self) -> Result<(), Error> {
         self.writer.end_array_of(self.empty)?;
         self.finish();
@@ -422,18 +426,18 @@ impl<F: JsonFormat> ser::SerializeMap for Compound<'_, F> {
     type Ok = ();
     type Error = Error;
 
-    #[inline]
+    #[inline(always)]
     fn serialize_key<T: Serialize + ?Sized>(&mut self, key: &T) -> Result<(), Error> {
         self.empty = false;
         key.serialize(KeySerializer(&mut self.writer))
     }
 
-    #[inline]
+    #[inline(always)]
     fn serialize_value<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
         value.serialize(&mut self.writer)
     }
 
-    #[inline]
+    #[inline(always)]
     fn end(mut self) -> Result<(), Error> {
         self.writer.end_object_of(self.empty)?;
         self.finish();
@@ -445,14 +449,14 @@ impl<F: JsonFormat> ser::SerializeStruct for Compound<'_, F> {
     type Ok = ();
     type Error = Error;
 
-    #[inline]
+    #[inline(always)]
     fn serialize_field<T: Serialize + ?Sized>(&mut self, key: &'static str, value: &T) -> Result<(), Error> {
         self.empty = false;
         self.writer.write_key(key)?;
         value.serialize(&mut self.writer)
     }
 
-    #[inline]
+    #[inline(always)]
     fn end(mut self) -> Result<(), Error> {
         self.writer.end_object_of(self.empty)?;
         self.finish();
@@ -464,13 +468,13 @@ impl<F: JsonFormat> ser::SerializeTupleVariant for Variant<'_, F> {
     type Ok = ();
     type Error = Error;
 
-    #[inline]
+    #[inline(always)]
     fn serialize_field<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
         self.0.empty = false;
         value.serialize(&mut self.0.writer)
     }
 
-    #[inline]
+    #[inline(always)]
     fn end(mut self) -> Result<(), Error> {
         self.0.writer.end_array_of(self.0.empty)?;
         self.0.writer.end_object_of(false)?;
@@ -483,14 +487,14 @@ impl<F: JsonFormat> ser::SerializeStructVariant for Variant<'_, F> {
     type Ok = ();
     type Error = Error;
 
-    #[inline]
+    #[inline(always)]
     fn serialize_field<T: Serialize + ?Sized>(&mut self, key: &'static str, value: &T) -> Result<(), Error> {
         self.0.empty = false;
         self.0.writer.write_key(key)?;
         value.serialize(&mut self.0.writer)
     }
 
-    #[inline]
+    #[inline(always)]
     fn end(mut self) -> Result<(), Error> {
         self.0.writer.end_object_of(self.0.empty)?;
         self.0.writer.end_object_of(false)?;
@@ -522,7 +526,7 @@ impl<F: JsonFormat> ser::Serializer for KeySerializer<'_, '_, F> {
     type SerializeStruct = Impossible<(), Error>;
     type SerializeStructVariant = Impossible<(), Error>;
 
-    #[inline]
+    #[inline(always)]
     fn serialize_str(self, v: &str) -> Result<(), Error> {
         self.0.write_key(v)?;
         Ok(())
