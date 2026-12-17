@@ -160,9 +160,9 @@ and with jiter and the standard library's `json` module in Python:
 | citm_catalog                   |        1.39ms |      3.37ms |   2.4x |        143.3µs |      335.6µs |   2.3x |
 | canada                         |        3.82ms |     13.86ms |   3.6x |         1.29ms |       1.49ms |   1.2x |
 | **Python, against `json`**     |               |             |        |                |              |        |
-| twitter                        |       892.5µs |      2.22ms |   2.5x |        406.0µs |      753.3µs |   1.9x |
-| citm_catalog                   |        2.01ms |      4.60ms |   2.3x |        900.0µs |       1.75ms |   2.0x |
-| canada                         |        4.41ms |     21.08ms |   4.8x |         2.99ms |      31.14ms |  10.4x |
+| twitter                        |       746.5µs |      2.27ms |   3.0x |        195.6µs |      886.2µs |   4.5x |
+| citm_catalog                   |        1.80ms |      4.73ms |   2.6x |        465.0µs |       1.90ms |   4.1x |
+| canada                         |        4.14ms |     18.52ms |   4.5x |         1.71ms |      33.37ms |  19.5x |
 
 ![How many times faster jiter is than serde_json and than Python's json module](https://raw.githubusercontent.com/pydantic/jiter/main/docs/img/performance.svg)
 
@@ -172,7 +172,8 @@ and with jiter and the standard library's `json` module in Python:
 - **Python, read**: `jiter.from_json(data)` against `json.loads(data)`.
 - **Python, write**: `jiter.to_json(value)` against `json.dumps(value)`.
 
-Measured in December 2026 on an Apple M3 Max, with jiter 0.19.0, Rust 1.100 and CPython 3.15.
+Measured in December 2026 on an Apple M3 Max: jiter 0.19.0 with Rust 1.100, and the jiter 0.20.1 wheel from PyPI on
+CPython 3.15.
 [Performance](https://pydantic.dev/docs/jiter/performance/) in the documentation has the rest of the measurements
 and how to run them, and [the benchmarks](https://github.com/pydantic/jiter/tree/main/crates/jiter/benches)
 describes what each one does.
