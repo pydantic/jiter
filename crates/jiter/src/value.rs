@@ -588,14 +588,18 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
 
     let mut recursion_stack: SmallVec<[RecursedValue; 8]> = SmallVec::new();
     let partial_active = allow_partial.is_active();
-    let mut partial_eof = false;
+    // where the input was cut off, if a value it cut short was accepted
+    let mut truncated_at = None;
 
-    // EOF can leave the cursor at the start of a truncated token. Once accepted,
-    // finish the enclosing containers without looking for any more delimiters.
+    // EOF can leave the cursor at the start of a truncated token. Once that is accepted, the
+    // cursor goes to the end of the input, where each enclosing container finds its end as it
+    // looks for its next delimiter, so nothing more is read. It is put back before returning, for
+    // a caller that checks the whole input was read.
     macro_rules! allow_partial_err {
         ($error:expr) => {
             if partial_active && $error.allowed_if_partial() {
-                partial_eof = true;
+                truncated_at.get_or_insert(parser.index);
+                parser.skip_to_end();
                 true
             } else {
                 false
@@ -678,7 +682,7 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                     let base = match result {
                         Ok(value) => {
                             // now try to advance position in the current array
-                            match if partial_eof { Ok(None) } else { parser.array_step() } {
+                            match parser.array_step() {
                                 Ok(Some(next_peek)) => {
                                     elements.push(value);
                                     peek = next_peek;
@@ -769,11 +773,7 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                     let base = match result {
                         Ok(value) => {
                             // now try to advance position in the current object
-                            match if partial_eof {
-                                Ok(None)
-                            } else {
-                                parser.object_step::<StringDecoder>(tape)
-                            } {
+                            match parser.object_step::<StringDecoder>(tape) {
                                 Ok(Some(yet_another_key)) => {
                                     match parser.peek() {
                                         Ok(next_peek) => {
@@ -819,13 +819,16 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
             if let Some(next_recursion) = recursion_stack.pop() {
                 current_recursion = next_recursion;
             } else {
+                if let Some(index) = truncated_at {
+                    parser.index = index;
+                }
                 return Ok(value);
             }
 
             value = match current_recursion {
                 RecursedValue::Array { base } => {
                     elements.push(value);
-                    match if partial_eof { Ok(None) } else { parser.array_step() } {
+                    match parser.array_step() {
                         Ok(Some(next_peek)) => {
                             current_recursion = RecursedValue::Array { base };
                             break next_peek;
@@ -838,11 +841,7 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                 RecursedValue::Object { base, next_key } => {
                     members.push((next_key, value));
 
-                    match if partial_eof {
-                        Ok(None)
-                    } else {
-                        parser.object_step::<StringDecoder>(tape)
-                    } {
+                    match parser.object_step::<StringDecoder>(tape) {
                         Ok(Some(next_key)) => match parser.peek() {
                             Ok(next_peek) => {
                                 current_recursion = RecursedValue::Object {

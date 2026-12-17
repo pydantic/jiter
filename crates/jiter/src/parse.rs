@@ -74,6 +74,11 @@ impl<'j> Parser<'j> {
         self.data.get(range)
     }
 
+    /// Move to the end of the input, so that nothing more is read.
+    pub fn skip_to_end(&mut self) {
+        self.index = self.data.len();
+    }
+
     pub fn current_position(&self) -> LinePosition {
         LinePosition::find(self.data, self.index)
     }
