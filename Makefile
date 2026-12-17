@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := all
-python_sources = crates/jiter/benches/prepare_documents.py crates/jiter/benches/generate_big.py crates/jiter/benches/criterion_table.py crates/jiter-python/bench.py crates/jiter-python/pgo_corpus.py crates/jiter-python/jiter.pyi crates/jiter-python/tests scripts
+python_sources = crates/jiter/benches/prepare_documents.py crates/jiter/benches/generate_big.py crates/jiter/benches/criterion_table.py crates/jiter-python/bench.py crates/jiter-python/pgo_corpus.py crates/jiter-python/pgo_types.py crates/jiter-python/jiter.pyi crates/jiter-python/tests scripts
 
 .PHONY: .uv
 .uv:

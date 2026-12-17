@@ -39,6 +39,7 @@ def main() -> None:
                     continue
                 try:
                     jiter.to_json(value)
+                    jiter.to_json(value, indent=2)
                 except (ValueError, RecursionError):
                     pass
             try:

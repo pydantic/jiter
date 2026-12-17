@@ -93,6 +93,12 @@ def setup_jiter_dumps():
     return lambda value: jiter.to_json(value)
 
 
+def setup_jiter_indent_dumps():
+    import jiter
+
+    return lambda value: jiter.to_json(value, indent=2)
+
+
 def setup_ujson_dumps():
     import ujson
 
@@ -125,6 +131,7 @@ def setup_json_compact_dumps():
 DUMPERS = {
     'orjson': setup_orjson_dumps,
     'jiter': setup_jiter_dumps,
+    'jiter-indent': setup_jiter_indent_dumps,
     'msgspec': setup_msgspec_dumps,
     'ujson': setup_ujson_dumps,
     'json': setup_json_dumps,
