@@ -441,7 +441,7 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
 name = "jiter"
-version = "0.20.1"
+version = "0.21.0"
 dependencies = [
  "ahash",
  "codspeed-criterion-compat",
@@ -460,7 +460,7 @@ dependencies = [
 
 [[package]]
 name = "jiter-python"
-version = "0.20.1"
+version = "0.21.0"
 dependencies = [
  "jiter",
  "pyo3",
