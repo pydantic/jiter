@@ -12,17 +12,25 @@ use serde::{Serialize, Serializer};
 use jiter::serde::{Error, to_vec, to_vec_pretty, write_to_vec, write_to_vec_pretty};
 use jiter::{JsonValue, JsonWriter};
 
-/// The system's allocator, which fails any allocation of more than [`LIMIT`] bytes.
+/// The system's allocator, which fails any allocation of a size in [`REFUSED`].
 struct Limited;
 
 thread_local! {
-    /// The most that the current thread can allocate at once.
-    static LIMIT: Cell<usize> = const { Cell::new(usize::MAX) };
+    /// The least and the most of the sizes that the current thread cannot allocate.
+    static REFUSED: Cell<(usize, usize)> = const { Cell::new(NOTHING) };
 }
 
+/// A range of sizes with none in it.
+const NOTHING: (usize, usize) = (usize::MAX, 0);
+
 fn allowed(size: usize) -> bool {
-    // a thread that is ending has no limit
-    LIMIT.try_with(|limit| size <= limit.get()).unwrap_or(true)
+    // a thread that is ending can allocate anything
+    REFUSED
+        .try_with(|refused| {
+            let (least, most) = refused.get();
+            size < least || size > most
+        })
+        .unwrap_or(true)
 }
 
 // SAFETY: every allocation is the system allocator's, or a failure, which a caller has to handle
@@ -56,14 +64,18 @@ static ALLOCATOR: Limited = Limited;
 
 /// Run `f` while no allocation of more than `limit` bytes succeeds.
 fn with_limit<T>(limit: usize, f: impl FnOnce() -> T) -> T {
-    LIMIT.set(limit);
+    REFUSED.set((limit + 1, usize::MAX));
     let result = f();
-    LIMIT.set(usize::MAX);
+    REFUSED.set(NOTHING);
     result
 }
 
 /// The capacity of the `Vec` that each case writes to, which cannot be made longer.
 const CAPACITY: usize = 1024;
+
+/// The least capacity that the `Vec` is given when it is made longer, which is refused. Anything
+/// smaller is allowed, since the test harness and the standard library allocate too.
+const GROWN: usize = 2 * CAPACITY;
 
 /// How many bytes are in the `Vec` before the JSON, one case for each.
 fn prefixes() -> impl Iterator<Item = usize> {
@@ -87,7 +99,7 @@ fn fails_everywhere<T: Serialize + Debug>(value: &T) {
         for indented in [false, true] {
             let mut buf = Vec::with_capacity(CAPACITY);
             buf.resize(prefix, b' ');
-            let result = with_limit(CAPACITY + 100, || {
+            let result = with_limit(GROWN - 1, || {
                 if indented {
                     write_to_vec_pretty(&mut buf, &padded)
                 } else {
@@ -346,7 +358,7 @@ fn json_value() {
         for indented in [false, true] {
             let mut buf = Vec::with_capacity(CAPACITY);
             buf.resize(prefix, b' ');
-            let result = with_limit(CAPACITY + 100, || {
+            let result = with_limit(GROWN - 1, || {
                 if indented {
                     let mut writer = JsonWriter::pretty(&mut buf, 2);
                     let result = value.write_json(&mut writer);
@@ -366,17 +378,17 @@ fn json_value() {
     assert_eq!(value.to_json(), json);
 
     for indented in [false, true] {
+        // only the first of the JSON's room is refused, which is 1024 bytes: reporting a panic
+        // allocates too, and has to be able to
+        REFUSED.set((1024, 1024));
         let panic = std::panic::catch_unwind(|| {
-            // room for the message of the panic, and not for the first of the JSON
-            with_limit(1000, || {
-                if indented {
-                    value.to_json_pretty(2)
-                } else {
-                    value.to_json()
-                }
-            })
+            if indented {
+                value.to_json_pretty(2)
+            } else {
+                value.to_json()
+            }
         });
-        LIMIT.set(usize::MAX);
+        REFUSED.set(NOTHING);
         let message = panic.unwrap_err();
         let message = message.downcast_ref::<String>().unwrap();
         assert!(
