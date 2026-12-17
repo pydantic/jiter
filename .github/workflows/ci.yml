@@ -816,8 +816,14 @@ jobs:
       # the training reads only the documents under cases/, so the index that `make build` also
       # writes, with cargo, is not needed; the generator needs Python 3.12 or later, and writes
       # text in the locale's encoding, which on Windows cannot hold every case
+      # `pgo_corpus.py` skips a missing corpus, so check here that the documents were written
       - name: generate the json-cases corpus
-        run: uv run --python 3.13 -m generate
+        shell: bash
+        run: |
+          uv run --python 3.13 -m generate
+          count=$(find cases -name '*.json' | wc -l)
+          echo "generated $count documents"
+          test "$count" -gt 1000
         working-directory: json-cases
         env:
           PYTHONUTF8: '1'
