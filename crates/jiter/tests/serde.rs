@@ -784,6 +784,45 @@ fn largest_and_smallest_f64() {
 }
 
 #[test]
+fn negative_zero_into_floats() {
+    #[derive(Deserialize)]
+    struct Point {
+        x: f64,
+        y: f32,
+    }
+    for json in ["-0", "0", "-0.0", "-0e0"] {
+        let expected = serde_json::from_str::<f64>(json).unwrap();
+        assert_eq!(from_str::<f64>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
+        let expected = serde_json::from_str::<f32>(json).unwrap();
+        assert_eq!(from_str::<f32>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
+        let expected = serde_json::from_str::<Option<f64>>(json).unwrap().unwrap();
+        assert_eq!(
+            from_str::<Option<f64>>(json).unwrap().unwrap().to_bits(),
+            expected.to_bits(),
+            "{json}"
+        );
+    }
+    let floats: Vec<f64> = from_str("[-0, 0]").unwrap();
+    assert!(floats[0].is_sign_negative() && floats[1].is_sign_positive());
+    // an integer target still takes `-0` as 0
+    assert_eq!(from_str::<i64>("-0").unwrap(), 0);
+
+    assert!(from_str::<f64>(" -0").unwrap().is_sign_negative());
+    assert!(from_str::<f64>("\n\t-0 ").unwrap().is_sign_negative());
+    assert!(from_str::<Vec<f64>>("[ -0 ]").unwrap()[0].is_sign_negative());
+
+    let point: Point = from_str(r#"{"x": -0, "y": -0}"#).unwrap();
+    assert!(point.x.is_sign_negative() && point.y.is_sign_negative());
+
+    // `deserialize_any` still gives the integer 0, as `JsonValue::parse` does, where serde_json keeps -0
+    let value: serde_json::Value = from_str("-0").unwrap();
+    assert_eq!(value.as_u64(), Some(0));
+    assert!(value.as_f64().unwrap().is_sign_positive());
+    let value: serde_json::Value = serde_json::from_str("-0").unwrap();
+    assert!(value.as_f64().unwrap().is_sign_negative());
+}
+
+#[test]
 fn number_too_large_for_f32() {
     for json in ["1e39", "-1e39", "3.5e38", "3.4028235677973367e38"] {
         assert!(serde_json::from_str::<f32>(json).is_err(), "{json}");
