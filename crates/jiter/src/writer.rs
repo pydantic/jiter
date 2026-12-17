@@ -1800,16 +1800,17 @@ fn string_ascii<B: JsonBuffer>(
 ) -> Result<usize, B::Error> {
     // the most that one character is written as, a pair of `\u` escapes
     const CHAR_MAX: usize = 12;
+    // the room for a character, and the closing quote and `end`, which follow the last one
+    // mutants-equivalent: `+ with *` ten bytes more, within the room a writer keeps beyond the JSON
+    const CHAR_ROOM: usize = CHAR_MAX + 2;
     // the caller made the buffer long enough for the string as it is and three bytes more
     buf[pos] = b'"';
     let mut pos = pos + 1;
     let mut index = 0;
     while index < src.len() {
-        // with the closing quote and `end`, which follow the last character
         // mutants-equivalent: `< with <=`, `+ with *` grows sooner than it has to
-        if buf.len() < pos + CHAR_MAX + 2 {
-            // mutants-equivalent: `+ with *` grows more than it has to
-            grow(buf, pos + CHAR_MAX + 2)?;
+        if buf.len() < pos + CHAR_ROOM {
+            grow(buf, pos + CHAR_ROOM)?;
         }
         let byte = src[index];
         // mutants-equivalent: `< with <=` a character never starts with 0x80
