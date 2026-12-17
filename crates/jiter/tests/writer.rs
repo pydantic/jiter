@@ -1,10 +1,28 @@
 //! [`JsonWriter`] is checked against serde_json, whose output it is meant to match byte for byte.
+use std::collections::TryReserveError;
+use std::convert::Infallible;
+
 use jiter::{JsonValue, JsonWriter, PrettyFormat};
 
-fn write(f: impl FnOnce(&mut JsonWriter)) -> String {
+/// What a closure given to [`write`] returns: nothing, or the result of the one value it wrote.
+trait Written {
+    fn check(self);
+}
+
+impl Written for () {
+    fn check(self) {}
+}
+
+impl Written for Result<(), TryReserveError> {
+    fn check(self) {
+        self.unwrap();
+    }
+}
+
+fn write<W: Written>(f: impl FnOnce(&mut JsonWriter) -> W) -> String {
     let mut json = Vec::new();
     let mut writer = JsonWriter::new(&mut json);
-    f(&mut writer);
+    f(&mut writer).check();
     writer.finish();
     String::from_utf8(json).unwrap()
 }
@@ -34,39 +52,39 @@ fn literals() {
 fn containers() {
     assert_eq!(
         write(|w| {
-            w.start_array();
-            w.end_array();
+            w.start_array().unwrap();
+            w.end_array().unwrap();
         }),
         "[]"
     );
     assert_eq!(
         write(|w| {
-            w.start_object();
-            w.end_object();
+            w.start_object().unwrap();
+            w.end_object().unwrap();
         }),
         "{}"
     );
     let json = write(|w| {
-        w.start_object();
-        w.write_key("a");
-        w.start_array();
-        w.write_u64(1);
-        w.start_array();
-        w.end_array();
-        w.start_object();
-        w.end_object();
-        w.write_null();
-        w.end_array();
-        w.write_key("b");
-        w.start_object();
-        w.write_key("c");
-        w.write_str("d");
-        w.end_object();
-        w.write_key_u64(7);
-        w.write_bool(true);
-        w.write_key_i64(-7);
-        w.write_raw("1e999");
-        w.end_object();
+        w.start_object().unwrap();
+        w.write_key("a").unwrap();
+        w.start_array().unwrap();
+        w.write_u64(1).unwrap();
+        w.start_array().unwrap();
+        w.end_array().unwrap();
+        w.start_object().unwrap();
+        w.end_object().unwrap();
+        w.write_null().unwrap();
+        w.end_array().unwrap();
+        w.write_key("b").unwrap();
+        w.start_object().unwrap();
+        w.write_key("c").unwrap();
+        w.write_str("d").unwrap();
+        w.end_object().unwrap();
+        w.write_key_u64(7).unwrap();
+        w.write_bool(true).unwrap();
+        w.write_key_i64(-7).unwrap();
+        w.write_raw("1e999").unwrap();
+        w.end_object().unwrap();
     });
     assert_eq!(json, r#"{"a":[1,[],{},null],"b":{"c":"d"},"7":true,"-7":1e999}"#);
 }
@@ -74,16 +92,16 @@ fn containers() {
 #[test]
 fn containers_of_known_size() {
     let json = write(|w| {
-        w.start_array();
-        w.start_array();
-        w.end_array_of(true);
-        w.start_object();
-        w.end_object_of(true);
-        w.start_object();
-        w.write_key("a");
-        w.write_i64(-1);
-        w.end_object_of(false);
-        w.end_array_of(false);
+        w.start_array().unwrap();
+        w.start_array().unwrap();
+        w.end_array_of(true).unwrap();
+        w.start_object().unwrap();
+        w.end_object_of(true).unwrap();
+        w.start_object().unwrap();
+        w.write_key("a").unwrap();
+        w.write_i64(-1).unwrap();
+        w.end_object_of(false).unwrap();
+        w.end_array_of(false).unwrap();
     });
     assert_eq!(json, r#"[[],{},{"a":-1}]"#);
 }
@@ -92,7 +110,7 @@ fn containers_of_known_size() {
 fn appends_to_the_vec() {
     let mut json = b"data: ".to_vec();
     let mut writer = JsonWriter::new(&mut json);
-    writer.write_str("x");
+    writer.write_str("x").unwrap();
     writer.finish();
     assert_eq!(json, b"data: \"x\"");
 
@@ -103,7 +121,7 @@ fn appends_to_the_vec() {
 
     let mut json = b"1,".to_vec();
     let mut writer = JsonWriter::new(&mut json);
-    writer.write_u64(2);
+    writer.write_u64(2).unwrap();
     writer.finish();
     assert_eq!(json, b"1,2");
 }
@@ -118,10 +136,10 @@ fn a_writer_for_each_value() {
             let mut expected = json.clone();
             for value in ["", "short", long.as_str()] {
                 let mut writer = JsonWriter::new(&mut json);
-                writer.write_str(value);
+                writer.write_str(value).unwrap();
                 writer.finish();
                 let mut writer = JsonWriter::new(&mut json);
-                writer.write_i64(i64::MIN);
+                writer.write_i64(i64::MIN).unwrap();
                 writer.finish();
                 JsonWriter::new(&mut json).finish();
                 expected.extend_from_slice(format!("\"{value}\"{}", i64::MIN).as_bytes());
@@ -138,7 +156,7 @@ fn reuses_capacity() {
     for _ in 0..3 {
         json.clear();
         let mut writer = JsonWriter::new(&mut json);
-        writer.write_str(&"x".repeat(2000));
+        writer.write_str(&"x".repeat(2000)).unwrap();
         writer.finish();
         assert_eq!(json.len(), 2002);
         assert_eq!(json.as_ptr(), pointer);
@@ -151,10 +169,10 @@ fn check_str(value: &str) {
     assert_eq!(write(|w| w.write_key(value)), format!("{expected}:"), "key {value:?}");
     // after other output, so that the string starts at a different offset
     let json = write(|w| {
-        w.start_array();
-        w.write_str(value);
-        w.write_str(value);
-        w.end_array();
+        w.start_array().unwrap();
+        w.write_str(value).unwrap();
+        w.write_str(value).unwrap();
+        w.end_array().unwrap();
     });
     assert_eq!(json, format!("[{expected},{expected}]"), "{value:?}");
 }
@@ -258,7 +276,7 @@ fn strings_longer_than_a_step() {
             let mut json = Vec::with_capacity(before + len + 100);
             json.resize(before, b' ');
             let mut writer = JsonWriter::new(&mut json);
-            writer.write_str(&plain);
+            writer.write_str(&plain).unwrap();
             writer.finish();
             assert_eq!(json.len(), before + len + 2);
             assert_eq!(&json[before..], format!("\"{plain}\"").as_bytes());
@@ -273,12 +291,12 @@ fn capacity_for_the_json_is_enough() {
         for text in ["", "short", "new\nline", long.as_str()] {
             let write = |json: &mut Vec<u8>| {
                 let mut writer = JsonWriter::new(json);
-                writer.start_array();
+                writer.start_array().unwrap();
                 for n in 0..count {
-                    writer.write_u64(n);
+                    writer.write_u64(n).unwrap();
                 }
-                writer.write_str(text);
-                writer.end_array();
+                writer.write_str(text).unwrap();
+                writer.end_array().unwrap();
                 writer.finish();
             };
             let mut expected = Vec::new();
@@ -300,10 +318,10 @@ fn escaped_string_at_the_end_of_the_buffer() {
         let first = "x".repeat(before);
         for second in ["\n", "ab\"cd", "\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}", "0123456\u{1}"] {
             let json = write(|w| {
-                w.start_array();
-                w.write_str(&first);
-                w.write_str(second);
-                w.end_array();
+                w.start_array().unwrap();
+                w.write_str(&first).unwrap();
+                w.write_str(second).unwrap();
+                w.end_array().unwrap();
             });
             assert_eq!(
                 json,
@@ -615,26 +633,37 @@ fn json_value_documents() {
 #[test]
 fn pretty_indent_too_large_to_allocate() {
     for indent in [usize::MAX, usize::MAX - 1, usize::MAX / 2 + 1] {
-        let panic = std::panic::catch_unwind(|| {
-            write_pretty(indent, |w| {
-                w.start_array();
-                w.start_array();
-                w.write_null();
-            })
-        })
-        .unwrap_err();
-        assert_eq!(
-            panic.downcast_ref::<&str>(),
-            Some(&"capacity overflow"),
-            "indent {indent}"
-        );
+        let mut json = b"prefix".to_vec();
+        let mut writer = JsonWriter::pretty(&mut json, indent);
+        let error: TryReserveError = writer.start_array().unwrap_err();
+        assert_eq!(error.to_string(), TOO_LARGE, "indent {indent}");
+        writer.finish();
+        assert!(json.starts_with(b"prefix"), "indent {indent}");
     }
 }
 
-fn write_pretty(indent: usize, f: impl FnOnce(&mut JsonWriter<PrettyFormat>)) -> String {
+/// What a `Vec` says when it is asked for more than it can ever hold.
+const TOO_LARGE: &str = "memory allocation failed because the computed capacity exceeded the collection's maximum";
+
+#[test]
+fn json_value_too_large_to_allocate() {
+    let value = JsonValue::parse(b"[[1]]", false).unwrap();
+    let mut json = Vec::new();
+    let mut writer = JsonWriter::pretty(&mut json, usize::MAX);
+    let error = value.write_json(&mut writer).unwrap_err();
+    assert_eq!(error.to_string(), TOO_LARGE);
+
+    let panic = std::panic::catch_unwind(|| value.to_json_pretty(usize::MAX)).unwrap_err();
+    assert_eq!(
+        panic.downcast_ref::<String>().unwrap(),
+        &format!("cannot allocate the memory for the JSON: {TOO_LARGE}")
+    );
+}
+
+fn write_pretty<W: Written>(indent: usize, f: impl FnOnce(&mut JsonWriter<PrettyFormat>) -> W) -> String {
     let mut json = b"prefix".to_vec();
     let mut writer = JsonWriter::pretty(&mut json, indent);
-    f(&mut writer);
+    f(&mut writer).check();
     writer.finish();
     String::from_utf8(json)
         .unwrap()
@@ -664,37 +693,37 @@ fn pretty_containers() {
         let pad = " ".repeat(indent);
         assert_eq!(
             write_pretty(indent, |w| {
-                w.start_array();
-                w.end_array();
+                w.start_array().unwrap();
+                w.end_array().unwrap();
             }),
             "[]"
         );
         assert_eq!(
             write_pretty(indent, |w| {
-                w.start_object();
-                w.end_object_of(true);
+                w.start_object().unwrap();
+                w.end_object_of(true).unwrap();
             }),
             "{}"
         );
         let json = write_pretty(indent, |w| {
-            w.start_object();
-            w.write_key("a");
-            w.start_array();
-            w.write_u64(1);
-            w.start_array();
-            w.end_array();
-            w.start_object();
-            w.end_object();
-            w.write_str(",");
-            w.end_array_of(false);
-            w.write_key_u64(7);
-            w.write_null();
-            w.write_key_i64(-7);
-            w.start_object();
-            w.write_key("b");
-            w.write_raw("{\"raw\":1}");
-            w.end_object();
-            w.end_object();
+            w.start_object().unwrap();
+            w.write_key("a").unwrap();
+            w.start_array().unwrap();
+            w.write_u64(1).unwrap();
+            w.start_array().unwrap();
+            w.end_array().unwrap();
+            w.start_object().unwrap();
+            w.end_object().unwrap();
+            w.write_str(",").unwrap();
+            w.end_array_of(false).unwrap();
+            w.write_key_u64(7).unwrap();
+            w.write_null().unwrap();
+            w.write_key_i64(-7).unwrap();
+            w.start_object().unwrap();
+            w.write_key("b").unwrap();
+            w.write_raw("{\"raw\":1}").unwrap();
+            w.end_object().unwrap();
+            w.end_object().unwrap();
         });
         let expected = [
             "{",
@@ -738,12 +767,15 @@ impl std::ops::DerefMut for Counted {
 }
 
 impl jiter::JsonBuffer for Counted {
+    type Error = Infallible;
+
     const MIN_LEN: usize = 16;
 
-    fn extend_zeroed(&mut self, len: usize) {
+    fn extend_zeroed(&mut self, len: usize) -> Result<(), Infallible> {
         assert!(len > self.bytes.len());
         self.grown += 1;
         self.bytes.resize(len, 0);
+        Ok(())
     }
 
     fn truncate(&mut self, len: usize) {
@@ -756,9 +788,9 @@ impl jiter::JsonBuffer for Counted {
 fn another_buffer() {
     let mut buf = Counted::default();
     let mut writer = JsonWriter::new(&mut buf);
-    writer.start_array();
-    writer.write_u64(1);
-    writer.end_array();
+    writer.start_array().unwrap();
+    writer.write_u64(1).unwrap();
+    writer.end_array().unwrap();
     writer.finish();
     assert_eq!(buf.bytes, b"[1]");
     // from nothing to `MIN_LEN`, which holds this
@@ -766,16 +798,16 @@ fn another_buffer() {
 
     let mut buf = Counted::default();
     let mut writer = JsonWriter::pretty(&mut buf, 2);
-    writer.start_object();
-    writer.write_key("text");
-    writer.write_str(&"a\n".repeat(100));
-    writer.write_key("numbers");
-    writer.start_array();
+    writer.start_object().unwrap();
+    writer.write_key("text").unwrap();
+    writer.write_str(&"a\n".repeat(100)).unwrap();
+    writer.write_key("numbers").unwrap();
+    writer.start_array().unwrap();
     for n in 0..100 {
-        writer.write_f64(f64::from(n) / 4.0);
+        writer.write_f64(f64::from(n) / 4.0).unwrap();
     }
-    writer.end_array();
-    writer.end_object();
+    writer.end_array().unwrap();
+    writer.end_object().unwrap();
     writer.finish();
     let value: serde_json::Value = serde_json::from_slice(&buf.bytes).unwrap();
     assert_eq!(value["text"], "a\n".repeat(100));
@@ -787,18 +819,18 @@ fn another_buffer() {
 #[test]
 fn raw_ascii() {
     let json = write(|w| {
-        w.start_array();
-        w.write_raw_ascii(br#""2024-01-02""#);
-        w.write_raw_ascii(b"1");
-        w.write_raw_ascii(br#"{"a": [1,  2]}"#);
-        w.end_array();
+        w.start_array().unwrap();
+        w.write_raw_ascii(br#""2024-01-02""#).unwrap();
+        w.write_raw_ascii(b"1").unwrap();
+        w.write_raw_ascii(br#"{"a": [1,  2]}"#).unwrap();
+        w.end_array().unwrap();
     });
     assert_eq!(json, r#"["2024-01-02",1,{"a": [1,  2]}]"#);
     let pretty = write_pretty(2, |w| {
-        w.start_object();
-        w.write_key("a");
-        w.write_raw_ascii(br#""x""#);
-        w.end_object();
+        w.start_object().unwrap();
+        w.write_key("a").unwrap();
+        w.write_raw_ascii(br#""x""#).unwrap();
+        w.end_object().unwrap();
     });
     assert_eq!(pretty, "{\n  \"a\": \"x\"\n}");
 }
@@ -843,22 +875,22 @@ fn raw_ascii_not_ascii() {
 #[test]
 fn float_keys() {
     let json = write(|w| {
-        w.start_object();
+        w.start_object().unwrap();
         for key in [1.5, -0.25, 2.0, 0.1 + 0.2, 1e300, -0.0, f64::NAN, f64::INFINITY] {
-            w.write_key_f64(key);
-            w.write_null();
+            w.write_key_f64(key).unwrap();
+            w.write_null().unwrap();
         }
-        w.end_object();
+        w.end_object().unwrap();
     });
     assert_eq!(
         json,
         r#"{"1.5":null,"-0.25":null,"2.0":null,"0.30000000000000004":null,"1e+300":null,"-0.0":null,"null":null,"null":null}"#
     );
     let pretty = write_pretty(1, |w| {
-        w.start_object();
-        w.write_key_f64(1.5);
-        w.write_f64(1.5);
-        w.end_object();
+        w.start_object().unwrap();
+        w.write_key_f64(1.5).unwrap();
+        w.write_f64(1.5).unwrap();
+        w.end_object().unwrap();
     });
     assert_eq!(pretty, "{\n \"1.5\": 1.5\n}");
 }
@@ -884,4 +916,165 @@ fn integers_by_digit_count() {
             assert_eq!(write(|w| w.write_f64(float)), serde_json::to_string(&float).unwrap());
         }
     }
+}
+
+/// A buffer that cannot be made longer than `limit`.
+struct Limited {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+
+#[derive(Debug, PartialEq)]
+struct Full;
+
+impl std::ops::Deref for Limited {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl std::ops::DerefMut for Limited {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        &mut self.bytes
+    }
+}
+
+impl jiter::JsonBuffer for Limited {
+    type Error = Full;
+
+    const MIN_LEN: usize = 1;
+
+    const ROOM: usize = 1;
+
+    fn extend_zeroed(&mut self, len: usize) -> Result<(), Full> {
+        assert!(len > self.bytes.len());
+        if len > self.limit {
+            return Err(Full);
+        }
+        self.bytes.resize(len, 0);
+        Ok(())
+    }
+
+    fn truncate(&mut self, len: usize) {
+        self.bytes.truncate(len);
+    }
+
+    fn capacity(&self) -> usize {
+        self.limit
+    }
+}
+
+/// One of every kind of value, with strings and indentation that take each path of the writer.
+fn write_everything<F: jiter::JsonFormat>(w: &mut JsonWriter<F, Limited>) -> Result<(), Full> {
+    w.start_object()?;
+    w.write_key("null")?;
+    w.write_null()?;
+    w.write_key("bools")?;
+    w.start_array()?;
+    w.write_bool(true)?;
+    w.write_bool(false)?;
+    w.end_array()?;
+    w.write_key("ints")?;
+    w.start_array()?;
+    for int in [0, 7, -12_345, 123_456_789, i64::MIN] {
+        w.write_i64(int)?;
+    }
+    w.write_u64(u64::MAX)?;
+    w.write_u128(u128::MAX)?;
+    w.write_i128(i128::MIN)?;
+    w.end_array_of(false)?;
+    w.write_key("floats")?;
+    w.start_array()?;
+    for float in [1.0, -2.5, 0.1 + 0.2, 1e300, f64::NAN] {
+        w.write_f64(float)?;
+    }
+    w.write_f32(1.5)?;
+    w.write_f32(0.1)?;
+    w.end_array()?;
+    w.write_key("strings")?;
+    w.start_array()?;
+    w.write_str("")?;
+    w.write_str("short")?;
+    w.write_str("a \"quoted\" line\n")?;
+    w.write_str(&"long ".repeat(40))?;
+    w.write_str(&"long\twith escapes ".repeat(20))?;
+    w.end_array()?;
+    w.write_key("raw")?;
+    w.write_raw("[1,2]")?;
+    w.write_key("ascii")?;
+    w.write_raw_ascii(b"\"2024-01-02\"")?;
+    w.write_key("keys")?;
+    w.start_object()?;
+    w.write_key_u64(1)?;
+    w.write_null()?;
+    w.write_key_i64(-2)?;
+    w.write_null()?;
+    w.write_key_f64(2.5)?;
+    w.write_null()?;
+    w.write_key_f64(f64::INFINITY)?;
+    w.start_array()?;
+    w.start_array()?;
+    w.start_array()?;
+    w.end_array()?;
+    w.end_array()?;
+    w.end_array()?;
+    w.end_object_of(false)?;
+    w.write_key("empty")?;
+    w.start_object()?;
+    w.end_object()?;
+    w.end_object()
+}
+
+/// Write [`write_everything`] to a buffer that holds `limit` bytes.
+///
+/// Returns the JSON, or `None` if a write failed for the want of room.
+fn write_limited<F: jiter::JsonFormat>(
+    limit: usize,
+    writer: impl FnOnce(&mut Limited) -> JsonWriter<'_, F, Limited>,
+) -> Option<Vec<u8>> {
+    let mut buf = Limited {
+        bytes: b"prefix".to_vec(),
+        limit,
+    };
+    let mut writer = writer(&mut buf);
+    let result = write_everything(&mut writer);
+    writer.finish();
+    assert!(buf.bytes.len() <= limit.max(6), "limit {limit}");
+    assert!(buf.bytes.starts_with(b"prefix"), "limit {limit}");
+    match result {
+        Ok(()) => Some(buf.bytes.split_off(6)),
+        Err(Full) => None,
+    }
+}
+
+#[test]
+fn buffer_that_fails() {
+    let compact = write_limited(usize::MAX, |buf| JsonWriter::new(buf)).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&compact).unwrap();
+    assert_eq!(compact, serde_json::to_vec(&value).unwrap());
+    // deep enough that a line's indentation is longer than one write of it
+    let pretty = write_limited(usize::MAX, |buf| JsonWriter::pretty(buf, 12)).unwrap();
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&pretty).unwrap(), value);
+
+    // every write that needs room fails at some limit, and none of them panics
+    let mut failed = 0;
+    for limit in 0..compact.len() + 200 {
+        if let Some(json) = write_limited(limit, |buf| JsonWriter::new(buf)) {
+            assert_eq!(json, compact, "limit {limit}");
+        } else {
+            assert!(limit < 6 + compact.len() + 64, "limit {limit}");
+            failed += 1;
+        }
+    }
+    assert!(failed > compact.len());
+    let mut failed = 0;
+    for limit in 0..pretty.len() + 200 {
+        match write_limited(limit, |buf| JsonWriter::pretty(buf, 12)) {
+            Some(json) => assert_eq!(json, pretty, "limit {limit}"),
+            None => failed += 1,
+        }
+    }
+    assert!(failed > pretty.len());
 }

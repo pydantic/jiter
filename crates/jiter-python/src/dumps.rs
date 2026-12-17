@@ -12,7 +12,7 @@ use pyo3::types::{
 
 use jiter::{JsonFormat, JsonWriter, LosslessFloat};
 
-use crate::bytes_buffer::{AllocationError, BytesBuffer};
+use crate::bytes_buffer::BytesBuffer;
 
 /// A writer of JSON to the `bytes` object that `to_json` returns.
 type Writer<'a, 'py, F> = JsonWriter<'a, F, BytesBuffer<'py>>;
@@ -47,35 +47,15 @@ pub fn to_json<'py>(
         Vec::<u8>::new()
             .try_reserve_exact(indent)
             .map_err(|_| PyMemoryError::new_err(format!("cannot allocate an indent of {indent} spaces")))?;
-        write_all(&mut state, value, || JsonWriter::pretty(&mut buf, indent))?;
-    } else {
-        write_all(&mut state, value, || JsonWriter::new(&mut buf))?;
-    }
-    buf.finish()
-}
-
-/// Write `value` with the writer that `writer` makes, and return the error that Python raised if
-/// the `bytes` could not be made longer. A `JsonWriter` has nowhere to return that to, when it is
-/// made or when it writes, so [`BytesBuffer`] unwinds with it.
-fn write_all<'a, 'py: 'a, F: JsonFormat>(
-    state: &mut State<'_, 'py>,
-    value: &Bound<'py, PyAny>,
-    writer: impl FnOnce() -> Writer<'a, 'py, F>,
-) -> Result<(), PyErr> {
-    // nothing of the state or the writer is used again if this unwinds
-    let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut writer = writer();
+        let mut writer = JsonWriter::pretty(&mut buf, indent);
         state.write(value, &mut writer)?;
         writer.finish();
-        Ok(())
-    }));
-    match written {
-        Ok(result) => result,
-        Err(payload) => match payload.downcast::<AllocationError>() {
-            Ok(error) => Err(error.0),
-            Err(payload) => std::panic::resume_unwind(payload),
-        },
+    } else {
+        let mut writer = JsonWriter::new(&mut buf);
+        state.write(value, &mut writer)?;
+        writer.finish();
     }
+    buf.finish()
 }
 
 struct State<'a, 'py> {
@@ -150,9 +130,9 @@ impl<'py> State<'_, 'py> {
 
     fn write_float<F: JsonFormat>(&self, value: f64, writer: &mut Writer<'_, '_, F>) -> Result<(), PyErr> {
         if value.is_finite() {
-            writer.write_f64(value);
+            writer.write_f64(value)?;
         } else {
-            writer.write_raw(self.inf_nan(value)?);
+            writer.write_raw(self.inf_nan(value)?)?;
         }
         Ok(())
     }
@@ -161,9 +141,9 @@ impl<'py> State<'_, 'py> {
     fn write_number<F: JsonFormat>(&self, number: &str, writer: &mut Writer<'_, '_, F>) -> Result<(), PyErr> {
         if is_json_number(number.as_bytes()) {
             if number.contains('E') {
-                writer.write_raw(&number.replace('E', "e"));
+                writer.write_raw(&number.replace('E', "e"))?;
             } else {
-                writer.write_raw(number);
+                writer.write_raw(number)?;
             }
             Ok(())
         } else {
@@ -179,7 +159,7 @@ impl<'py> State<'_, 'py> {
     fn write<F: JsonFormat>(&mut self, value: &Bound<'py, PyAny>, writer: &mut Writer<'_, '_, F>) -> Result<(), PyErr> {
         if value.is_exact_instance_of::<PyString>() {
             let s = value.cast_exact::<PyString>()?;
-            writer.write_str(s.to_str()?);
+            writer.write_str(s.to_str()?)?;
         } else if value.is_exact_instance_of::<PyInt>() {
             let int = value.cast_exact::<PyInt>()?;
             self.write_int(int, writer)?;
@@ -188,27 +168,27 @@ impl<'py> State<'_, 'py> {
             self.write_float(float.value(), writer)?;
         } else if value.is_exact_instance_of::<PyBool>() {
             let b = value.cast_exact::<PyBool>()?;
-            writer.write_bool(b.is_true());
+            writer.write_bool(b.is_true())?;
         } else if value.is_none() {
-            writer.write_null();
+            writer.write_null()?;
         } else if value.is_exact_instance_of::<PyDict>() {
             let dict = value.cast_exact::<PyDict>()?;
             if dict.is_empty() && self.depth < MAX_DEPTH {
-                writer.write_raw("{}");
+                writer.write_raw("{}")?;
             } else {
                 self.write_dict(dict, writer)?;
             }
         } else if value.is_exact_instance_of::<PyList>() {
             let list = value.cast_exact::<PyList>()?;
             if list.is_empty() && self.depth < MAX_DEPTH {
-                writer.write_raw("[]");
+                writer.write_raw("[]")?;
             } else {
                 self.write_seq(list.iter(), writer)?;
             }
         } else if value.is_exact_instance_of::<PyTuple>() {
             let tuple = value.cast_exact::<PyTuple>()?;
             if tuple.is_empty() && self.depth < MAX_DEPTH {
-                writer.write_raw("[]");
+                writer.write_raw("[]")?;
             } else {
                 self.write_tuple(tuple, writer)?;
             }
@@ -234,7 +214,7 @@ impl<'py> State<'_, 'py> {
             self.write_number(value.str()?.to_str()?, writer)?;
         } else if let Some(text) = exact_text(value, types)? {
             // nothing in it has to be escaped
-            writer.write_raw_ascii(text.quoted());
+            writer.write_raw_ascii(text.quoted())?;
         } else {
             match self.kind(value)? {
                 Kind::Dataclass { fields, has_dict } => self.write_dataclass(value, &fields, has_dict, writer)?,
@@ -256,7 +236,7 @@ impl<'py> State<'_, 'py> {
     ) -> Result<(), PyErr> {
         let py = value.py();
         if let Ok(s) = value.cast::<PyString>() {
-            writer.write_str(s.to_str()?);
+            writer.write_str(s.to_str()?)?;
         } else if let Ok(int) = value.cast::<PyInt>() {
             self.write_int(int, writer)?;
         } else if let Ok(list) = value.cast::<PyList>() {
@@ -275,7 +255,7 @@ impl<'py> State<'_, 'py> {
         } else if value.is_instance(Types::get(py)?.decimal_type.bind(py))? {
             self.write_number(decimal_str(value)?.to_str()?, writer)?;
         } else if let Some(text) = subclass_text(value)? {
-            writer.write_raw_ascii(text.quoted());
+            writer.write_raw_ascii(text.quoted())?;
         } else if let Some(fallback) = self.fallback {
             let replacement = fallback.call1((value,))?;
             self.write_in_place_of(&replacement, writer)?;
@@ -361,9 +341,9 @@ impl<'py> State<'_, 'py> {
             None
         };
         self.enter()?;
-        writer.start_object();
+        writer.start_object()?;
         for field in fields {
-            writer.write_key(&field.key);
+            writer.write_key(&field.key)?;
             let in_dict = match &dict {
                 Some(dict) if field.in_dict => dict.get_item(&field.name)?,
                 _ => None,
@@ -373,14 +353,14 @@ impl<'py> State<'_, 'py> {
                 None => self.write(&value.getattr(&field.name)?, writer)?,
             }
         }
-        writer.end_object();
+        writer.end_object()?;
         self.leave();
         Ok(())
     }
 
     fn write_int<F: JsonFormat>(&self, int: &Bound<'_, PyInt>, writer: &mut Writer<'_, '_, F>) -> Result<(), PyErr> {
         if let Ok(i) = int.extract::<i64>() {
-            writer.write_i64(i);
+            writer.write_i64(i)?;
             Ok(())
         } else {
             self.write_number(int_repr(int)?.to_str()?, writer)
@@ -393,11 +373,11 @@ impl<'py> State<'_, 'py> {
         writer: &mut Writer<'_, '_, F>,
     ) -> Result<(), PyErr> {
         self.enter()?;
-        writer.start_array();
+        writer.start_array()?;
         for item in items {
             self.write(&item, writer)?;
         }
-        writer.end_array();
+        writer.end_array()?;
         self.leave();
         Ok(())
     }
@@ -409,11 +389,11 @@ impl<'py> State<'_, 'py> {
         writer: &mut Writer<'_, '_, F>,
     ) -> Result<(), PyErr> {
         self.enter()?;
-        writer.start_array();
+        writer.start_array()?;
         for item in tuple.iter_borrowed() {
             self.write(&item, writer)?;
         }
-        writer.end_array();
+        writer.end_array()?;
         self.leave();
         Ok(())
     }
@@ -433,28 +413,28 @@ impl<'py> State<'_, 'py> {
     ) -> Result<(), PyErr> {
         let py = key.py();
         if let Ok(s) = key.cast::<PyString>() {
-            writer.write_key(s.to_str()?);
+            writer.write_key(s.to_str()?)?;
         } else if key.is_none() {
-            writer.write_key("null");
+            writer.write_key("null")?;
         } else if let Ok(b) = key.cast::<PyBool>() {
-            writer.write_key(if b.is_true() { "true" } else { "false" });
+            writer.write_key(if b.is_true() { "true" } else { "false" })?;
         } else if let Ok(int) = key.cast::<PyInt>() {
             if let Ok(i) = int.extract::<i64>() {
-                writer.write_key_i64(i);
+                writer.write_key_i64(i)?;
             } else {
-                writer.write_key(int_repr(int)?.to_str()?);
+                writer.write_key(int_repr(int)?.to_str()?)?;
             }
         } else if let Ok(float) = key.cast::<PyFloat>() {
             let float = float.value();
             if float.is_finite() {
-                writer.write_key_f64(float);
+                writer.write_key_f64(float)?;
             } else {
-                writer.write_key(self.inf_nan(float)?);
+                writer.write_key(self.inf_nan(float)?)?;
             }
         } else if let Some(text) = exact_text(key, Types::get(py)?)? {
-            writer.write_key(text.unquoted());
+            writer.write_key(text.unquoted())?;
         } else if let Some(text) = subclass_text(key)? {
-            writer.write_key(text.unquoted());
+            writer.write_key(text.unquoted())?;
         } else {
             let in_its_place = if key.is_instance(enum_type(py)?)? {
                 enum_value(key)?
@@ -482,7 +462,7 @@ impl<'py> State<'_, 'py> {
         writer: &mut Writer<'_, '_, F>,
     ) -> Result<(), PyErr> {
         self.enter()?;
-        writer.start_object();
+        writer.start_object()?;
         with_critical_section(dict, || {
             let len = dict.len();
             let mut entries = dict.iter();
@@ -497,7 +477,7 @@ impl<'py> State<'_, 'py> {
                 };
                 // most keys are a `str`
                 if key.is_exact_instance_of::<PyString>() {
-                    writer.write_key(key.cast_exact::<PyString>()?.to_str()?);
+                    writer.write_key(key.cast_exact::<PyString>()?.to_str()?)?;
                 } else {
                     self.write_key(&key, writer, 0)?;
                 }
@@ -505,7 +485,7 @@ impl<'py> State<'_, 'py> {
             }
             Ok(())
         })?;
-        writer.end_object();
+        writer.end_object()?;
         self.leave();
         Ok(())
     }

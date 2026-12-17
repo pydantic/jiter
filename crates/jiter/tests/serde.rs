@@ -1155,6 +1155,21 @@ mod serialize {
         }
     }
 
+    #[test]
+    fn allocation_failure() {
+        let mut json = b"prefix".to_vec();
+        let mut writer = JsonWriter::pretty(&mut json, usize::MAX);
+        let error = [[1]].serialize(&mut writer).unwrap_err();
+        assert!(matches!(error, Error::Allocation(_)), "{error:?}");
+        assert_eq!(
+            error.to_string(),
+            "cannot allocate the memory for the JSON: memory allocation failed because the computed capacity exceeded the collection's maximum"
+        );
+        assert_eq!(error.index(), None);
+        assert_eq!(error.description(b""), error.to_string());
+        assert!(std::error::Error::source(&error).is_some());
+    }
+
     /// Both have to fail, with the same message.
     #[track_caller]
     fn check_error<T: Serialize>(value: &T) -> String {

@@ -117,12 +117,12 @@ use jiter::JsonWriter;
 
 let mut json = Vec::new();
 let mut writer = JsonWriter::new(&mut json);
-writer.start_object();
-writer.write_key("name");
-writer.write_str("John Doe");
-writer.write_key("age");
-writer.write_u64(43);
-writer.end_object();
+writer.start_object().unwrap();
+writer.write_key("name").unwrap();
+writer.write_str("John Doe").unwrap();
+writer.write_key("age").unwrap();
+writer.write_u64(43).unwrap();
+writer.end_object().unwrap();
 writer.finish();
 assert_eq!(json, br#"{"name":"John Doe","age":43}"#);
 ```
