@@ -408,13 +408,13 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
     /// What follows the comma of a value.
     #[inline(always)]
     fn after_value(&mut self) -> Result<(), B::Error> {
-        F::after_value(self)
+        F::after_value(self, |format| format)
     }
 
     /// What follows the colon of a key.
     #[inline(always)]
     fn after_key(&mut self) -> Result<(), B::Error> {
-        F::after_key(self)
+        F::after_key(self, |format| format)
     }
 
     /// Write a line break and indentation, `len` bytes in all.
@@ -507,7 +507,7 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
     /// As [`put`](Self::put), with what follows the comma of a value written after `bytes`.
     #[inline(always)]
     fn put_value<const N: usize>(&mut self, bytes: [u8; N], advance: usize) -> Result<(), B::Error> {
-        F::put_value(self, bytes, advance)
+        F::put_value(self, |format| format, bytes, advance)
     }
 
     /// As [`put`](Self::put), with a line break and indentation of `len` bytes in all written
@@ -545,17 +545,17 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
 
     #[inline(always)]
     fn start(&mut self, open: u8) -> Result<(), B::Error> {
-        F::start(self, open)
+        F::start(self, |format| format, open)
     }
 
     #[inline(always)]
     fn end(&mut self, close: u8) -> Result<(), B::Error> {
-        F::end(self, close)
+        F::end(self, |format| format, close)
     }
 
     #[inline(always)]
     fn end_of(&mut self, close: u8, empty: bool) -> Result<(), B::Error> {
-        F::end_of(self, close, empty)
+        F::end_of(self, |format| format, close, empty)
     }
 
     /// Whether the array or object being ended has nothing in it, for a format that writes a
@@ -570,9 +570,14 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
 
     #[inline(always)]
     fn string(&mut self, src: &[u8], end: u8) -> Result<(), B::Error> {
-        let escape = Escape {
-            ascii: self.format.ensure_ascii(),
-            delete: self.format.escape_delete(),
+        // read only where the format can escape characters that are not ASCII
+        let escape = if F::ASCII {
+            Escape {
+                ascii: self.format.ensure_ascii(),
+                delete: self.format.escape_delete(),
+            }
+        } else {
+            Escape::JSON
         };
         let len = src.len();
         let after = self.pos + len + 3;
@@ -580,7 +585,7 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
         if after > self.buf.len() {
             // mutants-equivalent: `> with ==`, `> with <`, `> with >=` either writes the same string
             if len > B::MAX_STEP.get() {
-                self.pos = string_long(self.buf, self.pos, src, end, escape)?;
+                self.pos = string_long::<B, F>(self.buf, self.pos, src, end, escape)?;
                 return Ok(());
             }
             grow(self.buf, after)?;
@@ -588,8 +593,8 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
         let dst = &mut self.buf[self.pos..after];
         dst[0] = b'"';
         let (body, after) = dst[1..].split_at_mut(len);
-        if let Some(unescaped) = copy_unescaped(body, src, escape) {
-            self.pos = if escape.ascii {
+        if let Some(unescaped) = copy_unescaped::<F>(body, src, escape) {
+            self.pos = if F::ASCII && escape.ascii {
                 string_ascii(self.buf, self.pos, src, end, escape.delete)?
             } else {
                 string_escaped(self.buf, self.pos, src, unescaped, end)?
@@ -723,24 +728,6 @@ fn comma_finish_len(buf: &[u8], start: usize, pos: usize, trailing: usize) -> us
     }
 }
 
-impl<F: JsonFormat, B: JsonBuffer> JsonWriter<'_, AsciiFormat<F>, B> {
-    /// A writer of the format inside, for it to write the layout, which takes up where this one
-    /// is and gives the position and the state of the format back.
-    #[inline(always)]
-    fn inner<R>(&mut self, write: impl FnOnce(&mut JsonWriter<'_, F, B>) -> R) -> R {
-        let mut inner = JsonWriter {
-            buf: &mut *self.buf,
-            pos: self.pos,
-            start: self.start,
-            format: self.format.format,
-        };
-        let result = write(&mut inner);
-        self.pos = inner.pos;
-        self.format.format = inner.format;
-        result
-    }
-}
-
 /// The decimal digits of an integer of 128 bits, with its sign, which are kept on the stack so
 /// that writing one allocates nothing but the buffer.
 struct WideDigits {
@@ -793,6 +780,12 @@ pub trait JsonFormat: Copy + sealed::Sealed {
     #[doc(hidden)]
     const PRETTY: bool;
 
+    /// Whether [`ensure_ascii`](Self::ensure_ascii) can be true. Where it cannot, the code that
+    /// escapes characters that are not ASCII is left out of the writer, which is a constant
+    /// condition and not a method returning false for the compiler to see through.
+    #[doc(hidden)]
+    const ASCII: bool = false;
+
     /// Whether characters that are not ASCII are written as escapes.
     #[doc(hidden)]
     #[inline(always)]
@@ -810,34 +803,58 @@ pub trait JsonFormat: Copy + sealed::Sealed {
         false
     }
 
+    // The methods below write with a writer whose format is `W`, which is this format or holds
+    // it: `layout` finds this format in the writer's, for its state. A format inside another
+    // writes with the same writer, so the writer's position stays where the compiler put it.
+
     /// Write the last bytes of a value, which are `bytes[..advance]` and end in a comma, and what
     /// follows the comma.
     #[doc(hidden)]
-    fn put_value<B: JsonBuffer, const N: usize>(
-        writer: &mut JsonWriter<'_, Self, B>,
+    fn put_value<W: JsonFormat, B: JsonBuffer, const N: usize>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
         bytes: [u8; N],
         advance: usize,
     ) -> Result<(), B::Error>;
 
     /// Write what follows the comma that ends a value.
     #[doc(hidden)]
-    fn after_value<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>) -> Result<(), B::Error>;
+    fn after_value<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
+    ) -> Result<(), B::Error>;
 
     /// Write what follows the colon that ends a key.
     #[doc(hidden)]
-    fn after_key<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>) -> Result<(), B::Error>;
+    fn after_key<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
+    ) -> Result<(), B::Error>;
 
     /// Write the opening bracket `open`, and what follows it.
     #[doc(hidden)]
-    fn start<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>, open: u8) -> Result<(), B::Error>;
+    fn start<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
+        open: u8,
+    ) -> Result<(), B::Error>;
 
     /// Write the closing bracket `close` of an array or object which may have nothing in it.
     #[doc(hidden)]
-    fn end<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>, close: u8) -> Result<(), B::Error>;
+    fn end<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
+        close: u8,
+    ) -> Result<(), B::Error>;
 
     /// Write the closing bracket `close` of an array or object which has nothing in it if `empty`.
     #[doc(hidden)]
-    fn end_of<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>, close: u8, empty: bool) -> Result<(), B::Error>;
+    fn end_of<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
+        close: u8,
+        empty: bool,
+    ) -> Result<(), B::Error>;
 
     /// The length to leave the buffer at, without what follows the last value.
     ///
@@ -858,8 +875,9 @@ impl JsonFormat for CompactFormat {
     const PRETTY: bool = false;
 
     #[inline(always)]
-    fn put_value<B: JsonBuffer, const N: usize>(
-        writer: &mut JsonWriter<'_, Self, B>,
+    fn put_value<W: JsonFormat, B: JsonBuffer, const N: usize>(
+        writer: &mut JsonWriter<'_, W, B>,
+        _layout: impl Fn(&mut W) -> &mut Self + Copy,
         bytes: [u8; N],
         advance: usize,
     ) -> Result<(), B::Error> {
@@ -867,28 +885,47 @@ impl JsonFormat for CompactFormat {
     }
 
     #[inline(always)]
-    fn after_value<B: JsonBuffer>(_writer: &mut JsonWriter<'_, Self, B>) -> Result<(), B::Error> {
+    fn after_value<W: JsonFormat, B: JsonBuffer>(
+        _writer: &mut JsonWriter<'_, W, B>,
+        _layout: impl Fn(&mut W) -> &mut Self + Copy,
+    ) -> Result<(), B::Error> {
         Ok(())
     }
 
     #[inline(always)]
-    fn after_key<B: JsonBuffer>(_writer: &mut JsonWriter<'_, Self, B>) -> Result<(), B::Error> {
+    fn after_key<W: JsonFormat, B: JsonBuffer>(
+        _writer: &mut JsonWriter<'_, W, B>,
+        _layout: impl Fn(&mut W) -> &mut Self + Copy,
+    ) -> Result<(), B::Error> {
         Ok(())
     }
 
     #[inline(always)]
-    fn start<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>, open: u8) -> Result<(), B::Error> {
+    fn start<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        _layout: impl Fn(&mut W) -> &mut Self + Copy,
+        open: u8,
+    ) -> Result<(), B::Error> {
         writer.put([open], 1)
     }
 
     #[inline(always)]
-    fn end<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>, close: u8) -> Result<(), B::Error> {
+    fn end<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
+        close: u8,
+    ) -> Result<(), B::Error> {
         let empty = writer.comma_end_is_empty(0);
-        Self::end_of(writer, close, empty)
+        Self::end_of(writer, layout, close, empty)
     }
 
     #[inline(always)]
-    fn end_of<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>, close: u8, empty: bool) -> Result<(), B::Error> {
+    fn end_of<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        _layout: impl Fn(&mut W) -> &mut Self + Copy,
+        close: u8,
+        empty: bool,
+    ) -> Result<(), B::Error> {
         // the closing bracket replaces the comma after the last item
         writer.pos -= usize::from(!empty);
         writer.put([close, b','], 2)
@@ -941,45 +978,68 @@ impl JsonFormat for PrettyFormat {
     const PRETTY: bool = true;
 
     #[inline(always)]
-    fn put_value<B: JsonBuffer, const N: usize>(
-        writer: &mut JsonWriter<'_, Self, B>,
+    fn put_value<W: JsonFormat, B: JsonBuffer, const N: usize>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
         bytes: [u8; N],
         advance: usize,
     ) -> Result<(), B::Error> {
-        let len = writer.format.line_len();
+        let len = layout(&mut writer.format).line_len();
         writer.put_line(bytes, advance, len)
     }
 
     #[inline(always)]
-    fn after_value<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>) -> Result<(), B::Error> {
-        let len = writer.format.line_len();
+    fn after_value<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
+    ) -> Result<(), B::Error> {
+        let len = layout(&mut writer.format).line_len();
         writer.newline(len)
     }
 
     #[inline(always)]
-    fn after_key<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>) -> Result<(), B::Error> {
+    fn after_key<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        _layout: impl Fn(&mut W) -> &mut Self + Copy,
+    ) -> Result<(), B::Error> {
         writer.put(*b" ", 1)
     }
 
     #[inline(always)]
-    fn start<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>, open: u8) -> Result<(), B::Error> {
-        writer.format.indent += writer.format.width;
-        let len = writer.format.line_len();
+    fn start<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
+        open: u8,
+    ) -> Result<(), B::Error> {
+        let format = layout(&mut writer.format);
+        format.indent += format.width;
+        let len = format.line_len();
         writer.put_line([open], 1, len)
     }
 
     #[inline(always)]
-    fn end<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>, close: u8) -> Result<(), B::Error> {
-        let empty = writer.comma_end_is_empty(writer.format.line_len());
-        Self::end_of(writer, close, empty)
+    fn end<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
+        close: u8,
+    ) -> Result<(), B::Error> {
+        let line = layout(&mut writer.format).line_len();
+        let empty = writer.comma_end_is_empty(line);
+        Self::end_of(writer, layout, close, empty)
     }
 
     #[inline(always)]
-    fn end_of<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>, close: u8, empty: bool) -> Result<(), B::Error> {
+    fn end_of<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
+        close: u8,
+        empty: bool,
+    ) -> Result<(), B::Error> {
+        let format = layout(&mut writer.format);
         // the closing bracket replaces the comma after the last item and the line after it
-        let pos = writer.pos - (usize::from(!empty) + writer.format.line_len());
-        writer.format.indent -= writer.format.width;
-        let len = writer.format.line_len();
+        let pos = writer.pos - (usize::from(!empty) + format.line_len());
+        format.indent -= format.width;
+        let len = format.line_len();
         // the line break before the bracket, which nothing empty has
         let lead = if empty { 0 } else { len };
         // one test for the room of both line breaks and the bracket between them
@@ -1048,6 +1108,8 @@ impl<F: JsonFormat> AsciiFormat<F> {
 impl<F: JsonFormat> JsonFormat for AsciiFormat<F> {
     const PRETTY: bool = F::PRETTY;
 
+    const ASCII: bool = true;
+
     #[inline(always)]
     fn ensure_ascii(&self) -> bool {
         true
@@ -1059,37 +1121,57 @@ impl<F: JsonFormat> JsonFormat for AsciiFormat<F> {
     }
 
     #[inline(always)]
-    fn put_value<B: JsonBuffer, const N: usize>(
-        writer: &mut JsonWriter<'_, Self, B>,
+    fn put_value<W: JsonFormat, B: JsonBuffer, const N: usize>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
         bytes: [u8; N],
         advance: usize,
     ) -> Result<(), B::Error> {
-        writer.inner(|inner| F::put_value(inner, bytes, advance))
+        F::put_value(writer, move |format| &mut layout(format).format, bytes, advance)
     }
 
     #[inline(always)]
-    fn after_value<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>) -> Result<(), B::Error> {
-        writer.inner(F::after_value)
+    fn after_value<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
+    ) -> Result<(), B::Error> {
+        F::after_value(writer, move |format| &mut layout(format).format)
     }
 
     #[inline(always)]
-    fn after_key<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>) -> Result<(), B::Error> {
-        writer.inner(F::after_key)
+    fn after_key<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
+    ) -> Result<(), B::Error> {
+        F::after_key(writer, move |format| &mut layout(format).format)
     }
 
     #[inline(always)]
-    fn start<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>, open: u8) -> Result<(), B::Error> {
-        writer.inner(|inner| F::start(inner, open))
+    fn start<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
+        open: u8,
+    ) -> Result<(), B::Error> {
+        F::start(writer, move |format| &mut layout(format).format, open)
     }
 
     #[inline(always)]
-    fn end<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>, close: u8) -> Result<(), B::Error> {
-        writer.inner(|inner| F::end(inner, close))
+    fn end<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
+        close: u8,
+    ) -> Result<(), B::Error> {
+        F::end(writer, move |format| &mut layout(format).format, close)
     }
 
     #[inline(always)]
-    fn end_of<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>, close: u8, empty: bool) -> Result<(), B::Error> {
-        writer.inner(|inner| F::end_of(inner, close, empty))
+    fn end_of<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
+        close: u8,
+        empty: bool,
+    ) -> Result<(), B::Error> {
+        F::end_of(writer, move |format| &mut layout(format).format, close, empty)
     }
 
     #[inline(always)]
@@ -1252,6 +1334,8 @@ const fn short_separator(separator: &str) -> Option<[u8; 8]> {
 impl JsonFormat for CustomFormat<'_> {
     const PRETTY: bool = false;
 
+    const ASCII: bool = true;
+
     #[inline(always)]
     fn ensure_ascii(&self) -> bool {
         self.ascii
@@ -1263,20 +1347,24 @@ impl JsonFormat for CustomFormat<'_> {
     }
 
     #[inline(always)]
-    fn put_value<B: JsonBuffer, const N: usize>(
-        writer: &mut JsonWriter<'_, Self, B>,
+    fn put_value<W: JsonFormat, B: JsonBuffer, const N: usize>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
         bytes: [u8; N],
         advance: usize,
     ) -> Result<(), B::Error> {
         writer.put(bytes, advance)?;
-        Self::after_value(writer)
+        Self::after_value(writer, layout)
     }
 
     #[inline(always)]
-    fn after_value<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>) -> Result<(), B::Error> {
+    fn after_value<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
+    ) -> Result<(), B::Error> {
+        let format = *layout(&mut writer.format);
         // in place of the comma
         writer.pos -= 1;
-        let format = writer.format;
         // mutants-equivalent: `&& with ||` `custom_tail` writes the same bytes
         if let Some(item) = format.item_short
             && format.indent.is_none()
@@ -1289,10 +1377,13 @@ impl JsonFormat for CustomFormat<'_> {
     }
 
     #[inline(always)]
-    fn after_key<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>) -> Result<(), B::Error> {
+    fn after_key<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
+    ) -> Result<(), B::Error> {
+        let format = *layout(&mut writer.format);
         // in place of the colon
         writer.pos -= 1;
-        let format = writer.format;
         if let Some(key) = format.key_short {
             writer.put(key, format.key.len())
         } else {
@@ -1302,11 +1393,15 @@ impl JsonFormat for CustomFormat<'_> {
     }
 
     #[inline(always)]
-    fn start<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>, open: u8) -> Result<(), B::Error> {
-        writer.format.depth += 1;
+    fn start<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
+        open: u8,
+    ) -> Result<(), B::Error> {
+        let format = layout(&mut writer.format);
+        format.depth += 1;
+        let format = *format;
         writer.put([open], 1)?;
-        let format = writer.format;
-        // mutants-equivalent: `&& with ||` without an indent `custom_tail` writes nothing
         if format.indent.is_some() {
             writer.pos = custom_tail(writer.buf, writer.pos, &format, false)?;
         }
@@ -1314,26 +1409,37 @@ impl JsonFormat for CustomFormat<'_> {
     }
 
     #[inline(always)]
-    fn end<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>, close: u8) -> Result<(), B::Error> {
+    fn end<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
+        close: u8,
+    ) -> Result<(), B::Error> {
         // the byte before the line break is the opening bracket if there were no items, and
         // the brackets are two apart in ASCII
-        let last = writer.buf.get(writer.pos.wrapping_sub(1 + writer.format.line_len()));
+        let line = layout(&mut writer.format).line_len();
+        let last = writer.buf.get(writer.pos.wrapping_sub(1 + line));
         let empty = last == Some(&(close - 2));
-        Self::end_of(writer, close, empty)
+        Self::end_of(writer, layout, close, empty)
     }
 
     #[inline(always)]
-    fn end_of<B: JsonBuffer>(writer: &mut JsonWriter<'_, Self, B>, close: u8, empty: bool) -> Result<(), B::Error> {
+    fn end_of<W: JsonFormat, B: JsonBuffer>(
+        writer: &mut JsonWriter<'_, W, B>,
+        layout: impl Fn(&mut W) -> &mut Self + Copy,
+        close: u8,
+        empty: bool,
+    ) -> Result<(), B::Error> {
+        let format = layout(&mut writer.format);
         // the closing bracket replaces the separator and line after the last item
-        let separator = if empty { 0 } else { writer.format.item.len() };
-        writer.pos -= separator + writer.format.line_len();
-        writer.format.depth -= 1;
-        let format = writer.format;
+        let separator = if empty { 0 } else { format.item.len() };
+        writer.pos -= separator + format.line_len();
+        format.depth -= 1;
+        let format = *format;
         if !empty && format.indent.is_some() {
             writer.pos = custom_tail(writer.buf, writer.pos, &format, false)?;
         }
         writer.put([close, b','], 2)?;
-        Self::after_value(writer)
+        Self::after_value(writer, layout)
     }
 
     #[inline(always)]
@@ -1643,21 +1749,30 @@ struct Escape {
 }
 
 impl Escape {
+    /// The characters that JSON requires escaped and no more.
+    const JSON: Self = Self {
+        ascii: false,
+        delete: false,
+    };
+
     /// Like [`escape_mask`], with the bytes that these settings add: not zero if a byte of `word`
     /// cannot be copied as it is.
+    ///
+    /// `F` is the writer's format, and the settings are not read unless its [`JsonFormat::ASCII`]
+    /// is true.
     #[inline(always)]
-    fn mask(self, word: u64) -> u64 {
+    fn mask<F: JsonFormat>(self, word: u64) -> u64 {
         // mutants-equivalent: `mask -> u64 with 1` every string is written by the slow path
-        self.mask_pair(word, word)
+        self.mask_pair::<F>(word, word)
     }
 
     /// [`mask`](Self::mask) for two words at once: not zero if a byte of either cannot be copied
     /// as it is.
     #[inline(always)]
-    fn mask_pair(self, first: u64, second: u64) -> u64 {
+    fn mask_pair<F: JsonFormat>(self, first: u64, second: u64) -> u64 {
         // mutants-equivalent: `mask_pair -> u64 with 1` every string is written by the slow path
         let mut mask = escape_mask(first) | escape_mask(second);
-        if self.ascii {
+        if F::ASCII && self.ascii {
             // one test of the high bits for the two words
             // mutants-equivalent: `& with |`, `& with ^` more strings are written by the slow path
             mask |= (first | second) & HIGH_BITS;
@@ -1772,7 +1887,7 @@ fn grow<B: JsonBuffer>(buf: &mut B, len: usize) -> Result<(), B::Error> {
 /// Returns `None` if all of `src` was copied, otherwise the length of a prefix that needs no
 /// escaping and has been copied.
 #[inline(always)]
-fn copy_unescaped(dst: &mut [u8], src: &[u8], escape: Escape) -> Option<usize> {
+fn copy_unescaped<F: JsonFormat>(dst: &mut [u8], src: &[u8], escape: Escape) -> Option<usize> {
     // mutants-equivalent: `with Some(0)` `string_escaped` then writes the whole string
     let len = src.len();
     if len >= 16 {
@@ -1781,7 +1896,7 @@ fn copy_unescaped(dst: &mut [u8], src: &[u8], escape: Escape) -> Option<usize> {
         let (dst_chunks, _) = dst.as_chunks_mut::<16>();
         for (d, s) in dst_chunks.iter_mut().zip(src_chunks) {
             let (low, high) = (s.first_chunk().unwrap(), s.last_chunk().unwrap());
-            if escape.mask_pair(word(low), word(high)) != 0 {
+            if escape.mask_pair::<F>(word(low), word(high)) != 0 {
                 return Some(offset);
             }
             *d = *s;
@@ -1791,14 +1906,14 @@ fn copy_unescaped(dst: &mut [u8], src: &[u8], escape: Escape) -> Option<usize> {
         // the last 16 bytes, which overlap the chunks above unless `len` is a multiple of 16
         let s: &[u8; 16] = src.last_chunk().unwrap();
         let (low, high) = (s.first_chunk().unwrap(), s.last_chunk().unwrap());
-        if escape.mask_pair(word(low), word(high)) != 0 {
+        if escape.mask_pair::<F>(word(low), word(high)) != 0 {
             return Some(offset);
         }
         *dst.last_chunk_mut().unwrap() = *s;
         None
     } else if len >= 8 {
         let (first, last): (&[u8; 8], &[u8; 8]) = (src.first_chunk().unwrap(), src.last_chunk().unwrap());
-        if escape.mask_pair(word(first), word(last)) != 0 {
+        if escape.mask_pair::<F>(word(first), word(last)) != 0 {
             return Some(0);
         }
         *dst.first_chunk_mut().unwrap() = *first;
@@ -1809,7 +1924,7 @@ fn copy_unescaped(dst: &mut [u8], src: &[u8], escape: Escape) -> Option<usize> {
         // mutants-equivalent: `| with ^` the halves share no bits
         // mutants-equivalent: `| with &`, `<< with >>` zero bytes, which send the string to `string_escaped`
         let both = u64::from(u32::from_le_bytes(*first)) | (u64::from(u32::from_le_bytes(*last)) << 32);
-        if escape.mask(both) != 0 {
+        if escape.mask::<F>(both) != 0 {
             return Some(0);
         }
         *dst.first_chunk_mut().unwrap() = *first;
@@ -1820,7 +1935,7 @@ fn copy_unescaped(dst: &mut [u8], src: &[u8], escape: Escape) -> Option<usize> {
         let (first, middle, last) = (src[0], src[len / 2], src[len - 1]);
         // the unused bytes of the word are filled with a character that needs no escape
         let all = u64::from_le_bytes([first, middle, last, b' ', b' ', b' ', b' ', b' ']);
-        if escape.mask(all) != 0 {
+        if escape.mask::<F>(all) != 0 {
             return Some(0);
         }
         dst[0] = first;
@@ -1838,7 +1953,13 @@ fn copy_unescaped(dst: &mut [u8], src: &[u8], escape: Escape) -> Option<usize> {
 /// Returns the position after the string, its closing quote and `end`.
 #[cold]
 #[inline(never)]
-fn string_long<B: JsonBuffer>(buf: &mut B, pos: usize, src: &[u8], end: u8, escape: Escape) -> Result<usize, B::Error> {
+fn string_long<B: JsonBuffer, F: JsonFormat>(
+    buf: &mut B,
+    pos: usize,
+    src: &[u8],
+    end: u8,
+    escape: Escape,
+) -> Result<usize, B::Error> {
     let mut copied = 0;
     for piece in src.chunks(B::MAX_STEP.get()) {
         let start = pos + 1 + copied;
@@ -1849,8 +1970,8 @@ fn string_long<B: JsonBuffer>(buf: &mut B, pos: usize, src: &[u8], end: u8, esca
         if after > buf.len() {
             grow(buf, after)?;
         }
-        if let Some(unescaped) = copy_unescaped(&mut buf[start..start + piece.len()], piece, escape) {
-            if escape.ascii {
+        if let Some(unescaped) = copy_unescaped::<F>(&mut buf[start..start + piece.len()], piece, escape) {
+            if F::ASCII && escape.ascii {
                 return string_ascii(buf, pos, src, end, escape.delete);
             }
             buf[pos] = b'"';
