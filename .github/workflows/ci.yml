@@ -814,10 +814,13 @@ jobs:
       - run: uv python install
 
       # the training reads only the documents under cases/, so the index that `make build` also
-      # writes, with cargo, is not needed; the generator needs Python 3.12 or later
+      # writes, with cargo, is not needed; the generator needs Python 3.12 or later, and writes
+      # text in the locale's encoding, which on Windows cannot hold every case
       - name: generate the json-cases corpus
         run: uv run --python 3.13 -m generate
         working-directory: json-cases
+        env:
+          PYTHONUTF8: '1'
 
       - name: build pgo-optimized wheel
         uses: PyO3/maturin-action@04ac600d27cdf7a9a280dadf7147097c42b757ad # v1.50.1
