@@ -175,8 +175,9 @@ and with jiter and the standard library's `json` module in Python:
   `json.loads(data)`.
 - **Python, write**: `jiter.to_json(value)` against `json.dumps(value)`.
 
-Measured in December 2026 on an Apple M3 Max: jiter 0.19.0 with Rust 1.100, and jiter 0.20.1 built with
+Measured in December 2026 on an Apple M3 Max: jiter 0.19.0 with Rust 1.100, and jiter 0.20.1 built locally with
 profile-guided optimization on CPython 3.15.2 with the GIL, not the free-threaded build.
+The PGO training of that build is newer than the one the 0.20.1 wheels on PyPI were built with.
 [Performance](https://pydantic.dev/docs/jiter/performance/) in the documentation has the rest of the measurements
 and how to run them, and [the benchmarks](https://github.com/pydantic/jiter/tree/main/crates/jiter/benches)
 describes what each one does.

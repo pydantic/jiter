@@ -7,7 +7,7 @@ description: "Benchmarks of jiter against orjson, ujson and json in Python, and 
 
 jiter is compared with orjson, ujson and the standard library's `json` module in Python, and with
 [`serde_json`](https://docs.rs/serde_json) in Rust, for reading JSON and for writing it.
-The [tables](#tables) further down have every measurement.
+The [tables](#tables) further down have more measurements, but not every task in the charts.
 
 ## Python
 
@@ -18,7 +18,9 @@ Each task reads or writes one document, with `jiter.from_json` and `jiter.to_jso
 For reading, jiter's time is for the fastest of its three [cache modes](../python/string-cache.md) on that document,
 which is named beside it.
 The other libraries, and jiter's writing, use their default settings.
-The figure after a bar is that library's time divided by jiter's, so a figure above 1x means jiter is faster.
+jiter's bar is labelled with its time.
+Another library's bar is labelled with its time and that time divided by jiter's, so a figure above 1x means jiter is
+faster.
 They were measured with orjson 3.13.0 and ujson 6.1.0 from PyPI.
 
 ## Rust
@@ -26,14 +28,17 @@ They were measured with orjson 3.13.0 and ujson 6.1.0 from PyPI.
 ![Time to read and to write JSON in Rust, with jiter and serde_json](../img/performance-rust.svg)
 
 Reading is `JsonValue::parse` against `serde_json::from_slice` into a `serde_json::Value`.
-Writing is `jiter::serde::to_vec` against `serde_json::to_vec`, for the same values.
-The figure after a `serde_json` bar is its time divided by jiter's.
+Writing serializes the same values, of types which derive `Serialize`, with `jiter::serde` and with `serde_json`:
+with `to_vec` into a new `Vec` for the three documents, and with `write_to_vec` and its `serde_json` equivalent into
+a reused `Vec` for the `micro_*` tasks.
+The label after a `serde_json` bar is its time and that time divided by jiter's.
 
 The figures were measured in December 2026 on an idle Apple M3 Max.
 The Rust figures are for jiter 0.19.0 built with Rust 1.100.
-The Python figures are for jiter 0.20.1 built with profile-guided optimization, trained on the test suite, the
-benchmarks, the json-cases corpus and every type `to_json` writes, on CPython 3.15.2 with the GIL, not the
+The Python figures are for jiter 0.20.1 built locally with profile-guided optimization, trained on the test suite,
+the benchmarks, the json-cases corpus and every type `to_json` writes, on CPython 3.15.2 with the GIL, not the
 free-threaded build.
+The 0.20.1 wheels on PyPI were built with a training that covers less of that.
 Times depend on the machine, so compare the columns of a row with each other and not with times measured elsewhere.
 
 ## Tables

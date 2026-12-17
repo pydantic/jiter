@@ -24,7 +24,8 @@ production with untrusted inputs.
 Jiter is used extensively in the Python and Rust ecosystems:
 
 - It parses JSON in [Pydantic Validation](https://pydantic.dev/docs/validation/latest/get-started/).
-- The Python package is downloaded over 100 million times a week.
+- The Python package is downloaded over 100 million times a week, according to
+  [pypistats](https://pypistats.org/packages/jiter) in December 2026.
 - The Rust crate is used in [Monty](https://pydantic.dev/docs/monty/get-started/).
 - The Rust crate is used in [datafusion-functions-json](https://github.com/datafusion-contrib/datafusion-functions-json),
   and through it in the query engine of [Pydantic Logfire](https://pydantic.dev/logfire).
