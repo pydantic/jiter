@@ -22,21 +22,24 @@ from dirty_equals import IsFloatNan
 
 JITER_BENCH_DIR = Path(__file__).parent.parent.parent / 'jiter' / 'benches'
 
+JITER_BENCH_NAMES = [
+    'bigints_array',
+    'floats_array',
+    'massive_ints_array',
+    'medium_response',
+    'pass1',
+    'pass2',
+    'sentence',
+    'short_numbers',
+    'string_array_unique',
+    'string_array',
+    'true_array',
+    'true_object',
+    'unicode',
+    'x100',
+]
 JITER_BENCH_DATAS = [
-    (JITER_BENCH_DIR / 'bigints_array.json').read_bytes(),
-    (JITER_BENCH_DIR / 'floats_array.json').read_bytes(),
-    (JITER_BENCH_DIR / 'massive_ints_array.json').read_bytes(),
-    (JITER_BENCH_DIR / 'medium_response.json').read_bytes(),
-    (JITER_BENCH_DIR / 'pass1.json').read_bytes(),
-    (JITER_BENCH_DIR / 'pass2.json').read_bytes(),
-    (JITER_BENCH_DIR / 'sentence.json').read_bytes(),
-    (JITER_BENCH_DIR / 'short_numbers.json').read_bytes(),
-    (JITER_BENCH_DIR / 'string_array_unique.json').read_bytes(),
-    (JITER_BENCH_DIR / 'string_array.json').read_bytes(),
-    (JITER_BENCH_DIR / 'true_array.json').read_bytes(),
-    (JITER_BENCH_DIR / 'true_object.json').read_bytes(),
-    (JITER_BENCH_DIR / 'unicode.json').read_bytes(),
-    (JITER_BENCH_DIR / 'x100.json').read_bytes(),
+    (JITER_BENCH_DIR / f'{name}.json').read_bytes() for name in JITER_BENCH_NAMES
 ]
 
 
@@ -473,7 +476,9 @@ def test_against_json():
 )
 def test_short_strings_are_singletons():
     """CPython interns the empty string and every single Latin-1 character."""
-    for s in ['', 'a', ' ', '\x7f']:
+    for code in [None, ord('a'), ord(' '), 0x7F]:
+        # not a literal: before Python 3.12 the compiler's `'a'` is not the singleton
+        s = '' if code is None else chr(code)
         data = json.dumps([s, {s: s}]).encode()
         for cache_mode in (True, False):
             parsed, obj = jiter.from_json(data, cache_mode=cache_mode)
@@ -709,7 +714,7 @@ def test_to_json_list_resized_by_another_thread():
         thread.join()
 
 
-@pytest.mark.parametrize('json_data', JITER_BENCH_DATAS)
+@pytest.mark.parametrize('json_data', JITER_BENCH_DATAS, ids=JITER_BENCH_NAMES)
 def test_to_json_round_trip(json_data: bytes):
     value = jiter.from_json(json_data)
     assert jiter.from_json(jiter.to_json(value)) == value

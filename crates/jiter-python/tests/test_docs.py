@@ -1,8 +1,15 @@
 """Run the Python examples in `docs/`, and check the output they say they print."""
 
+import sys
 from pathlib import Path
 
 import pytest
+
+if sys.platform == 'win32':
+    pytest.skip(
+        'pytest-examples does not send ruff non-ASCII source as UTF-8 on Windows',
+        allow_module_level=True,
+    )
 
 # not installed in the Pyodide test environment
 pytest.importorskip('pytest_examples')
