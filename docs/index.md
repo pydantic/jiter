@@ -13,12 +13,21 @@ description: "A fast JSON parser and serializer written in Rust, for Python and 
   <a href="https://github.com/pydantic/jiter/blob/main/LICENSE"><img src="https://img.shields.io/github/license/pydantic/jiter.svg" alt="license"></a>
 </p>
 
-jiter is a JSON parser and serializer written in Rust, with a Python package and a Rust crate.
+Jiter is a JSON library written in Rust, and available as a Python package.
 
-It is the JSON parser inside [Pydantic Validation](https://pydantic.dev/docs/validation/latest/get-started/), where it
-parses the input to `model_validate_json`.
-The Python package is that parser on its own, for programs which need JSON parsed but not validated, with a
-serializer beside it.
+It is among the fastest JSON libraries in both [Python](performance/index.md#python) and
+[Rust](performance/index.md#rust).
+
+More importantly, it's heavily tested, fuzzed, audited and battle-tested, and we believe it's safe to use in
+production with untrusted inputs.
+
+Jiter is used extensively in the Python and Rust ecosystems:
+
+- It parses JSON in [Pydantic Validation](https://pydantic.dev/docs/validation/latest/get-started/).
+- The Python package is downloaded over 100 million times a week.
+- The Rust crate is used in [Monty](https://pydantic.dev/docs/monty/get-started/).
+- The Rust crate is used in [datafusion-functions-json](https://github.com/datafusion-contrib/datafusion-functions-json),
+  and through it in the query engine of [Pydantic Logfire](https://pydantic.dev/logfire).
 
 ## Python
 

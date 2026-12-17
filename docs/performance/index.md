@@ -7,7 +7,7 @@ description: "Benchmarks of jiter against serde_json for parsing and for writing
 
 jiter is measured against [`serde_json`](https://docs.rs/serde_json) in Rust, and against the standard library's
 `json` module in Python.
-This table and the chart under it are for the three documents of
+This table is for the three documents of
 [nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark): `twitter` is mostly strings, many of them
 not ASCII, `citm_catalog` is mostly integers and object keys, and `canada` is nearly all floats.
 
@@ -18,11 +18,9 @@ not ASCII, `citm_catalog` is mostly integers and object keys, and `canada` is ne
 | citm_catalog                   |        1.39ms |      3.37ms |   2.4x |        143.3µs |      335.6µs |   2.3x |
 | canada                         |        3.82ms |     13.86ms |   3.6x |         1.29ms |       1.49ms |   1.2x |
 | **Python, against `json`**     |               |             |        |                |              |        |
-| twitter                        |       746.5µs |      2.27ms |   3.0x |        195.6µs |      886.2µs |   4.5x |
-| citm_catalog                   |        1.80ms |      4.73ms |   2.6x |        465.0µs |       1.90ms |   4.1x |
-| canada                         |        4.14ms |     18.52ms |   4.5x |         1.71ms |      33.37ms |  19.5x |
-
-![How many times faster jiter is than serde_json and than Python's json module](../img/performance.svg)
+| twitter                        |       720.7µs |      2.38ms |   3.3x |        196.9µs |      889.7µs |   4.5x |
+| citm_catalog                   |        1.75ms |      4.86ms |   2.8x |        452.4µs |       1.90ms |   4.2x |
+| canada                         |        4.21ms |     18.11ms |   4.3x |         1.69ms |      32.08ms |  19.0x |
 
 What each column runs:
 
@@ -37,11 +35,57 @@ The Python figures are for the jiter 0.20.1 wheel from PyPI, which is built with
 CPython 3.15.2 with the GIL, not the free-threaded build.
 Times depend on the machine, so compare the columns of a row with each other and not with times measured elsewhere.
 
-The sections below have more benchmarks from the same run.
+The [Python](#python) and [Rust](#rust) sections below have more benchmarks from the same run, with orjson and
+ujson as well in Python.
 The Rust benchmarks also run on every commit with [CodSpeed](https://codspeed.io/pydantic/jiter), which records how
 jiter's own times change.
 
-## Parsing in Rust
+## Python
+
+![Time to read and to write JSON in Python, with jiter, orjson, ujson and json](../img/performance-python.svg)
+
+Each task reads or writes one document, with `jiter.from_json` and `jiter.to_json`, `orjson.loads` and
+`orjson.dumps`, `ujson.loads` and `ujson.dumps`, and the standard library's `json.loads` and `json.dumps`, all with
+their default settings.
+The figure after a bar is that library's time divided by jiter's, so a figure above 1x means jiter is faster.
+They were measured with orjson 3.13.0 and ujson 6.1.0, from PyPI like jiter.
+
+### jiter against `json`
+
+The three documents, read and written by jiter and by the standard library's `json` module.
+
+Reading, where the last column is `json` against `jiter` with its default settings:
+
+| document     | `jiter` | `jiter`, no cache |  `json` | `json`/`jiter` |
+| ------------ | ------: | ----------------: | ------: | -------------: |
+| twitter      | 720.7µs |           947.8µs |  2.38ms |           3.3x |
+| citm_catalog |  1.75ms |            2.15ms |  4.86ms |           2.8x |
+| canada       |  4.21ms |            4.03ms | 18.11ms |           4.3x |
+
+"no cache" is `from_json(data, cache_mode=False)`, which turns off the [string cache](../python/string-cache.md).
+
+Writing:
+
+| document     | `jiter` |  `json` | `json`, compact | `json`/`jiter` |
+| ------------ | ------: | ------: | --------------: | -------------: |
+| twitter      | 196.9µs | 889.7µs |          1.32ms |           4.5x |
+| citm_catalog | 452.4µs |  1.90ms |          2.29ms |           4.2x |
+| canada       |  1.69ms | 32.08ms |         31.52ms |          19.0x |
+
+`json.dumps(value)` returns a `str`, with a space after each `,` and `:` and with non-ASCII characters escaped.
+The compact column is `json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode()`, which gives the same
+bytes as `to_json`.
+The last column is against plain `json.dumps(value)`.
+
+## Rust
+
+![Time to read and to write JSON in Rust, with jiter and serde_json](../img/performance-rust.svg)
+
+Reading is `JsonValue::parse` against `serde_json::from_slice` into a `serde_json::Value`.
+Writing is `jiter::serde::to_vec` against `serde_json::to_vec`, for the same values.
+The figure after a `serde_json` bar is its time divided by jiter's.
+
+### Reading
 
 Each row is one document, parsed three ways:
 
@@ -103,7 +147,7 @@ The `serde` column builds a `serde_json::Value`, which is slower than deserializ
 `serde_json::from_slice`, so it says nothing about [`jiter::serde`](../rust/serde.md) against `serde_json` for typed
 data.
 
-## Writing JSON in Rust
+### Writing
 
 Each row writes one of the three documents of
 [nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark) into a new `Vec<u8>`, with jiter and with
@@ -136,33 +180,6 @@ is nearly all floats.
 | struct, indented |  1.83ms |       4.51ms |                 2.5x |
 | value            |  1.36ms |       2.05ms |                 1.5x |
 | value, indented  |  1.93ms |       4.82ms |                 2.5x |
-
-## Python
-
-The same three documents, read and written by the Python package and by the standard library's `json` module.
-
-Reading, where the last column is `json` against `jiter` with its default settings:
-
-| document     | `jiter` | `jiter`, no cache |  `json` | `json`/`jiter` |
-| ------------ | ------: | ----------------: | ------: | -------------: |
-| twitter      | 746.5µs |            1.02ms |  2.27ms |           3.0x |
-| citm_catalog |  1.80ms |            2.11ms |  4.73ms |           2.6x |
-| canada       |  4.14ms |            4.07ms | 18.52ms |           4.5x |
-
-"no cache" is `from_json(data, cache_mode=False)`, which turns off the [string cache](../python/string-cache.md).
-
-Writing:
-
-| document     | `jiter` |  `json` | `json`, compact | `json`/`jiter` |
-| ------------ | ------: | ------: | --------------: | -------------: |
-| twitter      | 195.6µs | 886.2µs |          1.28ms |           4.5x |
-| citm_catalog | 465.0µs |  1.90ms |          2.22ms |           4.1x |
-| canada       |  1.71ms | 33.37ms |         35.62ms |          19.5x |
-
-`json.dumps(value)` returns a `str`, with a space after each `,` and `:` and with non-ASCII characters escaped.
-The compact column is `json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode()`, which gives the same
-bytes as `to_json`.
-The last column is against plain `json.dumps(value)`.
 
 ## Why it is fast
 

@@ -160,11 +160,13 @@ and with jiter and the standard library's `json` module in Python:
 | citm_catalog                   |        1.39ms |      3.37ms |   2.4x |        143.3µs |      335.6µs |   2.3x |
 | canada                         |        3.82ms |     13.86ms |   3.6x |         1.29ms |       1.49ms |   1.2x |
 | **Python, against `json`**     |               |             |        |                |              |        |
-| twitter                        |       746.5µs |      2.27ms |   3.0x |        195.6µs |      886.2µs |   4.5x |
-| citm_catalog                   |        1.80ms |      4.73ms |   2.6x |        465.0µs |       1.90ms |   4.1x |
-| canada                         |        4.14ms |     18.52ms |   4.5x |         1.71ms |      33.37ms |  19.5x |
+| twitter                        |       720.7µs |      2.38ms |   3.3x |        196.9µs |      889.7µs |   4.5x |
+| citm_catalog                   |        1.75ms |      4.86ms |   2.8x |        452.4µs |       1.90ms |   4.2x |
+| canada                         |        4.21ms |     18.11ms |   4.3x |         1.69ms |      32.08ms |  19.0x |
 
-![How many times faster jiter is than serde_json and than Python's json module](https://raw.githubusercontent.com/pydantic/jiter/main/docs/img/performance.svg)
+![Time to read and to write JSON in Python, with jiter, orjson, ujson and json](https://raw.githubusercontent.com/pydantic/jiter/main/docs/img/performance-python.svg)
+
+![Time to read and to write JSON in Rust, with jiter and serde_json](https://raw.githubusercontent.com/pydantic/jiter/main/docs/img/performance-rust.svg)
 
 - **Rust, read**: `JsonValue::parse` against `serde_json::from_slice` into a `serde_json::Value`, which is slower
   than deserializing into a struct.
