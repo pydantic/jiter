@@ -1808,6 +1808,7 @@ fn string_ascii<B: JsonBuffer>(
         // with the closing quote and `end`, which follow the last character
         // mutants-equivalent: `< with <=`, `+ with *` grows sooner than it has to
         if buf.len() < pos + CHAR_MAX + 2 {
+            // mutants-equivalent: `+ with *` grows more than it has to
             grow(buf, pos + CHAR_MAX + 2)?;
         }
         let byte = src[index];
