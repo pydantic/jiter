@@ -925,6 +925,10 @@ struct Limited<E> {
     error: std::marker::PhantomData<E>,
 }
 
+/// The most a write stores beyond the JSON it keeps, which is how far below its limit a buffer
+/// can be when a write to it fails, for a format whose separators and indentation are short.
+const ROOM_AHEAD: usize = 64;
+
 /// What a [`Limited`] buffer that is full fails with.
 trait Fail {
     fn full() -> Self;
@@ -1095,7 +1099,7 @@ fn every_write_fails<E: Fail>() {
         if let Some(json) = write_limited::<_, E>(limit, |buf| JsonWriter::new(buf)) {
             assert_eq!(json, compact, "limit {limit}");
         } else {
-            assert!(limit < 6 + compact.len() + 64, "limit {limit}");
+            assert!(limit < 6 + compact.len() + ROOM_AHEAD, "limit {limit}");
             failed += 1;
         }
     }
@@ -1108,7 +1112,7 @@ fn every_write_fails<E: Fail>() {
             if let Some(json) = write_limited::<_, E>(limit, |buf| JsonWriter::pretty(buf, indent)) {
                 assert_eq!(json, pretty, "limit {limit}");
             } else {
-                assert!(limit < 6 + pretty.len() + 64, "limit {limit}");
+                assert!(limit < 6 + pretty.len() + ROOM_AHEAD, "limit {limit}");
                 failed += 1;
             }
         }
@@ -1435,12 +1439,13 @@ fn check_limits<E: Fail, F: jiter::JsonFormat>(
     let whole = write_limited::<F, E>(usize::MAX, &writer).unwrap();
     serde_json::from_slice::<serde_json::Value>(&whole).unwrap();
     let mut failed = 0;
-    for limit in 0..whole.len() + 200 {
+    // up to and past the most a write can need, so that every limit that has to be enough is tried
+    for limit in 0..6 + whole.len() + ROOM_AHEAD + ahead + 32 {
         if let Some(json) = write_limited::<F, E>(limit, &writer) {
             assert_eq!(json, whole, "limit {limit}");
         } else {
             // the room a writer keeps beyond the JSON, after the six bytes of the prefix
-            assert!(limit < 6 + whole.len() + 64 + ahead, "limit {limit}");
+            assert!(limit < 6 + whole.len() + ROOM_AHEAD + ahead, "limit {limit}");
             failed += 1;
         }
     }
@@ -1632,4 +1637,72 @@ fn long_string_not_escaped_to_ascii() {
     assert_eq!(custom.write(&value).as_bytes(), value.to_json());
     let ascii = Layout { ascii: true, ..custom };
     assert_eq!(ascii.write(&value), ascii.reference(&value));
+}
+
+/// A buffer made only as long as each write asks for, up to a limit.
+struct Bounded {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+
+impl std::ops::Deref for Bounded {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl std::ops::DerefMut for Bounded {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        &mut self.bytes
+    }
+}
+
+impl jiter::JsonBuffer for Bounded {
+    type Error = Full;
+
+    const MIN_LEN: usize = 1;
+
+    const ROOM: usize = 1;
+
+    const MAX_STEP: std::num::NonZeroUsize = std::num::NonZeroUsize::MIN;
+
+    fn extend_zeroed(&mut self, len: usize) -> Result<(), Full> {
+        if len > self.limit {
+            return Err(Full);
+        }
+        self.bytes.resize(len, 0);
+        Ok(())
+    }
+
+    fn truncate(&mut self, len: usize) {
+        self.bytes.truncate(len);
+    }
+}
+
+/// A string escaped to ASCII, which is written a character at a time, is written to a buffer that
+/// holds the JSON and [`ROOM_AHEAD`] more, as any value is: no write asks for much more room than
+/// the next character needs.
+#[test]
+fn ascii_string_in_a_bounded_buffer() {
+    let value = "é😀\x01a".repeat(200);
+    for delete in [false, true] {
+        let format = AsciiFormat::new(CompactFormat).escape_delete(delete);
+        let mut expected = Vec::new();
+        let mut writer = JsonWriter::with_format(&mut expected, format);
+        writer.write_str(&value).unwrap();
+        writer.finish();
+
+        for limit in expected.len() + ROOM_AHEAD..expected.len() + 2 * ROOM_AHEAD {
+            let mut buf = Bounded {
+                bytes: Vec::new(),
+                limit,
+            };
+            let mut writer = JsonWriter::with_format(&mut buf, format);
+            writer.write_str(&value).unwrap();
+            writer.finish();
+            assert_eq!(buf.bytes, expected, "limit {limit}");
+        }
+    }
 }
