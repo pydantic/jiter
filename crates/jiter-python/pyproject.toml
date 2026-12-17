@@ -54,5 +54,5 @@ module-name = "jiter"
 bindings = "pyo3"
 features = []
 editable-profile = "dev"
-pgo-command = "python -m pytest tests -p no:cacheprovider && python bench.py --mode both jiter jiter-cache"
+pgo-command = "python -m pytest tests -p no:cacheprovider && python bench.py --mode both jiter jiter-cache jiter-keys"
 pgo-dependency-group = "pgo"
