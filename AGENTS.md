@@ -125,12 +125,15 @@ anchors, and `make docs-dev` previews them in a sibling checkout of unified-docs
 - The guides and examples are written by hand. A change to the public API of the crate or of the
   Python package needs the page that describes it changed too.
 
-- The summary table at the top of `docs/performance/index.md` is also under Benchmarks in `README.md`,
-  and `scripts/performance_chart.py` draws `docs/img/performance.svg` from the same times. Change all
-  three together. The other tables are only on that page: `make bench-table` prints the one of
+- The summary table at the top of `docs/performance/index.md` is also under Benchmarks in `README.md`.
+  `scripts/performance_chart.py` draws `docs/img/performance-python.svg` from the same Python run as that
+  table, and `docs/img/performance-rust.svg` from the same Rust run. Change a chart and the table's rows
+  for its language together. The other tables are only on that page: `make bench-table` prints the one of
   parsing times, the ones for writing JSON come from `cargo bench -p jiter -F serde --bench serialize`,
-  and the Python ones from `crates/jiter-python/bench.py --mode both jiter jiter-cache json json-compact`,
-  run with the wheel from PyPI, which is a PGO build, on a CPython which is not free-threaded.
+  and the Python ones from
+  `crates/jiter-python/bench.py --mode both jiter jiter-cache jiter-keys json json-compact orjson ujson`, run with a
+  PGO build (see Running the benchmarks on that page) on a CPython which is not free-threaded. jiter's reading time
+  is the fastest of its cache modes on each document.
 
 - `pip/uv-add jiter` in a `bash` block is shorthand which the site expands into a pair of tabs, one
   with `pip install jiter` and one with `uv add jiter`. mkdocs shows it as written.

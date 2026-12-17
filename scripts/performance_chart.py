@@ -1,158 +1,206 @@
-"""Render `docs/img/performance.svg` from the times in `GROUPS`.
+"""Render `docs/img/performance-python.svg` and `docs/img/performance-rust.svg` from the times in this file.
 
-The times are the ones in the summary table at the top of `docs/performance/index.md` and under
-Benchmarks in `README.md`, so change all three together, then run this script.
+The times come from the run behind the tables in `docs/performance/index.md`: `cargo bench -p jiter -F python,serde`
+for Rust, where reading a document is its `*_jiter_value_parse` benchmark and any other task its `*_jiter_value`
+one, and `crates/jiter-python/bench.py --mode both jiter jiter-cache jiter-keys json orjson ujson` with a PGO build
+for Python, where jiter's reading time is the fastest of its three cache modes, which the task's note names.
+Change them together, then run this script.
 
-Each bar is how many times faster jiter is than the library it is compared with, on one document.
-The SVG has one grey for its text and gridlines, the one the chart in Monty's docs uses. It is visible on both
-light and dark backgrounds, with less contrast on either than the page's own text has.
+Each chart has a column of tasks for reading JSON and one for writing it. A task has a bar for each library,
+whose length is its time as a share of the slowest library's time for that task, so a shorter bar is faster and
+bars are only comparable within a task. The label after a bar is the time, and for a library other than jiter
+how many times jiter's time that is. jiter is the first library of each chart.
+The SVGs use mid-grey text and bars, so they read on both light and dark backgrounds.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
-# (heading, [(document, jiter microseconds, other library's microseconds)])
-GROUPS: list[tuple[str, list[tuple[str, float, float]]]] = [
-    (
-        'Rust, reading: JsonValue against serde_json::Value',
-        [
-            ('twitter', 422.5, 1426.0),
-            ('citm_catalog', 1385.4, 3365.1),
-            ('canada', 3823.2, 13858.7),
-        ],
-    ),
-    (
-        'Rust, writing: jiter::serde::to_vec against serde_json::to_vec',
-        [
-            ('twitter', 82.8, 260.8),
-            ('citm_catalog', 143.3, 335.6),
-            ('canada', 1290.5, 1489.0),
-        ],
-    ),
-    (
-        'Python, reading: jiter.from_json against json.loads',
-        [
-            ('twitter', 746.55, 2272.91),
-            ('citm_catalog', 1797.02, 4726.04),
-            ('canada', 4138.80, 18515.17),
-        ],
-    ),
-    (
-        'Python, writing: jiter.to_json against json.dumps',
-        [
-            ('twitter', 195.58, 886.16),
-            ('citm_catalog', 464.97, 1896.68),
-            ('canada', 1714.09, 33369.94),
-        ],
-    ),
-]
+IMG = Path(__file__).parent.parent / 'docs' / 'img'
 
-OUTPUT = Path(__file__).parent.parent / 'docs' / 'img' / 'performance.svg'
+# a task is (name, times in microseconds in the order of the chart's libraries, and a note shown before jiter's
+# name, such as the cache mode its time is for, or '')
+Task = tuple[str, tuple[float, ...], str]
+
+
+@dataclass
+class Chart:
+    file: str
+    title: str
+    libraries: tuple[str, ...]
+    reading: list[Task]
+    writing: list[Task]
+
+
+PYTHON = Chart(
+    file='performance-python.svg',
+    title="Time to read and to write JSON in Python, with jiter, orjson, ujson and the standard library's json",
+    libraries=('jiter', 'orjson', 'ujson', 'json'),
+    reading=[
+        ('twitter', (731.26, 555.32, 1145.48, 2397.21), 'cache=all'),
+        ('citm_catalog', (1735.72, 1363.56, 2246.63, 4894.78), 'cache=all'),
+        ('canada', (4076.83, 3477.94, 7330.37, 18126.69), 'cache=keys'),
+        ('medium_response', (2.73, 2.54, 4.87, 7.02), 'cache=all'),
+        ('floats_array', (23.53, 16.55, 66.63, 156.24), 'cache=keys'),
+        ('string_array_unique', (168.84, 173.79, 198.3, 236.13), 'cache=keys'),
+    ],
+    writing=[
+        ('twitter', (195.65, 162.29, 748.36, 896.6), ''),
+        ('citm_catalog', (446.33, 319.33, 1495.69, 1902.95), ''),
+        ('canada', (1700.49, 2236.4, 8924.94, 31922.88), ''),
+        ('medium_response', (1.09, 0.89, 3.61, 5.4), ''),
+        ('floats_array', (12.45, 14.79, 69.73, 271.08), ''),
+        ('string_array_unique', (55.29, 47.14, 134.04, 189.21), ''),
+    ],
+)
+
+RUST = Chart(
+    file='performance-rust.svg',
+    title='Time to read and to write JSON in Rust, with jiter and serde_json',
+    libraries=('jiter', 'serde_json'),
+    reading=[
+        ('twitter', (422.47, 1426.0), ''),
+        ('citm_catalog', (1385.4, 3365.1), ''),
+        ('canada', (3823.2, 13859.0), ''),
+        ('medium_response', (1.9177, 6.4664), ''),
+        ('string_array', (0.7742, 2.7758), ''),
+        ('floats_array', (19.495, 105.08), ''),
+        ('bigints_array', (12.534, 63.772), ''),
+        ('json_cases_all', (22025.0, 86262.0), ''),
+    ],
+    writing=[
+        ('twitter', (82.844, 260.76), ''),
+        ('citm_catalog', (143.32, 335.57), ''),
+        ('canada', (1290.5, 1489.0), ''),
+        ('micro_ints_mixed', (45.819, 73.728), ''),
+        ('micro_floats_short', (63.988, 131.31), ''),
+        ('micro_strings_medium', (13.845, 65.47), ''),
+        ('micro_strings_non_ascii', (11.727, 56.417), ''),
+        ('micro_struct_records', (74.488, 207.2), ''),
+    ],
+)
+
+# shown in red after the library's name
+TAGS = {'orjson': 'Unmaintained', 'ujson': 'Unmaintained'}
 
 WIDTH = 760
-LABEL_WIDTH = 120
-BAR_HEIGHT = 18
-ROW_GAP = 6
-HEADING_HEIGHT = 30
-GROUP_GAP = 10
-MARGIN_TOP = 34
-MARGIN_BOTTOM = 40
-AXIS_MAX = 21
-TICKS = (1, 5, 10, 15, 20)
-PLOT_WIDTH = WIDTH - LABEL_WIDTH - 70
-CAPTION = 'How many times faster jiter is'
-TITLE = "How many times faster jiter is than serde_json and than Python's json module"
+COLUMN_GAP = 30
+COLUMN_WIDTH = (WIDTH - COLUMN_GAP) // 2
+LABEL_WIDTH = 126
+TIME_WIDTH = 92
+BAR_WIDTH = COLUMN_WIDTH - LABEL_WIDTH - TIME_WIDTH
+BAR_HEIGHT = 12
+ROW_GAP = 4
+TASK_HEADING = 22
+TASK_GAP = 10
+MARGIN_TOP = 52
+MARGIN_BOTTOM = 10
 
 TEXT = '#8a8f98'
-BAR = '#e520e9'
+JITER_BAR = '#e520e9'
+OTHER_BAR = '#8a8f98'
+TAG = '#e5484d'
 FONT = "font-family='ui-sans-serif, system-ui, sans-serif'"
 
 
 def main() -> None:
-    rows = sum(len(documents) for _, documents in GROUPS)
-    height = (
-        MARGIN_TOP
-        + len(GROUPS) * (HEADING_HEIGHT + GROUP_GAP)
-        + rows * (BAR_HEIGHT + ROW_GAP)
-        + MARGIN_BOTTOM
+    IMG.mkdir(parents=True, exist_ok=True)
+    for chart in (PYTHON, RUST):
+        path = IMG / chart.file
+        path.write_text(render(chart))
+        print(f'wrote {path}')
+
+
+def render(chart: Chart) -> str:
+    rows = max(len(chart.reading), len(chart.writing))
+    task_height = (
+        TASK_HEADING + len(chart.libraries) * (BAR_HEIGHT + ROW_GAP) + TASK_GAP
     )
+    height = MARGIN_TOP + rows * task_height + MARGIN_BOTTOM
     svg = (
         f"<svg xmlns='http://www.w3.org/2000/svg' width='{WIDTH}' height='{height}' "
         f"viewBox='0 0 {WIDTH} {height}' role='img' aria-labelledby='title'>"
     )
-    caption = (
-        f"<text x='{LABEL_WIDTH + PLOT_WIDTH / 2:.1f}' y='18' text-anchor='middle' fill='{TEXT}' "
-        f"font-size='15' font-weight='600' {FONT}>{CAPTION}</text>"
-    )
-    parts = [svg, f"<title id='title'>{TITLE}</title>", caption]
-    y = MARGIN_TOP
-    for heading, documents in GROUPS:
-        y += GROUP_GAP
+    parts = [svg, f"<title id='title'>{chart.title}</title>"]
+    columns = (('Reading JSON', chart.reading), ('Writing JSON', chart.writing))
+    for column, (heading, tasks) in enumerate(columns):
+        x = column * (COLUMN_WIDTH + COLUMN_GAP)
+        parts.append(text(x + LABEL_WIDTH, 18, heading, size=15, weight=600))
         parts.append(
-            f"<text x='{LABEL_WIDTH + 8}' y='{y + HEADING_HEIGHT * 0.62:.1f}' fill='{TEXT}' "
-            f"font-size='13' font-weight='600' {FONT}>{heading}</text>"
+            text(
+                x + LABEL_WIDTH,
+                36,
+                'shorter is faster, 2.0x is twice the time jiter takes',
+                size=11,
+            )
         )
-        y += HEADING_HEIGHT
-        parts.extend(gridlines(y - 4, y + len(documents) * (BAR_HEIGHT + ROW_GAP)))
-        for document, jiter_us, other_us in documents:
-            ratio = other_us / jiter_us
-            width = x_for(ratio) - LABEL_WIDTH
-            baseline = y + BAR_HEIGHT * 0.74
-            parts.append(
-                f"<text x='{LABEL_WIDTH - 10}' y='{baseline:.1f}' text-anchor='end' "
-                f"fill='{TEXT}' font-size='13' {FONT}>{document}</text>"
+        for index, (name, times, note) in enumerate(tasks):
+            parts.extend(
+                task(chart, x, MARGIN_TOP + index * task_height, name, times, note)
             )
-            parts.append(bar(y, width))
-            parts.append(
-                f"<text x='{LABEL_WIDTH + width + 8:.1f}' y='{baseline:.1f}' "
-                f"fill='{TEXT}' font-size='13' {FONT}>{ratio:.1f}x</text>"
-            )
-            y += BAR_HEIGHT + ROW_GAP
-    parts.extend(axis_labels(y + 20))
     parts.append('</svg>')
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT.write_text('\n'.join(parts) + '\n')
-    print(f'wrote {OUTPUT}')
+    return '\n'.join(parts) + '\n'
 
 
-def bar(y: float, width: float) -> str:
-    """A bar which is square where it meets the axis and rounded at its other end."""
-    r = min(4.0, width / 2)
-    x0, x1, y1 = LABEL_WIDTH, LABEL_WIDTH + width, y + BAR_HEIGHT
+def task(
+    chart: Chart, x: float, y: float, name: str, times: tuple[float, ...], note: str
+) -> list[str]:
+    """One task: its name, then a labelled bar for each library."""
+    parts = [text(x + LABEL_WIDTH, y + 13, name, size=12, weight=600)]
+    slowest = max(times)
+    y += TASK_HEADING
+    for library, time in zip(chart.libraries, times, strict=True):
+        baseline = y + BAR_HEIGHT - 2
+        label = library
+        if library in TAGS:
+            label = f"<tspan fill='{TAG}' font-size='9' font-weight='600'>{TAGS[library]}</tspan> {library}"
+        elif library == 'jiter' and note:
+            label = f"<tspan font-size='9'>{note}</tspan> {library}"
+        parts.append(text(x + LABEL_WIDTH - 8, baseline, label, anchor='end'))
+        width = max(2.0, BAR_WIDTH * time / slowest)
+        parts.append(bar(x + LABEL_WIDTH, y, width, jiter=library == 'jiter'))
+        after = format_time(time)
+        if library != 'jiter':
+            after += f" <tspan font-weight='700'>{time / times[0]:.1f}x</tspan>"
+        parts.append(text(x + LABEL_WIDTH + width + 6, baseline, after, size=11))
+        y += BAR_HEIGHT + ROW_GAP
+    return parts
+
+
+def bar(x: float, y: float, width: float, *, jiter: bool) -> str:
+    """A bar which is square at its left end and rounded at its right."""
+    r = min(3.0, width / 2)
+    x1, y1 = x + width, y + BAR_HEIGHT
+    fill = f"fill='{JITER_BAR}'" if jiter else f"fill='{OTHER_BAR}' fill-opacity='0.55'"
     return (
-        f"<path d='M{x0},{y} H{x1 - r:.1f} A{r:.1f},{r:.1f} 0 0 1 {x1:.1f},{y + r:.1f} V{y1 - r:.1f} "
-        f"A{r:.1f},{r:.1f} 0 0 1 {x1 - r:.1f},{y1} H{x0} Z' fill='{BAR}'/>"
+        f"<path d='M{x},{y} H{x1 - r:.1f} A{r:.1f},{r:.1f} 0 0 1 {x1:.1f},{y + r:.1f} V{y1 - r:.1f} "
+        f"A{r:.1f},{r:.1f} 0 0 1 {x1 - r:.1f},{y1} H{x} Z' {fill}/>"
     )
 
 
-def gridlines(top: float, bottom: float) -> list[str]:
-    """A line for each of `TICKS` beside one group's bars. The line at 1x, the same speed, is darker."""
-    parts: list[str] = []
-    for tick in TICKS:
-        x = x_for(tick)
-        opacity = 0.7 if tick == 1 else 0.3
-        parts.append(
-            f"<line x1='{x:.1f}' y1='{top:.1f}' x2='{x:.1f}' y2='{bottom:.1f}' "
-            f"stroke='{TEXT}' stroke-opacity='{opacity}'/>"
-        )
-    return parts
+def text(
+    x: float,
+    y: float,
+    content: str,
+    *,
+    size: int = 12,
+    weight: int = 400,
+    anchor: str = 'start',
+) -> str:
+    return (
+        f"<text x='{x:.1f}' y='{y:.1f}' text-anchor='{anchor}' fill='{TEXT}' font-size='{size}' "
+        f"font-weight='{weight}' {FONT}>{content}</text>"
+    )
 
 
-def axis_labels(y: float) -> list[str]:
-    """A label under each gridline."""
-    parts: list[str] = []
-    for tick in TICKS:
-        label = '1x' if tick == 1 else f'{tick}x'
-        parts.append(
-            f"<text x='{x_for(tick):.1f}' y='{y:.1f}' text-anchor='middle' fill='{TEXT}' "
-            f"font-size='12' {FONT}>{label}</text>"
-        )
-    return parts
-
-
-def x_for(ratio: float) -> float:
-    return LABEL_WIDTH + PLOT_WIDTH * ratio / AXIS_MAX
+def format_time(microseconds: float) -> str:
+    if microseconds < 1:
+        return f'{microseconds * 1000:.0f} ns'
+    if microseconds < 1000:
+        return f'{microseconds:.3g} µs'
+    return f'{microseconds / 1000:.3g} ms'
 
 
 if __name__ == '__main__':

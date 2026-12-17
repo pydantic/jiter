@@ -53,6 +53,12 @@ def setup_jiter():
     return lambda data: jiter.from_json(data, cache_mode=False)
 
 
+def setup_jiter_keys():
+    import jiter
+
+    return lambda data: jiter.from_json(data, cache_mode='keys')
+
+
 def setup_ujson():
     import ujson
 
@@ -68,6 +74,7 @@ def setup_json():
 PARSERS = {
     'orjson': setup_orjson,
     'jiter-cache': setup_jiter_cache,
+    'jiter-keys': setup_jiter_keys,
     'jiter': setup_jiter,
     'ujson': setup_ujson,
     'json': setup_json,
