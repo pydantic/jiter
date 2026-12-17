@@ -33,17 +33,17 @@ GROUPS: list[tuple[str, list[tuple[str, float, float]]]] = [
     (
         'Python, reading: jiter.from_json against json.loads',
         [
-            ('twitter', 892.5, 2218.1),
-            ('citm_catalog', 2010.2, 4601.6),
-            ('canada', 4411.1, 21078.9),
+            ('twitter', 746.55, 2272.91),
+            ('citm_catalog', 1797.02, 4726.04),
+            ('canada', 4138.80, 18515.17),
         ],
     ),
     (
         'Python, writing: jiter.to_json against json.dumps',
         [
-            ('twitter', 406.0, 753.3),
-            ('citm_catalog', 899.96, 1754.97),
-            ('canada', 2988.5, 31143.2),
+            ('twitter', 195.58, 886.16),
+            ('citm_catalog', 464.97, 1896.68),
+            ('canada', 1714.09, 33369.94),
         ],
     ),
 ]
@@ -58,7 +58,8 @@ HEADING_HEIGHT = 30
 GROUP_GAP = 10
 MARGIN_TOP = 34
 MARGIN_BOTTOM = 40
-AXIS_MAX = 11
+AXIS_MAX = 21
+TICKS = (1, 5, 10, 15, 20)
 PLOT_WIDTH = WIDTH - LABEL_WIDTH - 70
 CAPTION = 'How many times faster jiter is'
 TITLE = "How many times faster jiter is than serde_json and than Python's json module"
@@ -126,9 +127,9 @@ def bar(y: float, width: float) -> str:
 
 
 def gridlines(top: float, bottom: float) -> list[str]:
-    """A line for each whole number of times beside one group's bars. The line at 1x, the same speed, is darker."""
+    """A line for each of `TICKS` beside one group's bars. The line at 1x, the same speed, is darker."""
     parts: list[str] = []
-    for tick in range(AXIS_MAX + 1):
+    for tick in TICKS:
         x = x_for(tick)
         opacity = 0.7 if tick == 1 else 0.3
         parts.append(
@@ -139,10 +140,10 @@ def gridlines(top: float, bottom: float) -> list[str]:
 
 
 def axis_labels(y: float) -> list[str]:
-    """A label under every second gridline."""
+    """A label under each gridline."""
     parts: list[str] = []
-    for tick in range(1, AXIS_MAX + 1, 2):
-        label = '1x, the same speed' if tick == 1 else f'{tick}x'
+    for tick in TICKS:
+        label = '1x' if tick == 1 else f'{tick}x'
         parts.append(
             f"<text x='{x_for(tick):.1f}' y='{y:.1f}' text-anchor='middle' fill='{TEXT}' "
             f"font-size='12' {FONT}>{label}</text>"
