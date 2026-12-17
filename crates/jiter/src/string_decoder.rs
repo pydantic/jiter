@@ -154,10 +154,8 @@ fn decode_to_tape<'t, 'j>(
     tape.clear();
     // mutants-equivalent: `- with +`, `- with /` only a capacity
     tape.reserve((data.len() - start).min(MAX_TAPE_RESERVE));
-    let mut chunk_start = start;
+    tape.extend_from_slice(&data[start..index]);
     loop {
-        // on_backslash
-        tape.extend_from_slice(&data[chunk_start..index]);
         // mutants-timeout: `+= with -=` the parser never finishes
         index += 1;
         if let Some(next_inner) = data.get(index) {
@@ -199,7 +197,6 @@ fn decode_to_tape<'t, 'j>(
         // An escape is often followed directly by another, as in `\r\n` or a surrogate pair.
         // Checking for that here saves a call to the scan that would stop on its first byte.
         if data.get(index) == Some(&b'\\') {
-            chunk_start = index;
             continue;
         }
         match decode_string_chunk(data, index, ascii_only, allow_partial)? {
@@ -212,7 +209,7 @@ fn decode_to_tape<'t, 'j>(
             }
             (StringChunk::Backslash, ascii_only_new, index_new) => {
                 ascii_only = ascii_only_new;
-                chunk_start = index;
+                tape.extend_from_slice(&data[index..index_new]);
                 index = index_new;
             }
         }
