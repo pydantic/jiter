@@ -1,13 +1,44 @@
 ---
 title: Performance
-description: "Benchmarks of jiter against serde_json for parsing and for writing JSON, how they are measured and how to run them."
+description: "Benchmarks of jiter against orjson, ujson and json in Python, and against serde_json in Rust, for reading and writing JSON."
 ---
 
 # Performance
 
-jiter is measured against [`serde_json`](https://docs.rs/serde_json) in Rust, and against the standard library's
-`json` module in Python.
-This table is for the three documents of
+jiter is compared with orjson, ujson and the standard library's `json` module in Python, and with
+[`serde_json`](https://docs.rs/serde_json) in Rust, for reading JSON and for writing it.
+The [tables](#tables) further down have every measurement.
+
+## Python
+
+![Time to read and to write JSON in Python, with jiter, orjson, ujson and json](../img/performance-python.svg)
+
+Each task reads or writes one document, with `jiter.from_json` and `jiter.to_json`, `orjson.loads` and
+`orjson.dumps`, `ujson.loads` and `ujson.dumps`, and the standard library's `json.loads` and `json.dumps`, all with
+their default settings.
+The figure after a bar is that library's time divided by jiter's, so a figure above 1x means jiter is faster.
+They were measured with orjson 3.13.0 and ujson 6.1.0, from PyPI like jiter.
+
+## Rust
+
+![Time to read and to write JSON in Rust, with jiter and serde_json](../img/performance-rust.svg)
+
+Reading is `JsonValue::parse` against `serde_json::from_slice` into a `serde_json::Value`.
+Writing is `jiter::serde::to_vec` against `serde_json::to_vec`, for the same values.
+The figure after a `serde_json` bar is its time divided by jiter's.
+
+The figures were measured in December 2026 on an idle Apple M3 Max.
+The Rust figures are for jiter 0.19.0 built with Rust 1.100.
+The Python figures are for the jiter 0.20.1 wheel from PyPI, which is built with profile-guided optimization, on
+CPython 3.15.2 with the GIL, not the free-threaded build.
+Times depend on the machine, so compare the columns of a row with each other and not with times measured elsewhere.
+
+## Tables
+
+### The three documents
+
+This table compares jiter with `serde_json` in Rust, and with the standard library's `json` module in Python, on
+the three documents of
 [nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark): `twitter` is mostly strings, many of them
 not ASCII, `citm_catalog` is mostly integers and object keys, and `canada` is nearly all floats.
 
@@ -29,30 +60,7 @@ What each column runs:
 - **Python, read**: `jiter.from_json(data)` against `json.loads(data)`, where `data` is `bytes`.
 - **Python, write**: `jiter.to_json(value)` against `json.dumps(value)`.
 
-The figures were measured in December 2026 on an idle Apple M3 Max.
-The Rust figures are for jiter 0.19.0 built with Rust 1.100.
-The Python figures are for the jiter 0.20.1 wheel from PyPI, which is built with profile-guided optimization, on
-CPython 3.15.2 with the GIL, not the free-threaded build.
-Times depend on the machine, so compare the columns of a row with each other and not with times measured elsewhere.
-
-The [Python](#python) and [Rust](#rust) sections below have more benchmarks from the same run, with orjson and
-ujson as well in Python.
-The Rust benchmarks also run on every commit with [CodSpeed](https://codspeed.io/pydantic/jiter), which records how
-jiter's own times change.
-
-## Python
-
-![Time to read and to write JSON in Python, with jiter, orjson, ujson and json](../img/performance-python.svg)
-
-Each task reads or writes one document, with `jiter.from_json` and `jiter.to_json`, `orjson.loads` and
-`orjson.dumps`, `ujson.loads` and `ujson.dumps`, and the standard library's `json.loads` and `json.dumps`, all with
-their default settings.
-The figure after a bar is that library's time divided by jiter's, so a figure above 1x means jiter is faster.
-They were measured with orjson 3.13.0 and ujson 6.1.0, from PyPI like jiter.
-
-### jiter against `json`
-
-The three documents, read and written by jiter and by the standard library's `json` module.
+### Python, against `json`
 
 Reading, where the last column is `json` against `jiter` with its default settings:
 
@@ -77,15 +85,7 @@ The compact column is `json.dumps(value, ensure_ascii=False, separators=(',', ':
 bytes as `to_json`.
 The last column is against plain `json.dumps(value)`.
 
-## Rust
-
-![Time to read and to write JSON in Rust, with jiter and serde_json](../img/performance-rust.svg)
-
-Reading is `JsonValue::parse` against `serde_json::from_slice` into a `serde_json::Value`.
-Writing is `jiter::serde::to_vec` against `serde_json::to_vec`, for the same values.
-The figure after a `serde_json` bar is its time divided by jiter's.
-
-### Reading
+### Rust, reading
 
 Each row is one document, parsed three ways:
 
@@ -147,7 +147,7 @@ The `serde` column builds a `serde_json::Value`, which is slower than deserializ
 `serde_json::from_slice`, so it says nothing about [`jiter::serde`](../rust/serde.md) against `serde_json` for typed
 data.
 
-### Writing
+### Rust, writing
 
 Each row writes one of the three documents of
 [nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark) into a new `Vec<u8>`, with jiter and with
@@ -180,6 +180,9 @@ is nearly all floats.
 | struct, indented |  1.83ms |       4.51ms |                 2.5x |
 | value            |  1.36ms |       2.05ms |                 1.5x |
 | value, indented  |  1.93ms |       4.82ms |                 2.5x |
+
+The Rust benchmarks also run on every commit with [CodSpeed](https://codspeed.io/pydantic/jiter), which records how
+jiter's own times change.
 
 ## Why it is fast
 
