@@ -784,6 +784,26 @@ fn largest_and_smallest_f64() {
 }
 
 #[test]
+fn negative_zero_into_floats() {
+    for json in ["-0", "0", "-0.0", "-0e0"] {
+        let expected = serde_json::from_str::<f64>(json).unwrap();
+        assert_eq!(from_str::<f64>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
+        let expected = serde_json::from_str::<f32>(json).unwrap();
+        assert_eq!(from_str::<f32>(json).unwrap().to_bits(), expected.to_bits(), "{json}");
+        let expected = serde_json::from_str::<Option<f64>>(json).unwrap().unwrap();
+        assert_eq!(
+            from_str::<Option<f64>>(json).unwrap().unwrap().to_bits(),
+            expected.to_bits(),
+            "{json}"
+        );
+    }
+    let floats: Vec<f64> = from_str("[-0, 0]").unwrap();
+    assert!(floats[0].is_sign_negative() && floats[1].is_sign_positive());
+    // an integer target still takes `-0` as 0
+    assert_eq!(from_str::<i64>("-0").unwrap(), 0);
+}
+
+#[test]
 fn number_too_large_for_f32() {
     for json in ["1e39", "-1e39", "3.5e38", "3.4028235677973367e38"] {
         assert!(serde_json::from_str::<f32>(json).is_err(), "{json}");

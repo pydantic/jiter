@@ -452,6 +452,8 @@ fn deserialize_number<'de, V: Visitor<'de>>(
                 use num_traits::ToPrimitive;
                 big.to_f64().unwrap_or(f64::NAN)
             }
+            // `-0` is read as the integer 0, but its float is negative zero
+            NumberAny::Int(NumberInt::Int(0)) if matches!(de.parser.slice(start..start + 1), Some(b"-")) => -0.0,
             NumberAny::Int(int) => return visit_int(int, visitor, start),
             NumberAny::Float(f) => f,
         };
