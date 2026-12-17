@@ -986,7 +986,7 @@ impl<E: Fail> jiter::JsonBuffer for Limited<E> {
 }
 
 /// One of every kind of value, with strings and indentation that take each path of the writer.
-fn write_everything<F: jiter::JsonFormat, E: Fail>(w: &mut JsonWriter<F, Limited<E>>) -> Result<(), E> {
+fn write_everything<F: jiter::JsonFormat, B: jiter::JsonBuffer>(w: &mut JsonWriter<F, B>) -> Result<(), B::Error> {
     w.start_object()?;
     w.write_key("null")?;
     w.write_null()?;
@@ -1199,6 +1199,13 @@ impl Layout {
         }
     }
 
+    /// What [`custom_reference`] has for `value`.
+    fn reference(&self, value: &JsonValue) -> String {
+        let mut out = String::new();
+        custom_reference(value, self, 0, &mut out);
+        out
+    }
+
     fn write(&self, value: &JsonValue) -> String {
         let mut json = b"prefix".to_vec();
         let mut writer = JsonWriter::with_format(&mut json, self.format());
@@ -1391,17 +1398,37 @@ fn custom_format_keys_and_scalars() {
 }
 
 #[test]
-fn custom_format_buffer_that_fails() {
-    let format = CustomFormat::new()
+fn other_formats_buffer_that_fails() {
+    other_formats_fail::<Full>();
+    other_formats_fail::<String>();
+}
+
+/// Every write of a [`CustomFormat`] and an [`AsciiFormat`] fails at some limit, as
+/// [`every_write_fails`] has it for the other formats.
+fn other_formats_fail<E: Fail>() {
+    let custom = CustomFormat::new()
         .separators(" , ", " : ")
         .indent("\t\t")
         .ensure_ascii(true)
         .escape_delete(true);
-    let whole = write_limited(usize::MAX, |buf| JsonWriter::with_format(buf, format)).unwrap();
+    let long = CustomFormat::new()
+        // longer than one write of each
+        .separators("         ,         ", "         :         ")
+        .indent("                                        ");
+    let compact = AsciiFormat::new(CompactFormat).escape_delete(true);
+    let pretty = AsciiFormat::new(PrettyFormat::new(40));
+    check_limits::<E, _>(|buf| JsonWriter::with_format(buf, custom));
+    check_limits::<E, _>(|buf| JsonWriter::with_format(buf, long));
+    check_limits::<E, _>(|buf| JsonWriter::with_format(buf, compact));
+    check_limits::<E, _>(|buf| JsonWriter::with_format(buf, pretty));
+}
+
+fn check_limits<E: Fail, F: jiter::JsonFormat>(writer: impl Fn(&mut Limited<E>) -> JsonWriter<'_, F, Limited<E>>) {
+    let whole = write_limited::<F, E>(usize::MAX, &writer).unwrap();
     serde_json::from_slice::<serde_json::Value>(&whole).unwrap();
     let mut failed = 0;
     for limit in 0..whole.len() + 200 {
-        match write_limited(limit, |buf| JsonWriter::with_format(buf, format)) {
+        match write_limited::<F, E>(limit, &writer) {
             Some(json) => assert_eq!(json, whole, "limit {limit}"),
             None => failed += 1,
         }
@@ -1441,7 +1468,7 @@ fn ascii_format() {
             let mut writer = JsonWriter::with_format(&mut json, format);
             value.write_json(&mut writer).unwrap();
             writer.finish();
-            assert_eq!(std::str::from_utf8(&json[6..]).unwrap(), custom.write(value));
+            assert_eq!(std::str::from_utf8(&json[6..]).unwrap(), custom.reference(value));
 
             let custom = Layout {
                 key: ": ",
@@ -1453,7 +1480,7 @@ fn ascii_format() {
             let mut writer = JsonWriter::with_format(&mut json, format);
             value.write_json(&mut writer).unwrap();
             writer.finish();
-            assert_eq!(std::str::from_utf8(&json).unwrap(), custom.write(value));
+            assert_eq!(std::str::from_utf8(&json).unwrap(), custom.reference(value));
         }
     }
 
@@ -1490,6 +1517,11 @@ fn ascii_format() {
         check(&object);
         check(&JsonValue::Array(std::sync::Arc::new(strings)));
     }
+    // runs of each, which fill both halves of a chunk that is tested at once
+    for c in special {
+        let runs = [1, 7, 8, 9, 15, 16, 17, 33].map(|len| JsonValue::Str(c.to_string().repeat(len).into()));
+        check(&JsonValue::Array(std::sync::Arc::new(runs.to_vec())));
+    }
     // longer than the step a `Vec` is made longer by
     for c in special {
         for at in [0, 5_000, 20_000, 39_999] {
@@ -1498,4 +1530,76 @@ fn ascii_format() {
             check(&JsonValue::Str(string.into()));
         }
     }
+}
+
+/// A buffer that is made only as long as a write asks for, so that a write which asks for less
+/// room than it uses panics.
+#[derive(Default)]
+struct Exact(Vec<u8>);
+
+impl std::ops::Deref for Exact {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Exact {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        &mut self.0
+    }
+}
+
+impl jiter::JsonBuffer for Exact {
+    type Error = std::convert::Infallible;
+
+    const MIN_LEN: usize = 1;
+
+    const ROOM: usize = 1;
+
+    const MAX_STEP: std::num::NonZeroUsize = std::num::NonZeroUsize::MIN;
+
+    fn extend_zeroed(&mut self, len: usize) -> Result<(), Self::Error> {
+        self.0.resize(len, 0);
+        Ok(())
+    }
+
+    fn truncate(&mut self, len: usize) {
+        self.0.truncate(len);
+    }
+}
+
+#[test]
+fn buffer_made_only_as_long_as_asked() {
+    fn check<F: jiter::JsonFormat>(format: F) {
+        let mut exact = Exact::default();
+        let mut writer = JsonWriter::with_format(&mut exact, format);
+        write_everything(&mut writer).unwrap();
+        writer.finish();
+        let mut json = Vec::new();
+        let mut writer = JsonWriter::with_format(&mut json, format);
+        write_everything(&mut writer).unwrap();
+        writer.finish();
+        assert_eq!(exact.0, json);
+    }
+
+    check(CompactFormat);
+    check(PrettyFormat::new(2));
+    check(PrettyFormat::new(40));
+    check(AsciiFormat::new(CompactFormat).escape_delete(true));
+    check(AsciiFormat::new(PrettyFormat::new(40)));
+    check(
+        CustomFormat::new()
+            .separators(", ", ": ")
+            .indent("\t")
+            .ensure_ascii(true),
+    );
+    check(
+        CustomFormat::new()
+            .separators("         ,         ", "         :         ")
+            .indent("                                        ")
+            .ensure_ascii(true)
+            .escape_delete(true),
+    );
 }
