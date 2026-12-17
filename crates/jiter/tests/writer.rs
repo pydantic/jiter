@@ -1099,12 +1099,18 @@ fn every_write_fails<E: Fail>() {
         }
     }
     assert!(failed > compact.len());
-    let mut failed = 0;
-    for limit in 0..pretty.len() + 200 {
-        match write_limited::<_, E>(limit, |buf| JsonWriter::pretty(buf, 12)) {
-            Some(json) => assert_eq!(json, pretty, "limit {limit}"),
-            None => failed += 1,
+    // and with no indentation, where a line break is shorter than what is written before it
+    for indent in [12, 0] {
+        let pretty = write_limited::<_, E>(usize::MAX, |buf| JsonWriter::pretty(buf, indent)).unwrap();
+        let mut failed = 0;
+        for limit in 0..pretty.len() + 200 {
+            if let Some(json) = write_limited::<_, E>(limit, |buf| JsonWriter::pretty(buf, indent)) {
+                assert_eq!(json, pretty, "limit {limit}");
+            } else {
+                assert!(limit < 6 + pretty.len() + 64, "limit {limit}");
+                failed += 1;
+            }
         }
+        assert!(failed > pretty.len());
     }
-    assert!(failed > pretty.len());
 }

@@ -121,16 +121,14 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
 
     #[inline(always)]
     pub fn write_null(&mut self) -> Result<(), B::Error> {
-        self.put(*b"null,\0\0\0", 5)?;
-        self.after_value()
+        self.put_value(*b"null,\0\0\0", 5)
     }
 
     #[inline(always)]
     pub fn write_bool(&mut self, value: bool) -> Result<(), B::Error> {
         const LITERALS: [[u8; 8]; 2] = [*b"false,\0\0", *b"true,\0\0\0"];
         let index = usize::from(value);
-        self.put(LITERALS[index], 6 - index)?;
-        self.after_value()
+        self.put_value(LITERALS[index], 6 - index)
     }
 
     #[inline(always)]
@@ -231,14 +229,12 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
 
     #[inline(always)]
     pub fn write_u64(&mut self, value: u64) -> Result<(), B::Error> {
-        self.integer(false, value, *b",\0\0\0", 1)?;
-        self.after_value()
+        self.integer(false, value, *b",\0\0\0", 1, true)
     }
 
     #[inline(always)]
     pub fn write_i64(&mut self, value: i64) -> Result<(), B::Error> {
-        self.integer(value < 0, value.unsigned_abs(), *b",\0\0\0", 1)?;
-        self.after_value()
+        self.integer(value < 0, value.unsigned_abs(), *b",\0\0\0", 1, true)
     }
 
     pub fn write_u128(&mut self, value: u128) -> Result<(), B::Error> {
@@ -272,7 +268,7 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
             & (integer.unsigned_abs() < MAX_INTEGRAL)
             & (value.to_bits() != (-0.0f64).to_bits());
         if integral {
-            self.integral_float(integer)?;
+            return self.integral_float(integer);
         } else if let Some(scaled) = short_decimal(value) {
             // mutants-equivalent: `< with <=` `short_decimal` takes neither zero
             self.decimal(value < 0.0, scaled)?;
@@ -296,24 +292,23 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
             & (integer.unsigned_abs() < MAX_INTEGRAL)
             & (value.to_bits() != (-0.0f32).to_bits());
         if integral {
-            self.integral_float(integer)?;
-        } else {
-            self.float(value, value.is_finite(), b',')?;
+            return self.integral_float(integer);
         }
+        self.float(value, value.is_finite(), b',')?;
         self.after_value()
     }
 
     /// Write an integer as the key of the next value of an object.
     pub fn write_key_u64(&mut self, key: u64) -> Result<(), B::Error> {
         self.put(*b"\"", 1)?;
-        self.integer(false, key, *b"\":\0\0", 2)?;
+        self.integer(false, key, *b"\":\0\0", 2, false)?;
         self.after_key()
     }
 
     /// Write an integer as the key of the next value of an object.
     pub fn write_key_i64(&mut self, key: i64) -> Result<(), B::Error> {
         self.put(*b"\"", 1)?;
-        self.integer(key < 0, key.unsigned_abs(), *b"\":\0\0", 2)?;
+        self.integer(key < 0, key.unsigned_abs(), *b"\":\0\0", 2, false)?;
         self.after_key()
     }
 
@@ -477,6 +472,55 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
         Ok(())
     }
 
+    /// As [`put`](Self::put), for the last bytes of what is written.
+    ///
+    /// # Arguments
+    ///
+    /// - `bytes`: what to write
+    /// - `advance`: how many of `bytes` are kept
+    /// - `is_value`: whether they end a value, which has [`after_value`](Self::after_value)
+    ///   written after it
+    #[inline(always)]
+    fn put_last<const N: usize>(&mut self, bytes: [u8; N], advance: usize, is_value: bool) -> Result<(), B::Error> {
+        if is_value {
+            self.put_value(bytes, advance)
+        } else {
+            self.put(bytes, advance)
+        }
+    }
+
+    /// As [`put`](Self::put), with what follows the comma of a value written after `bytes`.
+    #[inline(always)]
+    fn put_value<const N: usize>(&mut self, bytes: [u8; N], advance: usize) -> Result<(), B::Error> {
+        if F::PRETTY {
+            self.put_line(bytes, advance)
+        } else {
+            self.put(bytes, advance)
+        }
+    }
+
+    /// As [`put`](Self::put), with a line break and the indentation of the current level written
+    /// after `bytes`. There is one test for the room of both.
+    #[inline(always)]
+    fn put_line<const N: usize>(&mut self, bytes: [u8; N], advance: usize) -> Result<(), B::Error> {
+        const { assert!(N <= PUT_MAX) };
+        let len = self.format.trailing();
+        let pos = self.pos;
+        // mutants-equivalent: `<= with >` the slow path writes the same
+        let kept = advance <= PUT_MAX;
+        match chunk::<B, LINE_ROOM>(self.buf, pos) {
+            // mutants-equivalent: `with false` the slow path writes the same
+            Some(dst) if kept && len <= NEWLINE.len() => {
+                dst[..N].copy_from_slice(&bytes);
+                dst[advance..advance + NEWLINE.len()].copy_from_slice(&NEWLINE);
+            }
+            _ => put_line_slow(self.buf, pos, &bytes, advance, len)?,
+        }
+        // mutants-timeout: `+ with *` the position is wrong, tests fail and one hangs
+        self.pos = pos + advance + len;
+        Ok(())
+    }
+
     /// The next `len` bytes to be written, which the caller has to fill and then move `pos` past.
     #[inline(always)]
     fn spare(&mut self, len: usize) -> Result<&mut [u8], B::Error> {
@@ -491,12 +535,12 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
 
     #[inline(always)]
     fn start(&mut self, open: u8) -> Result<(), B::Error> {
-        self.put([open], 1)?;
         if F::PRETTY {
             self.format.nest();
-            self.newline()?;
+            self.put_line([open], 1)
+        } else {
+            self.put([open], 1)
         }
-        Ok(())
     }
 
     #[inline(always)]
@@ -510,15 +554,28 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
     #[inline(always)]
     fn end_of(&mut self, close: u8, empty: bool) -> Result<(), B::Error> {
         // the closing bracket replaces the comma after the last item
-        self.pos -= usize::from(!empty) + self.format.trailing();
-        if F::PRETTY {
-            self.format.unnest();
-            if !empty {
-                self.newline()?;
-            }
+        let pos = self.pos - (usize::from(!empty) + self.format.trailing());
+        if !F::PRETTY {
+            self.pos = pos;
+            return self.put([close, b','], 2);
         }
-        self.put([close, b','], 2)?;
-        self.after_value()
+        self.format.unnest();
+        let len = self.format.trailing();
+        // the line break before the bracket, which nothing empty has
+        let lead = if empty { 0 } else { len };
+        // one test for the room of both line breaks and the bracket between them
+        match chunk::<B, END_ROOM>(self.buf, pos) {
+            // mutants-equivalent: `with false` the slow path writes the same
+            Some(dst) if len <= NEWLINE.len() => {
+                *dst.first_chunk_mut().unwrap() = NEWLINE;
+                dst[lead..lead + 2].copy_from_slice(&[close, b',']);
+                dst[lead + 2..lead + 2 + NEWLINE.len()].copy_from_slice(&NEWLINE);
+            }
+            _ => end_slow(self.buf, pos, lead, len, close)?,
+        }
+        // mutants-timeout: `+ with *` the position is wrong, tests fail and one hangs
+        self.pos = pos + lead + 2 + len;
+        Ok(())
     }
 
     #[inline(always)]
@@ -550,7 +607,14 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
 
     /// Write an integer and the first `suffix_len` bytes of `suffix` after it.
     #[inline(always)]
-    fn integer(&mut self, negative: bool, value: u64, suffix: [u8; 4], suffix_len: usize) -> Result<(), B::Error> {
+    fn integer(
+        &mut self,
+        negative: bool,
+        value: u64,
+        suffix: [u8; 4],
+        suffix_len: usize,
+        is_value: bool,
+    ) -> Result<(), B::Error> {
         const GROUP: u64 = 100_000_000;
         if negative {
             self.put(*b"-", 1)?;
@@ -563,14 +627,14 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
             let ascii = (digits >> shift) + (ASCII_ZEROS as u32 >> shift);
             // mutants-equivalent: `| with ^` the digits and the suffix share no bits
             let bytes = u64::from(ascii) | (u64::from(u32::from_le_bytes(suffix)) << (len * 8));
-            return self.put(bytes.to_le_bytes(), len + suffix_len);
+            return self.put_last(bytes.to_le_bytes(), len + suffix_len, is_value);
         }
         let suffix = u128::from(u32::from_le_bytes(suffix));
         let last = if value < GROUP {
             let (digits, len) = up_to_eight_digits(value as u32);
             // mutants-equivalent: `| with ^` the digits and the suffix share no bits
             let bytes = u128::from(digits) | (suffix << (len * 8));
-            return self.put(bytes.to_le_bytes(), len + suffix_len);
+            return self.put_last(bytes.to_le_bytes(), len + suffix_len, is_value);
         } else if value < GROUP * GROUP {
             let (digits, len) = up_to_eight_digits((value / GROUP) as u32);
             self.put(digits.to_le_bytes(), len)?;
@@ -585,7 +649,7 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
         let digits = eight_digits(last as u32) + ASCII_ZEROS;
         // mutants-equivalent: `| with ^` the digits and the suffix share no bits
         let bytes = u128::from(digits) | (suffix << 64);
-        self.put(bytes.to_le_bytes(), 8 + suffix_len)
+        self.put_last(bytes.to_le_bytes(), 8 + suffix_len, is_value)
     }
 
     /// Write a float which [`short_decimal`] found to be `scaled / 10^8`, and a comma.
@@ -622,7 +686,7 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
     /// Write a float which has no fractional part.
     #[inline(always)]
     fn integral_float(&mut self, value: i64) -> Result<(), B::Error> {
-        self.integer(value < 0, value.unsigned_abs(), *b".0,\0", 3)
+        self.integer(value < 0, value.unsigned_abs(), *b".0,\0", 3, true)
     }
 
     #[inline(always)]
@@ -839,8 +903,71 @@ fn newline_slow<B: JsonBuffer>(buf: &mut B, pos: usize, len: usize) -> Result<()
     if end > buf.len() {
         grow(buf, end)?;
     }
+    line(buf, pos, len);
+    Ok(())
+}
+
+/// The most bytes that [`JsonWriter::put_line`] is given.
+const PUT_MAX: usize = 16;
+
+/// The room that [`JsonWriter::put_line`] writes in without making the buffer longer.
+// mutants-equivalent: `+ with *` with less room than that the slow path writes the same
+const LINE_ROOM: usize = PUT_MAX + NEWLINE.len();
+
+/// The room that [`JsonWriter::end_of`] writes indented JSON in without making the buffer longer:
+/// two line breaks and the bracket and comma between them.
+// mutants-equivalent: `+ with *` with less room than that the slow path writes the same
+const END_ROOM: usize = 2 * NEWLINE.len() + 2;
+
+/// Write a line break and indentation to `buf` at `pos`, `len` bytes in all, which there is the
+/// room for.
+#[inline]
+fn line<B: JsonBuffer>(buf: &mut B, pos: usize, len: usize) {
     buf[pos] = b'\n';
-    buf[pos + 1..end].fill(b' ');
+    buf[pos + 1..pos + len].fill(b' ');
+}
+
+/// Write `bytes` to `buf` at `pos` and a line break and indentation of `len` bytes in all after
+/// the first `advance` of them, where [`JsonWriter::put_line`] does not have the room it wants
+/// or the line is longer than [`NEWLINE`].
+#[cold]
+#[inline(never)]
+fn put_line_slow<B: JsonBuffer>(
+    buf: &mut B,
+    pos: usize,
+    bytes: &[u8],
+    advance: usize,
+    len: usize,
+) -> Result<(), B::Error> {
+    let after = pos + advance;
+    // mutants-timeout: `+ with * in put_line_slow` the buffer is made far too long
+    let end = (pos + bytes.len()).max(after + len);
+    if end > buf.len() {
+        grow(buf, end)?;
+    }
+    buf[pos..pos + bytes.len()].copy_from_slice(bytes);
+    line(buf, after, len);
+    Ok(())
+}
+
+/// Write the closing bracket `close` of indented JSON to `buf`, after a line break of `lead`
+/// bytes at `pos` if that is not zero, and a comma and a line break of `len` bytes after it,
+/// where [`JsonWriter::end_of`] does not have the room it wants or a line is longer than
+/// [`NEWLINE`].
+#[cold]
+#[inline(never)]
+fn end_slow<B: JsonBuffer>(buf: &mut B, pos: usize, lead: usize, len: usize, close: u8) -> Result<(), B::Error> {
+    let bracket = pos + lead;
+    let end = bracket + 2 + len;
+    if end > buf.len() {
+        grow(buf, end)?;
+    }
+    if lead > 0 {
+        line(buf, pos, lead);
+    }
+    buf[bracket] = close;
+    buf[bracket + 1] = b',';
+    line(buf, bracket + 2, len);
     Ok(())
 }
 
