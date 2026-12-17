@@ -34,7 +34,7 @@ What each column runs:
 The figures were measured in December 2026 on an idle Apple M3 Max.
 The Rust figures are for jiter 0.19.0 built with Rust 1.100.
 The Python figures are for the jiter 0.20.1 wheel from PyPI, which is built with profile-guided optimization, on
-CPython 3.15.
+CPython 3.15.2 with the GIL, not the free-threaded build.
 Times depend on the machine, so compare the columns of a row with each other and not with times measured elsewhere.
 
 The sections below have more benchmarks from the same run.
@@ -192,8 +192,18 @@ cargo bench -p jiter --bench json_cases          # the corpus, needs a built che
 make python-bench                                # the Python package's parsing against json and orjson
 ```
 
-`crates/jiter-python/bench.py --mode dumps` times serialization in Python, in the environment which
-`make python-bench` builds, and takes the names of the packages to run, such as `jiter json`.
+`make python-bench` builds the checkout, without profile-guided optimization.
+The Python figures on this page are for the wheel from PyPI instead, in an environment of a CPython which is not
+free-threaded:
+
+```bash
+python3 crates/jiter/benches/prepare_documents.py   # extracts twitter.json, citm_catalog.json and canada.json
+uv venv --python 3.15+gil bench-env
+uv pip install --python bench-env jiter==0.20.1
+bench-env/bin/python crates/jiter-python/bench.py --mode both jiter jiter-cache json json-compact
+```
+
+`--mode` is `loads`, `dumps` or `both`, and the names after it are the packages to run.
 
 The corpus benchmark registers nothing unless [json-cases](https://github.com/samuelcolvin/json-cases) is cloned
 next to the repository and built with `make -C ../json-cases build`, or `JSON_CASES` is set to a built checkout.

@@ -173,7 +173,7 @@ and with jiter and the standard library's `json` module in Python:
 - **Python, write**: `jiter.to_json(value)` against `json.dumps(value)`.
 
 Measured in December 2026 on an Apple M3 Max: jiter 0.19.0 with Rust 1.100, and the jiter 0.20.1 wheel from PyPI on
-CPython 3.15.
+CPython 3.15.2 with the GIL, not the free-threaded build.
 [Performance](https://pydantic.dev/docs/jiter/performance/) in the documentation has the rest of the measurements
 and how to run them, and [the benchmarks](https://github.com/pydantic/jiter/tree/main/crates/jiter/benches)
 describes what each one does.
