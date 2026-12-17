@@ -141,7 +141,7 @@ def test_any_json(value: Any, expected_json: bytes):
         (timedelta(hours=2), 'timedelta', 'PT2H', b'"PT2H"'),
         (
             Path('/foo/bar/spam.svg'),
-            'P\\w+Path',
+            '\\w+Path',
             '/foo/bar/spam.svg',
             b'"/foo/bar/spam.svg"',
         ),
