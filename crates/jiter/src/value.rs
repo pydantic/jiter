@@ -131,7 +131,8 @@ impl<'j> JsonValue<'j> {
     /// If the memory for the JSON cannot be allocated. [`write_json`](Self::write_json) returns
     /// an error for that.
     pub fn to_json(&self) -> Vec<u8> {
-        let mut json = Vec::with_capacity(1024);
+        // the writer reserves the first of its room, so that failing to is a panic too
+        let mut json = Vec::new();
         let mut writer = JsonWriter::new(&mut json);
         self.write_json(&mut writer)
             .unwrap_or_else(|error| allocation_failed(&error));
@@ -158,7 +159,8 @@ impl<'j> JsonValue<'j> {
     ///
     /// If the memory for the JSON cannot be allocated, as [`to_json`](Self::to_json) does.
     pub fn to_json_pretty(&self, indent: usize) -> Vec<u8> {
-        let mut json = Vec::with_capacity(1024);
+        // the writer reserves the first of its room, so that failing to is a panic too
+        let mut json = Vec::new();
         let mut writer = JsonWriter::pretty(&mut json, indent);
         self.write_json(&mut writer)
             .unwrap_or_else(|error| allocation_failed(&error));

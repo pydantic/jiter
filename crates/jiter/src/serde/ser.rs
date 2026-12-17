@@ -33,7 +33,8 @@ impl ser::Error for Error {
 /// assert_eq!(json, br#"{"name":"John","age":43}"#);
 /// ```
 pub fn to_vec<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Error> {
-    let mut json = Vec::with_capacity(1024);
+    // the writer reserves the first of its room, and returns the error if that fails
+    let mut json = Vec::new();
     write_to_vec(&mut json, value)?;
     Ok(json)
 }
@@ -84,7 +85,8 @@ pub fn write_to_vec<T: Serialize + ?Sized>(buf: &mut Vec<u8>, value: &T) -> Resu
 /// assert_eq!(json, "{\n  \"name\": \"John\",\n  \"age\": 43\n}");
 /// ```
 pub fn to_vec_pretty<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Error> {
-    let mut json = Vec::with_capacity(1024);
+    // the writer reserves the first of its room, and returns the error if that fails
+    let mut json = Vec::new();
     write_to_vec_pretty(&mut json, value)?;
     Ok(json)
 }
@@ -111,10 +113,11 @@ pub fn write_to_vec_pretty<T: Serialize + ?Sized>(buf: &mut Vec<u8>, value: &T) 
 
 /// A [`JsonWriter`] is a `serde` serializer, each value serialized into it is written as the
 /// next JSON value.
-///
-/// The methods of the serializer and of [`Compound`] are always inlined. Where one is not, the
-/// key of a struct's field is not a constant where it is written, and the [`Compound`] it is
-/// called on is in memory and not in registers, for all of the writes to it.
+//
+// The methods that write one value, and all of those of `Compound`, are `#[inline(always)]`.
+// Where one is not inlined, the key of a struct's field is not a constant where it is written,
+// and the `Compound` it is called on is in memory and not in registers, for all of the writes to
+// it. `serialize_i128`, `serialize_u128` and `serialize_bytes` are left to the compiler.
 impl<'a, F: JsonFormat> ser::Serializer for &'a mut JsonWriter<'_, F> {
     type Ok = ();
     type Error = Error;
@@ -558,7 +561,7 @@ impl<F: JsonFormat> ser::Serializer for KeySerializer<'_, '_, F> {
     }
 
     fn serialize_i128(self, v: i128) -> Result<(), Error> {
-        self.0.write_key(&v.to_string())?;
+        self.0.write_key_wide(v)?;
         Ok(())
     }
 
@@ -583,7 +586,7 @@ impl<F: JsonFormat> ser::Serializer for KeySerializer<'_, '_, F> {
     }
 
     fn serialize_u128(self, v: u128) -> Result<(), Error> {
-        self.0.write_key(&v.to_string())?;
+        self.0.write_key_wide(v)?;
         Ok(())
     }
 

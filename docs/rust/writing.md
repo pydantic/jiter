@@ -319,7 +319,8 @@ The trait's other items have defaults, and set how the buffer grows:
   writer of one number or a short string does not have to make it longer again.
   The default makes the buffer at least `MIN_LEN` long whatever `capacity` returns, so a buffer with a `capacity` of
   its own should have a `make_room` of its own, as `Vec<u8>` has.
-  A writer made with a buffer that fails here returns the error from the first method that writes.
+  A writer made with a buffer that fails here is still usable, and a method that writes returns an error only if the
+  buffer still cannot be made longer when that method needs the room.
 
 ## Matching `serde_json`
 

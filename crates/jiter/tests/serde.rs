@@ -1156,6 +1156,16 @@ mod serialize {
     }
 
     #[test]
+    fn wide_integer_keys() {
+        for key in [0, 7, -1, i128::from(i64::MIN) - 1, i128::MAX, i128::MIN] {
+            check(&BTreeMap::from([(key, key)]));
+        }
+        for key in [0, 9, u128::from(u64::MAX) + 1, u128::MAX] {
+            check(&BTreeMap::from([(key, key)]));
+        }
+    }
+
+    #[test]
     fn allocation_failure() {
         let mut json = b"prefix".to_vec();
         let mut writer = JsonWriter::pretty(&mut json, usize::MAX);

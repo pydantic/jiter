@@ -241,7 +241,7 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
         if let Ok(value) = u64::try_from(value) {
             self.write_u64(value)
         } else {
-            self.write_raw(&value.to_string())
+            self.write_raw_ascii(WideDigits::new(value).as_bytes())
         }
     }
 
@@ -249,7 +249,7 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
         if let Ok(value) = i64::try_from(value) {
             self.write_i64(value)
         } else {
-            self.write_raw(&value.to_string())
+            self.write_raw_ascii(WideDigits::new(value).as_bytes())
         }
     }
 
@@ -322,6 +322,13 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
         }
     }
 
+    /// Write an integer of 128 bits as the key of the next value of an object.
+    #[cfg(feature = "serde")]
+    pub(crate) fn write_key_wide(&mut self, key: impl std::fmt::Display) -> Result<(), B::Error> {
+        let digits = WideDigits::new(key);
+        self.write_key(digits.as_str())
+    }
+
     /// A writer which carries on from where this one is, for the values of one array or object.
     ///
     /// A writer that is a local variable can have its position kept in a register, while one
@@ -372,8 +379,8 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
 
     fn with_format(buf: &'a mut B, format: F) -> Self {
         let pos = buf.len();
-        // a buffer that cannot be made longer here fails again at the first write, which has
-        // somewhere to return the error
+        // a buffer that cannot be made longer here is asked again by the first write that
+        // needs the room, which has somewhere to return the error
         let _ = buf.make_room();
         Self {
             buf,
@@ -705,6 +712,48 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
     }
 }
 
+/// The decimal digits of an integer of 128 bits, with its sign, which are kept on the stack so
+/// that writing one allocates nothing but the buffer.
+struct WideDigits {
+    bytes: [u8; Self::MAX],
+    len: usize,
+}
+
+impl WideDigits {
+    /// The length of `i128::MIN`, the longest there is.
+    const MAX: usize = 40;
+
+    fn new(value: impl std::fmt::Display) -> Self {
+        use std::fmt::Write;
+
+        let mut digits = Self {
+            bytes: [0; Self::MAX],
+            len: 0,
+        };
+        write!(digits, "{value}").expect("an integer of 128 bits has at most 40 characters");
+        digits
+    }
+
+    fn as_bytes(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+
+    #[cfg(feature = "serde")]
+    fn as_str(&self) -> &str {
+        std::str::from_utf8(self.as_bytes()).expect("the digits of an integer are ASCII")
+    }
+}
+
+impl std::fmt::Write for WideDigits {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let end = self.len + s.len();
+        let dst = self.bytes.get_mut(self.len..end).ok_or(std::fmt::Error)?;
+        dst.copy_from_slice(s.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+
 /// How a [`JsonWriter`] lays out the JSON it writes: [`CompactFormat`] or [`PrettyFormat`].
 pub trait JsonFormat: Copy + sealed::Sealed {
     #[doc(hidden)]
@@ -809,7 +858,7 @@ pub trait JsonBuffer: std::ops::DerefMut<Target = [u8]> {
     /// Make the buffer longer by [`ROOM`](Self::ROOM) zeros or more. Every writer calls this
     /// when it is created, so that one which writes a single number or a short string never has
     /// to make the buffer longer again. A writer made with a buffer that fails here is still
-    /// usable, and fails when it is written to.
+    /// usable, and fails when a write needs room that the buffer still cannot give.
     fn make_room(&mut self) -> Result<(), Self::Error> {
         // mutants-equivalent: `make_room with Ok(())`, `+ with *` the buffer grows when it is written to
         self.extend_zeroed((self.len() + Self::ROOM).max(Self::MIN_LEN))
