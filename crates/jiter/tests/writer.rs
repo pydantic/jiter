@@ -918,16 +918,35 @@ fn integers_by_digit_count() {
     }
 }
 
-/// A buffer that cannot be made longer than `limit`.
-struct Limited {
+/// A buffer that cannot be made longer than `limit`, which fails with an `E`.
+struct Limited<E> {
     bytes: Vec<u8>,
     limit: usize,
+    error: std::marker::PhantomData<E>,
+}
+
+/// What a [`Limited`] buffer that is full fails with.
+trait Fail {
+    fn full() -> Self;
 }
 
 #[derive(Debug, PartialEq)]
 struct Full;
 
-impl std::ops::Deref for Limited {
+impl Fail for Full {
+    fn full() -> Self {
+        Self
+    }
+}
+
+/// An error that has a destructor, as the Python package's has.
+impl Fail for String {
+    fn full() -> Self {
+        "full".to_owned()
+    }
+}
+
+impl<E> std::ops::Deref for Limited<E> {
     type Target = [u8];
 
     fn deref(&self) -> &[u8] {
@@ -935,23 +954,23 @@ impl std::ops::Deref for Limited {
     }
 }
 
-impl std::ops::DerefMut for Limited {
+impl<E> std::ops::DerefMut for Limited<E> {
     fn deref_mut(&mut self) -> &mut [u8] {
         &mut self.bytes
     }
 }
 
-impl jiter::JsonBuffer for Limited {
-    type Error = Full;
+impl<E: Fail> jiter::JsonBuffer for Limited<E> {
+    type Error = E;
 
     const MIN_LEN: usize = 1;
 
     const ROOM: usize = 1;
 
-    fn extend_zeroed(&mut self, len: usize) -> Result<(), Full> {
+    fn extend_zeroed(&mut self, len: usize) -> Result<(), E> {
         assert!(len > self.bytes.len());
         if len > self.limit {
-            return Err(Full);
+            return Err(E::full());
         }
         self.bytes.resize(len, 0);
         Ok(())
@@ -967,7 +986,7 @@ impl jiter::JsonBuffer for Limited {
 }
 
 /// One of every kind of value, with strings and indentation that take each path of the writer.
-fn write_everything<F: jiter::JsonFormat>(w: &mut JsonWriter<F, Limited>) -> Result<(), Full> {
+fn write_everything<F: jiter::JsonFormat, E: Fail>(w: &mut JsonWriter<F, Limited<E>>) -> Result<(), E> {
     w.start_object()?;
     w.write_key("null")?;
     w.write_null()?;
@@ -1030,13 +1049,14 @@ fn write_everything<F: jiter::JsonFormat>(w: &mut JsonWriter<F, Limited>) -> Res
 /// Write [`write_everything`] to a buffer that holds `limit` bytes.
 ///
 /// Returns the JSON, or `None` if a write failed for the want of room.
-fn write_limited<F: jiter::JsonFormat>(
+fn write_limited<F: jiter::JsonFormat, E: Fail>(
     limit: usize,
-    writer: impl FnOnce(&mut Limited) -> JsonWriter<'_, F, Limited>,
+    writer: impl FnOnce(&mut Limited<E>) -> JsonWriter<'_, F, Limited<E>>,
 ) -> Option<Vec<u8>> {
     let mut buf = Limited {
         bytes: b"prefix".to_vec(),
         limit,
+        error: std::marker::PhantomData,
     };
     let mut writer = writer(&mut buf);
     let result = write_everything(&mut writer);
@@ -1045,23 +1065,33 @@ fn write_limited<F: jiter::JsonFormat>(
     assert!(buf.bytes.starts_with(b"prefix"), "limit {limit}");
     match result {
         Ok(()) => Some(buf.bytes.split_off(6)),
-        Err(Full) => None,
+        Err(_) => None,
     }
 }
 
 #[test]
 fn buffer_that_fails() {
-    let compact = write_limited(usize::MAX, |buf| JsonWriter::new(buf)).unwrap();
+    every_write_fails::<Full>();
+}
+
+/// The writer returns an error that has a destructor with other code than one that has none.
+#[test]
+fn buffer_that_fails_with_an_owned_error() {
+    every_write_fails::<String>();
+}
+
+fn every_write_fails<E: Fail>() {
+    let compact = write_limited::<_, E>(usize::MAX, |buf| JsonWriter::new(buf)).unwrap();
     let value: serde_json::Value = serde_json::from_slice(&compact).unwrap();
     assert_eq!(compact, serde_json::to_vec(&value).unwrap());
     // deep enough that a line's indentation is longer than one write of it
-    let pretty = write_limited(usize::MAX, |buf| JsonWriter::pretty(buf, 12)).unwrap();
+    let pretty = write_limited::<_, E>(usize::MAX, |buf| JsonWriter::pretty(buf, 12)).unwrap();
     assert_eq!(serde_json::from_slice::<serde_json::Value>(&pretty).unwrap(), value);
 
     // every write that needs room fails at some limit, and none of them panics
     let mut failed = 0;
     for limit in 0..compact.len() + 200 {
-        if let Some(json) = write_limited(limit, |buf| JsonWriter::new(buf)) {
+        if let Some(json) = write_limited::<_, E>(limit, |buf| JsonWriter::new(buf)) {
             assert_eq!(json, compact, "limit {limit}");
         } else {
             assert!(limit < 6 + compact.len() + 64, "limit {limit}");
@@ -1071,7 +1101,7 @@ fn buffer_that_fails() {
     assert!(failed > compact.len());
     let mut failed = 0;
     for limit in 0..pretty.len() + 200 {
-        match write_limited(limit, |buf| JsonWriter::pretty(buf, 12)) {
+        match write_limited::<_, E>(limit, |buf| JsonWriter::pretty(buf, 12)) {
             Some(json) => assert_eq!(json, pretty, "limit {limit}"),
             None => failed += 1,
         }

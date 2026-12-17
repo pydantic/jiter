@@ -410,12 +410,16 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
     #[inline(always)]
     fn newline(&mut self) -> Result<(), B::Error> {
         let len = self.format.trailing();
-        if len <= NEWLINE.len() {
-            self.put(NEWLINE, len)
+        let pos = self.pos;
+        // one write of the longest line that has one, of which `len` bytes are kept
+        if let Some(dst) = chunk(self.buf, pos).filter(|_| len <= NEWLINE.len()) {
+            *dst = NEWLINE;
         } else {
-            self.pos = newline_deep(self.buf, self.pos, len)?;
-            Ok(())
+            newline_slow(self.buf, pos, len)?;
         }
+        // mutants-timeout: `+ with *` the position is wrong, tests fail and one hangs
+        self.pos = pos + len;
+        Ok(())
     }
 
     /// Write `bytes` and move on by `advance`, which is at most `N`: the rest of `bytes` is
@@ -423,21 +427,54 @@ impl<'a, F: JsonFormat, B: JsonBuffer> JsonWriter<'a, F, B> {
     ///
     /// `N` is 1, 2, 8 or 16 at every call, so the write is a store of that size and not a call to
     /// `memcpy`.
+    ///
+    /// What is done when there is no room is chosen for the code that the compiler makes of the
+    /// writes that have it. The serializer's writers are local variables, and for those the
+    /// buffer's pointer and length stay in registers from one write to the next only if the call
+    /// that makes the buffer longer is followed by the test for room and nothing else.
     #[inline(always)]
     fn put<const N: usize>(&mut self, bytes: [u8; N], advance: usize) -> Result<(), B::Error> {
         debug_assert!(advance <= N);
         let pos = self.pos;
-        loop {
-            // a `&mut [u8; N]`, found without the sum `pos + N` that a range would check for overflow
-            if let Some(dst) = self.buf.get_mut(pos..).and_then(|spare| spare.first_chunk_mut::<N>()) {
+        if F::PRETTY {
+            // the line break after each value is written with a call that a test for an error
+            // follows, so the same here costs nothing more, and is less code where it is inlined
+            if let Some(dst) = chunk(self.buf, pos) {
                 *dst = bytes;
-                // mutants-timeout: `+ with *` the position stays at zero, tests fail and one hangs
-                self.pos = pos + advance;
-                return Ok(());
+            } else {
+                put_slow(self.buf, pos, &bytes)?;
             }
-            // mutants-equivalent: `+ with *` `grow` at least doubles the buffer, and the loop retries
-            grow(self.buf, pos + N)?;
+            // mutants-timeout: `+ with *` the position stays at zero, tests fail and one hangs
+            self.pos = pos + advance;
+        } else if const { std::mem::needs_drop::<B::Error>() } {
+            // an error with a destructor would be kept in memory by the loop below
+            loop {
+                if let Some(dst) = chunk(self.buf, pos) {
+                    *dst = bytes;
+                    // mutants-timeout: `+ with *` the position stays at zero, tests fail and one hangs
+                    self.pos = pos + advance;
+                    break;
+                }
+                grow(self.buf, pos + N)?;
+            }
+        } else {
+            // an error is returned on the next turn of the loop, when there is still no room
+            let mut failed = None;
+            loop {
+                if let Some(dst) = chunk(self.buf, pos) {
+                    *dst = bytes;
+                    // mutants-timeout: `+ with *` the position stays at zero, tests fail and one hangs
+                    self.pos = pos + advance;
+                    break;
+                }
+                if let Some(error) = failed {
+                    return Err(error);
+                }
+                // mutants-timeout: `+ with -` the buffer is not made long enough, and the loop retries
+                failed = grow(self.buf, pos + N).err();
+            }
         }
+        Ok(())
     }
 
     /// The next `len` bytes to be written, which the caller has to fill and then move `pos` past.
@@ -793,22 +830,36 @@ fn short_decimal(value: f64) -> Option<u64> {
 /// A line break and the indentation after it, as much of that as one write holds.
 const NEWLINE: [u8; 32] = *b"\n                               ";
 
-/// Write a line break and indentation to `buf` at `pos`, `len` bytes in all.
-///
-/// Returns the position after them.
+/// Write a line break and indentation to `buf` at `pos`, `len` bytes in all, where there is not
+/// the room for [`NEWLINE`] or they are longer than it.
 #[cold]
 #[inline(never)]
-fn newline_deep<B: JsonBuffer>(buf: &mut B, pos: usize, len: usize) -> Result<usize, B::Error> {
-    // mutants-timeout: `+ with *` the position is wrong, tests fail and one hangs
+fn newline_slow<B: JsonBuffer>(buf: &mut B, pos: usize, len: usize) -> Result<(), B::Error> {
     let end = pos + len;
-    // mutants-equivalent: `> with >=` grows a byte before it has to
-    // mutants-timeout: `> with <` the buffer doubles for every line
     if end > buf.len() {
         grow(buf, end)?;
     }
     buf[pos] = b'\n';
     buf[pos + 1..end].fill(b' ');
-    Ok(end)
+    Ok(())
+}
+
+/// Write `bytes` to `buf` at `pos`, where there is not the room for them.
+#[cold]
+#[inline(never)]
+fn put_slow<B: JsonBuffer>(buf: &mut B, pos: usize, bytes: &[u8]) -> Result<(), B::Error> {
+    let end = pos + bytes.len();
+    grow(buf, end)?;
+    buf[pos..end].copy_from_slice(bytes);
+    Ok(())
+}
+
+/// The `N` bytes of `buf` at `pos`, if it is that long.
+#[inline(always)]
+fn chunk<B: JsonBuffer, const N: usize>(buf: &mut B, pos: usize) -> Option<&mut [u8; N]> {
+    // mutants-timeout: `with None` `put` never finds room
+    // found without the sum `pos + N`, which a range would check for overflow
+    buf.get_mut(pos..).and_then(|spare| spare.first_chunk_mut())
 }
 
 /// Make `buf` at least `len` long.
