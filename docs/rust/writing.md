@@ -183,6 +183,86 @@ The two kinds of writer are different types: `JsonWriter<'a>` is the compact one
 `JsonWriter<'a, PrettyFormat>`.
 A function which takes either is generic over [`JsonFormat`](api/writer.md#jsonformat).
 
+## Another layout
+
+[`CustomFormat`](api/writer.md#customformat) is for JSON that has to match what another library writes.
+It starts as compact JSON, and each of its methods changes one thing:
+
+- `separators(item, key)` sets what goes between two items and between a key and its value.
+- `indent(indent)` puts each item on a line of its own, after `indent` repeated once for each level of nesting.
+  It can be any string, a tab for example.
+- `ensure_ascii(true)` writes each character of a string that is not ASCII as a `\uXXXX` escape, or as a pair of them
+  for a character outside the basic multilingual plane.
+- `escape_delete(true)` also writes U+007F as `\u007f` when `ensure_ascii` is on.
+
+A writer is made from one with `JsonWriter::with_format`.
+This is what Python's `json.dumps` writes by default:
+
+```rust
+use jiter::{CustomFormat, JsonWriter};
+
+let format = CustomFormat::new().separators(", ", ": ").ensure_ascii(true).escape_delete(true);
+
+let mut json = Vec::new();
+let mut writer = JsonWriter::with_format(&mut json, format);
+writer.start_object().unwrap();
+writer.write_key("name").unwrap();
+writer.write_str("Zoë").unwrap();
+writer.write_key("ids").unwrap();
+writer.start_array().unwrap();
+writer.write_u64(1).unwrap();
+writer.write_u64(2).unwrap();
+writer.end_array().unwrap();
+writer.end_object().unwrap();
+writer.finish();
+
+assert_eq!(json, br#"{"name": "Zo\u00eb", "ids": [1, 2]}"#);
+```
+
+The separators are written as they are given, and the writer does not check that they leave the output valid JSON.
+Numbers are written as every writer writes them, so a float that has to look as another library prints it goes
+through `write_raw`.
+
+A writer with a `CustomFormat` is slower than one made with `JsonWriter::new` or `JsonWriter::pretty`.
+Use those where they give the output you want.
+
+## Nested writers
+
+Code that writes the items of an array or object in a loop is quicker with a writer of its own for the loop.
+A writer held in a local variable keeps its position in a register, where one behind a `&mut` reads and stores it
+for every value.
+
+`nested` gives a writer which carries on from where another is.
+When the loop is done, its `position` goes back to the first writer with `resume`.
+[`JsonValue::to_json`](json-value.md#writing-a-value-back) and the serde serializer are written this way.
+
+```rust
+use jiter::JsonWriter;
+
+fn write_all(writer: &mut JsonWriter, values: &[u64]) -> Result<(), std::collections::TryReserveError> {
+    let mut nested = writer.nested();
+    nested.start_array()?;
+    for value in values {
+        nested.write_u64(*value)?;
+    }
+    nested.end_array_of(values.is_empty())?;
+    let position = nested.position();
+    writer.resume(position);
+    Ok(())
+}
+
+let mut json = Vec::new();
+let mut writer = JsonWriter::new(&mut json);
+write_all(&mut writer, &[1, 2, 3]).unwrap();
+writer.finish();
+
+assert_eq!(json, b"[1,2,3]");
+```
+
+The nested writer has to end every array and object it starts, and is not finished.
+If its position is not given back, what it wrote is overwritten by the next value.
+`split` is `nested` with a reference to store the position through, for a nested writer kept in a struct.
+
 ## Buffers
 
 A writer keeps a few bytes of the `Vec` ahead of the JSON it has written, and `finish` cuts the `Vec` back to the

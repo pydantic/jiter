@@ -30,7 +30,7 @@ title = "JsonWriter"
 intro = """
 Writes JSON one value at a time. See [the guide to writing JSON](../writing.md) for how to use it.
 """
-items = ["JsonWriter", "JsonFormat", "CompactFormat", "PrettyFormat", "JsonBuffer"]
+items = ["JsonWriter", "JsonFormat", "CompactFormat", "PrettyFormat", "CustomFormat", "JsonBuffer"]
 
 [[page]]
 file = "serde"

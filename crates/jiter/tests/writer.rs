@@ -2,7 +2,7 @@
 use std::collections::TryReserveError;
 use std::convert::Infallible;
 
-use jiter::{JsonValue, JsonWriter, PrettyFormat};
+use jiter::{CustomFormat, JsonValue, JsonWriter, PrettyFormat};
 
 /// What a closure given to [`write`] returns: nothing, or the result of the one value it wrote.
 trait Written {
@@ -1019,6 +1019,7 @@ fn write_everything<F: jiter::JsonFormat, E: Fail>(w: &mut JsonWriter<F, Limited
     w.write_str("a \"quoted\" line\n")?;
     w.write_str(&"long ".repeat(40))?;
     w.write_str(&"long\twith escapes ".repeat(20))?;
+    w.write_str("é and 😀 and \x7f")?;
     w.end_array()?;
     w.write_key("raw")?;
     w.write_raw("[1,2]")?;
@@ -1113,4 +1114,311 @@ fn every_write_fails<E: Fail>() {
         }
         assert!(failed > pretty.len());
     }
+}
+
+/// What a [`CustomFormat`] is meant to write for `value`, worked out the slow way.
+fn custom_reference(value: &JsonValue, format: &Layout, depth: usize, out: &mut String) {
+    let line = |out: &mut String, depth: usize| {
+        if let Some(indent) = format.indent {
+            out.push('\n');
+            out.push_str(&indent.repeat(depth));
+        }
+    };
+    match value {
+        JsonValue::Array(array) if !array.is_empty() => {
+            out.push('[');
+            for (index, item) in array.iter().enumerate() {
+                if index > 0 {
+                    out.push_str(format.item);
+                }
+                line(out, depth + 1);
+                custom_reference(item, format, depth + 1, out);
+            }
+            line(out, depth);
+            out.push(']');
+        }
+        JsonValue::Object(object) if !object.is_empty() => {
+            out.push('{');
+            for (index, (key, item)) in object.iter().enumerate() {
+                if index > 0 {
+                    out.push_str(format.item);
+                }
+                line(out, depth + 1);
+                string_reference(key, format, out);
+                out.push_str(format.key);
+                custom_reference(item, format, depth + 1, out);
+            }
+            line(out, depth);
+            out.push('}');
+        }
+        JsonValue::Str(s) => string_reference(s, format, out),
+        scalar => out.push_str(std::str::from_utf8(&scalar.to_json()).unwrap()),
+    }
+}
+
+fn string_reference(s: &str, format: &Layout, out: &mut String) {
+    use std::fmt::Write;
+
+    if !format.ascii {
+        out.push_str(std::str::from_utf8(&JsonValue::Str(s.into()).to_json()).unwrap());
+        return;
+    }
+    out.push('"');
+    for c in s.chars() {
+        if c.is_ascii() && !(c == '\x7f' && format.escape_delete) {
+            let quoted = JsonValue::Str(c.to_string().into()).to_json();
+            out.push_str(std::str::from_utf8(&quoted[1..quoted.len() - 1]).unwrap());
+        } else {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                write!(out, "\\u{unit:04x}").unwrap();
+            }
+        }
+    }
+    out.push('"');
+}
+
+/// The settings of a [`CustomFormat`], which keeps them to itself.
+#[derive(Debug, Clone, Copy)]
+struct Layout {
+    item: &'static str,
+    key: &'static str,
+    indent: Option<&'static str>,
+    ascii: bool,
+    escape_delete: bool,
+}
+
+impl Layout {
+    fn format(&self) -> CustomFormat<'static> {
+        let format = CustomFormat::new()
+            .separators(self.item, self.key)
+            .ensure_ascii(self.ascii)
+            .escape_delete(self.escape_delete);
+        match self.indent {
+            Some(indent) => format.indent(indent),
+            None => format,
+        }
+    }
+
+    fn write(&self, value: &JsonValue) -> String {
+        let mut json = b"prefix".to_vec();
+        let mut writer = JsonWriter::with_format(&mut json, self.format());
+        value.write_json(&mut writer).unwrap();
+        writer.finish();
+        String::from_utf8(json.split_off(6)).unwrap()
+    }
+}
+
+const LAYOUTS: [Layout; 9] = [
+    Layout {
+        item: ",",
+        key: ":",
+        indent: None,
+        ascii: false,
+        escape_delete: false,
+    },
+    Layout {
+        item: ", ",
+        key: ": ",
+        indent: None,
+        ascii: true,
+        escape_delete: true,
+    },
+    Layout {
+        item: ",",
+        key: ": ",
+        indent: Some("  "),
+        ascii: false,
+        escape_delete: false,
+    },
+    Layout {
+        item: ",",
+        key: ": ",
+        indent: Some("\t"),
+        ascii: true,
+        escape_delete: false,
+    },
+    Layout {
+        item: ";",
+        key: "=",
+        indent: Some(""),
+        ascii: false,
+        escape_delete: true,
+    },
+    Layout {
+        item: "",
+        key: "",
+        indent: None,
+        ascii: true,
+        escape_delete: true,
+    },
+    Layout {
+        item: "",
+        key: " => ",
+        indent: Some("-->"),
+        ascii: false,
+        escape_delete: false,
+    },
+    Layout {
+        item: " ,é, ",
+        key: "",
+        indent: None,
+        ascii: true,
+        escape_delete: false,
+    },
+    Layout {
+        item: ",",
+        key: ":",
+        indent: Some(LONG_INDENT),
+        ascii: false,
+        escape_delete: false,
+    },
+];
+
+/// Longer than one write of indentation holds.
+const LONG_INDENT: &str = "                                                 ";
+
+#[test]
+fn custom_format_documents() {
+    let mut values = vec![
+        JsonValue::parse(b"1", false).unwrap(),
+        JsonValue::parse(b"[]", false).unwrap(),
+        JsonValue::parse(b"{}", false).unwrap(),
+        JsonValue::parse(br#"[[],{},[[]],{"a":{}},[{}],"[","{",[["["]]]"#, false).unwrap(),
+        JsonValue::parse(
+            "[\"\", \"\x7f\", \"é\", \"a\\u0000\\n\\\"\\\\ 😀 \u{ffff}\u{10000}\u{10ffff}z\"]".as_bytes(),
+            false,
+        )
+        .unwrap(),
+    ];
+    for name in [
+        "pass1",
+        "pass2",
+        "medium_response",
+        "sentence",
+        "unicode",
+        "string_array",
+    ] {
+        let json = std::fs::read(format!("./benches/{name}.json")).unwrap();
+        values.push(JsonValue::parse(&json, false).unwrap().into_static());
+    }
+    for value in &values {
+        for layout in &LAYOUTS {
+            let mut expected = String::new();
+            custom_reference(value, layout, 0, &mut expected);
+            assert_eq!(layout.write(value), expected, "{layout:?}");
+        }
+        // the layouts that the other formats have
+        assert_eq!(LAYOUTS[0].write(value).as_bytes(), value.to_json());
+        assert_eq!(LAYOUTS[2].write(value).as_bytes(), value.to_json_pretty(2));
+    }
+}
+
+/// What Python's `json.dumps` writes for the same values and arguments.
+#[test]
+fn custom_format_like_python() {
+    let value = JsonValue::parse(br#"[1,{"a":[],"b":{}}]"#, false).unwrap();
+    let layout = Layout {
+        item: ";",
+        key: "=",
+        indent: Some("\t"),
+        ascii: true,
+        escape_delete: true,
+    };
+    assert_eq!(
+        layout.write(&value),
+        "[\n\t1;\n\t{\n\t\t\"a\"=[];\n\t\t\"b\"={}\n\t}\n]"
+    );
+
+    let value = JsonValue::parse(br#"{"a":[1,2]}"#, false).unwrap();
+    let python = Layout {
+        item: ", ",
+        key: ": ",
+        indent: None,
+        ascii: true,
+        escape_delete: true,
+    };
+    assert_eq!(python.write(&value), r#"{"a": [1, 2]}"#);
+
+    let value = JsonValue::Str("a\x7fb\u{e9}\u{1f600}\x1f\n".into());
+    assert_eq!(python.write(&value), r#""a\u007fb\u00e9\ud83d\ude00\u001f\n""#);
+    let pydantic = Layout {
+        escape_delete: false,
+        ..python
+    };
+    assert_eq!(pydantic.write(&value), "\"a\x7fb\\u00e9\\ud83d\\ude00\\u001f\\n\"");
+}
+
+#[test]
+fn custom_format_keys_and_scalars() {
+    let format = CustomFormat::new().separators(", ", ": ").indent(" ");
+    let mut json = Vec::new();
+    let mut writer = JsonWriter::with_format(&mut json, format);
+    writer.start_object().unwrap();
+    writer.write_key_u64(1).unwrap();
+    writer.write_null().unwrap();
+    writer.write_key_i64(-2).unwrap();
+    writer.write_bool(true).unwrap();
+    writer.write_key_f64(2.5).unwrap();
+    writer.write_f64(0.5).unwrap();
+    writer.write_key("raw").unwrap();
+    writer.write_raw("[1,2]").unwrap();
+    writer.write_key("nested").unwrap();
+    writer.start_array().unwrap();
+    let mut nested = writer.nested();
+    nested.write_raw_ascii(b"1").unwrap();
+    nested.start_array().unwrap();
+    nested.end_array_of(true).unwrap();
+    let position = nested.position();
+    writer.resume(position);
+    writer.end_array_of(false).unwrap();
+    writer.end_object().unwrap();
+    writer.finish();
+    assert_eq!(
+        String::from_utf8(json).unwrap(),
+        "{\n \"1\": null, \n \"-2\": true, \n \"2.5\": 0.5, \n \"raw\": [1,2], \n \"nested\": [\n  1, \n  []\n ]\n}"
+    );
+
+    // nothing written, and a format which writes nothing after a value
+    for format in [CustomFormat::default(), CustomFormat::new().separators("", "")] {
+        let mut json = b"prefix".to_vec();
+        JsonWriter::with_format(&mut json, format).finish();
+        assert_eq!(json, b"prefix");
+        let mut writer = JsonWriter::with_format(&mut json, format);
+        writer.write_u64(7).unwrap();
+        writer.finish();
+        assert_eq!(json, b"prefix7");
+    }
+}
+
+#[test]
+fn custom_format_buffer_that_fails() {
+    let format = CustomFormat::new()
+        .separators(" , ", " : ")
+        .indent("\t\t")
+        .ensure_ascii(true)
+        .escape_delete(true);
+    let whole = write_limited(usize::MAX, |buf| JsonWriter::with_format(buf, format)).unwrap();
+    serde_json::from_slice::<serde_json::Value>(&whole).unwrap();
+    let mut failed = 0;
+    for limit in 0..whole.len() + 200 {
+        match write_limited(limit, |buf| JsonWriter::with_format(buf, format)) {
+            Some(json) => assert_eq!(json, whole, "limit {limit}"),
+            None => failed += 1,
+        }
+    }
+    assert!(failed > whole.len());
+}
+
+#[test]
+fn split_writer() {
+    let mut json = Vec::new();
+    let mut writer = JsonWriter::new(&mut json);
+    writer.start_array().unwrap();
+    let (mut nested, position) = writer.split();
+    nested.write_str("a").unwrap();
+    nested.write_str("b").unwrap();
+    *position = nested.position();
+    writer.end_array().unwrap();
+    writer.finish();
+    assert_eq!(json, br#"["a","b"]"#);
 }
