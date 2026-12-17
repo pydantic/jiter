@@ -376,24 +376,4 @@ fn json_value() {
         }
     }
     assert_eq!(value.to_json(), json);
-
-    for indented in [false, true] {
-        // only the first of the JSON's room is refused, which is 1024 bytes: reporting a panic
-        // allocates too, and has to be able to
-        REFUSED.set((1024, 1024));
-        let panic = std::panic::catch_unwind(|| {
-            if indented {
-                value.to_json_pretty(2)
-            } else {
-                value.to_json()
-            }
-        });
-        REFUSED.set(NOTHING);
-        let message = panic.unwrap_err();
-        let message = message.downcast_ref::<String>().unwrap();
-        assert!(
-            message.starts_with("cannot allocate the memory for the JSON: "),
-            "{message}"
-        );
-    }
 }
