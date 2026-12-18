@@ -21,14 +21,7 @@ It is among the fastest JSON libraries in both [Python](performance/index.md#pyt
 More importantly, it's heavily tested, fuzzed, audited and battle-tested, and we believe it's safe to use in
 production with untrusted inputs.
 
-Jiter is used extensively in the Python and Rust ecosystems:
-
-- It parses JSON in [Pydantic Validation](https://pydantic.dev/docs/validation/latest/get-started/).
-- The Python package is downloaded over 100 million times a week, according to
-  [pypistats](https://pypistats.org/packages/jiter) in December 2026.
-- The Rust crate is used in [Monty](https://pydantic.dev/docs/monty/get-started/).
-- The Rust crate is used in [datafusion-functions-json](https://github.com/datafusion-contrib/datafusion-functions-json),
-  and through it in the query engine of [Pydantic Logfire](https://pydantic.dev/logfire).
+Jiter is [extensively used](#projects-using-jiter) in both the Python and Rust ecosystems.
 
 ## Python
 
@@ -125,9 +118,33 @@ The Rust benchmarks compare jiter with `serde_json`, and run on every commit wit
 
 ## Correctness
 
-Every change is tested against [json-cases](https://github.com/samuelcolvin/json-cases), about 3,400 documents which
-jiter has to accept or reject as `serde_json` does, apart from a list of known differences such as the limits on the
-size of a number and on nesting.
-Three fuzzers compare the parser, the skipping code and the serializer with `serde_json` in CI, and
-[mutation testing](https://mutants.rs) of the lines each pull request changes checks that the tests notice them
-being changed.
+[Correctness](correctness.md) describes how jiter is tested and checked for security issues: unit tests, fuzzing,
+Miri, mutation testing, and the json-cases and known-vulnerabilities corpora.
+
+## Projects using jiter
+
+The Python package is downloaded over 100 million times a week, according to
+[pypistats](https://pypistats.org/packages/jiter) in December 2026.
+
+Through the Python package:
+
+- The [OpenAI Python SDK](https://github.com/openai/openai-python) and the
+  [Anthropic Python SDK](https://github.com/anthropics/anthropic-sdk-python) parse the partial JSON of streamed tool
+  calls and structured output.
+- [Instructor](https://github.com/567-labs/instructor) and [Mirascope](https://github.com/Mirascope/mirascope) use
+  partial mode to stream structured output from LLMs.
+- The [Braintrust SDK](https://github.com/braintrustdata/braintrust-sdk-python) uses jiter when it is installed.
+
+Through the Rust crate:
+
+- [Pydantic Validation](https://pydantic.dev/docs/validation/latest/get-started/) parses JSON with it, in
+  `model_validate_json` and `pydantic_core.from_json`.
+- [Monty](https://pydantic.dev/docs/monty/get-started/), Pydantic's Python interpreter written in Rust.
+- [datafusion-functions-json](https://github.com/datafusion-contrib/datafusion-functions-json), JSON functions for
+  Apache DataFusion, and through it the query engine of [Pydantic Logfire](https://pydantic.dev/logfire).
+- [Langfuse](https://github.com/langfuse/langfuse), in its native module for processing OpenTelemetry data.
+- [Sail](https://github.com/lakehq/sail), a Spark-compatible engine, in its SQL JSON functions.
+- [Spice.ai](https://github.com/spiceai/spiceai).
+- [primp](https://github.com/deedy5/primp), a Python HTTP client, for `response.json()`.
+- [protobuf-py](https://github.com/bufbuild/protobuf-py), Buf's Protocol Buffers library for Python, to parse the
+  JSON form of messages.

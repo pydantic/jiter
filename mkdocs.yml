@@ -25,6 +25,7 @@ edit_uri: ''
 nav:
   - Introduction: 'index.md'
   - Performance: 'performance/index.md'
+  - Correctness: 'correctness.md'
   - Python:
       - Overview: 'python/index.md'
       - Parsing JSON: 'python/parsing.md'
