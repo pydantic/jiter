@@ -2461,8 +2461,8 @@ fn whitespace_runs_between_tokens() {
 #[test]
 fn whitespace_runs_before_an_error() {
     for count in 0..=40 {
-        for space in [" ", "\n"] {
-            let pad = space.repeat(count);
+        for unit in [" ", "\n", "\t", "\r", "\n ", " \n", "\r\n\t ", "  \n"] {
+            let pad = unit.repeat(count);
             for (rest, error_type) in [
                 ("", JsonErrorType::EofWhileParsingList),
                 ("\x01", JsonErrorType::ExpectedSomeValue),
