@@ -605,6 +605,7 @@ struct JiterMapAccess<'a, 'de> {
 
 impl<'de> JiterMapAccess<'_, 'de> {
     /// The next key, with its colon consumed, or `None` (consuming `}`) at the end.
+    #[inline(always)]
     fn step(&mut self) -> Result<Option<StringOutput<'_, 'de>>, Error> {
         if std::mem::take(&mut self.pending_value) {
             <de::IgnoredAny as de::Deserialize>::deserialize(&mut *self.de)?;
