@@ -35,9 +35,9 @@ The label after a `serde_json` bar is its time and that time divided by jiter's.
 
 The figures were measured in December 2026 on an idle Apple M3 Max.
 The Rust figures are for jiter 0.19.0 built with Rust 1.100.
-The Python figures are for jiter 0.20.1 built locally with profile-guided optimization, trained on the test suite,
-the benchmarks, the json-cases corpus and every type `to_json` writes, on CPython 3.15.2 with the GIL, not the
-free-threaded build.
+The Python figures are for jiter 0.20.1 built locally with profile-guided optimization against PyO3's `main` branch,
+trained on the test suite, the benchmarks, the json-cases corpus and every type `to_json` writes, on CPython 3.15.2
+with the GIL, not the free-threaded build.
 The 0.20.1 wheels on PyPI were built with a training that covers less of that.
 Times depend on the machine, so compare the columns of a row with each other and not with times measured elsewhere.
 
@@ -57,9 +57,9 @@ not ASCII, `citm_catalog` is mostly integers and object keys, and `canada` is ne
 | citm_catalog                   |        1.39ms |      3.37ms |   2.4x |        143.3µs |      335.6µs |   2.3x |
 | canada                         |        3.82ms |     13.86ms |   3.6x |         1.29ms |       1.49ms |   1.2x |
 | **Python, against `json`**     |               |             |        |                |              |        |
-| twitter                        |       731.3µs |      2.40ms |   3.3x |        195.7µs |      896.6µs |   4.6x |
-| citm_catalog                   |        1.74ms |      4.89ms |   2.8x |        446.3µs |       1.90ms |   4.3x |
-| canada                         |        4.08ms |     18.13ms |   4.4x |         1.70ms |      31.92ms |  18.8x |
+| twitter                        |       717.5µs |      2.37ms |   3.3x |        191.6µs |      884.4µs |   4.6x |
+| citm_catalog                   |        1.72ms |      4.89ms |   2.8x |        463.8µs |       1.91ms |   4.1x |
+| canada                         |        4.04ms |     17.96ms |   4.4x |         1.72ms |      31.56ms |  18.3x |
 
 What each column runs:
 
@@ -75,9 +75,9 @@ Reading, with jiter in each of its cache modes, where the last column is `json` 
 
 | document     | `cache_mode='all'` | `cache_mode='keys'` | `cache_mode='none'` |  `json` | `json`/`jiter` |
 | ------------ | -----------------: | ------------------: | ------------------: | ------: | -------------: |
-| twitter      |            731.3µs |             756.9µs |             971.0µs |  2.40ms |           3.3x |
-| citm_catalog |             1.74ms |              1.74ms |              2.06ms |  4.89ms |           2.8x |
-| canada       |             4.13ms |              4.08ms |              4.10ms | 18.13ms |           4.4x |
+| twitter      |            717.5µs |             752.5µs |             952.6µs |  2.37ms |           3.3x |
+| citm_catalog |             1.72ms |              1.74ms |              2.06ms |  4.89ms |           2.8x |
+| canada       |             4.11ms |              4.10ms |              4.04ms | 17.96ms |           4.4x |
 
 `'all'` is the default, and `True` and `False` are other names for `'all'` and `'none'`.
 
@@ -85,9 +85,9 @@ Writing:
 
 | document     | `jiter` |  `json` | `json`, compact | `json`/`jiter` |
 | ------------ | ------: | ------: | --------------: | -------------: |
-| twitter      | 195.7µs | 896.6µs |          1.33ms |           4.6x |
-| citm_catalog | 446.3µs |  1.90ms |          2.27ms |           4.3x |
-| canada       |  1.70ms | 31.92ms |         31.91ms |          18.8x |
+| twitter      | 191.6µs | 884.4µs |          1.33ms |           4.6x |
+| citm_catalog | 463.8µs |  1.91ms |          2.25ms |           4.1x |
+| canada       |  1.72ms | 31.56ms |         31.39ms |          18.3x |
 
 `json.dumps(value)` returns a `str`, with a space after each `,` and `:` and with non-ASCII characters escaped.
 The compact column is `json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode()`, which gives the same
