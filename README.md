@@ -1,12 +1,16 @@
 # jiter
 
-[![CI](https://github.com/pydantic/jiter/actions/workflows/ci.yml/badge.svg?event=push)](https://github.com/pydantic/jiter/actions/workflows/ci.yml?query=branch%3Amain)
-[![Crates.io](https://img.shields.io/crates/v/jiter?color=green)](https://crates.io/crates/jiter)
-[![CodSpeed Badge](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json)](https://codspeed.io/pydantic/jiter)
+[![CI](https://github.com/pydantic/jiter/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/pydantic/jiter/actions/workflows/ci.yml?query=branch%3Amain)
+[![crates.io](https://img.shields.io/crates/v/jiter.svg)](https://crates.io/crates/jiter)
+[![PyPI](https://img.shields.io/pypi/v/jiter.svg)](https://pypi.org/project/jiter/)
+[![Python versions](https://img.shields.io/pypi/pyversions/jiter.svg)](https://pypi.org/project/jiter/)
+[![license](https://img.shields.io/github/license/pydantic/jiter.svg)](https://github.com/pydantic/jiter/blob/main/LICENSE)
+[![CodSpeed](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json)](https://codspeed.io/pydantic/jiter)
 
 Fast iterable JSON parser.
 
-Documentation is available at [docs.rs/jiter](https://docs.rs/jiter).
+Documentation is available at [pydantic.dev/docs/jiter](https://pydantic.dev/docs/jiter/), with the API reference
+also at [docs.rs/jiter](https://docs.rs/jiter).
 
 jiter has three interfaces:
 
@@ -38,16 +42,33 @@ returns:
 
 ```text
 Object(
-    {
-        "name": Str("John Doe"),
-        "age": Int(43),
-        "phones": Array(
-            [
-                Str("+44 1234567"),
-                Str("+44 2345678"),
-            ],
+    [
+        (
+            "name",
+            Str(
+                "John Doe",
+            ),
         ),
-    },
+        (
+            "age",
+            Int(
+                43,
+            ),
+        ),
+        (
+            "phones",
+            Array(
+                [
+                    Str(
+                        "+44 1234567",
+                    ),
+                    Str(
+                        "+44 2345678",
+                    ),
+                ],
+            ),
+        ),
+    ],
 )
 ```
 
@@ -96,12 +117,12 @@ use jiter::JsonWriter;
 
 let mut json = Vec::new();
 let mut writer = JsonWriter::new(&mut json);
-writer.start_object();
-writer.write_key("name");
-writer.write_str("John Doe");
-writer.write_key("age");
-writer.write_u64(43);
-writer.end_object();
+writer.start_object().unwrap();
+writer.write_key("name").unwrap();
+writer.write_str("John Doe").unwrap();
+writer.write_key("age").unwrap();
+writer.write_u64(43).unwrap();
+writer.end_object().unwrap();
 writer.finish();
 assert_eq!(json, br#"{"name":"John Doe","age":43}"#);
 ```
@@ -128,48 +149,38 @@ assert_eq!(json, expected);
 
 _There are lies, damned lies and benchmarks._
 
-In particular, serde-json benchmarks use `serde_json::Value` which is significantly slower than deserializing
-to a string.
+Reading and writing the three documents of
+[nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark), with jiter and with `serde_json` in Rust,
+and with jiter and the standard library's `json` module in Python:
 
-For more details, see [the benchmarks](https://github.com/pydantic/jiter/tree/main/crates/jiter/benches).
+| document                       | read: `jiter` | read: other | faster | write: `jiter` | write: other | faster |
+| ------------------------------ | ------------: | ----------: | -----: | -------------: | -----------: | -----: |
+| **Rust, against `serde_json`** |               |             |        |                |              |        |
+| twitter                        |       422.5µs |      1.43ms |   3.4x |         82.8µs |      260.8µs |   3.1x |
+| citm_catalog                   |        1.39ms |      3.37ms |   2.4x |        143.3µs |      335.6µs |   2.3x |
+| canada                         |        3.82ms |     13.86ms |   3.6x |         1.29ms |       1.49ms |   1.2x |
+| **Python, against `json`**     |               |             |        |                |              |        |
+| twitter                        |       731.3µs |      2.40ms |   3.3x |        195.7µs |      896.6µs |   4.6x |
+| citm_catalog                   |        1.74ms |      4.89ms |   2.8x |        446.3µs |       1.90ms |   4.3x |
+| canada                         |        4.08ms |     18.13ms |   4.4x |         1.70ms |      31.92ms |  18.8x |
 
-| benchmark               | `jiter` iter | `jiter` value | `serde` value | `serde`/`jiter` |
-| ----------------------- | -----------: | ------------: | ------------: | --------------: |
-| **strings**             |              |               |               |                 |
-| x100                    |          8ns |           9ns |          40ns |            4.4x |
-| sentence                |        232ns |         124ns |         293ns |            2.4x |
-| unicode                 |        268ns |         159ns |         308ns |            1.9x |
-| unicode_dense           |        152ns |         152ns |         177ns |            1.2x |
-| string_array            |        466ns |         751ns |         3.0µs |            4.0x |
-| pass2                   |        304ns |         785ns |         576ns |            0.7x |
-| json_cases_strings      |            - |       14.92ms |       58.85ms |            3.9x |
-| json_cases_escapes      |            - |        1.62ms |        2.44ms |            1.5x |
-| json_cases_non-ascii    |            - |       715.5µs |       995.3µs |            1.4x |
-| **numbers**             |              |               |               |                 |
-| short_numbers           |            - |        10.9µs |        37.6µs |            3.4x |
-| floats_array            |       15.2µs |        19.2µs |       117.2µs |            6.1x |
-| doubles_array           |       13.2µs |        17.6µs |       110.9µs |            6.3x |
-| short_floats            |        9.7µs |        12.6µs |        46.6µs |            3.7x |
-| long_significand_floats |       12.1µs |        13.9µs |        94.7µs |            6.8x |
-| bigints_array           |       12.2µs |        12.5µs |        69.3µs |            5.6x |
-| massive_ints_array      |       73.2µs |        77.9µs |       284.9µs |            3.7x |
-| big                     |       2.93ms |        3.96ms |       20.32ms |            5.1x |
-| json_cases_numbers      |            - |        7.81ms |       50.42ms |            6.5x |
-| json_cases_ints         |            - |        7.82ms |       50.27ms |            6.4x |
-| json_cases_floats       |            - |        3.04ms |       17.68ms |            5.8x |
-| **constants**           |              |               |               |                 |
-| true_array              |        194ns |         477ns |         1.1µs |            2.3x |
-| true_object             |        2.4µs |         1.4µs |         6.0µs |            4.2x |
-| json_cases_constants    |            - |        25.6µs |        66.3µs |            2.6x |
-| **documents**           |              |               |               |                 |
-| pass1                   |            - |         1.8µs |         5.3µs |            3.0x |
-| medium_response         |            - |         2.2µs |         6.8µs |            3.1x |
-| json_cases_all          |            - |       22.15ms |       90.38ms |            4.1x |
-| json_cases_arrays       |            - |       10.78ms |       45.96ms |            4.3x |
-| json_cases_objects      |            - |       12.98ms |       53.66ms |            4.1x |
-| json_cases_deep         |            - |        4.63ms |       12.83ms |            2.8x |
-| json_cases_whitespace   |            - |        6.24ms |       16.58ms |            2.7x |
-| json_cases_error        |            - |        2.38ms |       11.87ms |            5.0x |
+![Time to read and to write JSON in Python, with jiter, orjson, ujson and json](https://raw.githubusercontent.com/pydantic/jiter/main/docs/img/performance-python.svg)
+
+![Time to read and to write JSON in Rust, with jiter and serde_json](https://raw.githubusercontent.com/pydantic/jiter/main/docs/img/performance-rust.svg)
+
+- **Rust, read**: `JsonValue::parse` against `serde_json::from_slice` into a `serde_json::Value`, which is slower
+  than deserializing into a struct.
+- **Rust, write**: `jiter::serde::to_vec` against `serde_json::to_vec`, for the same structs.
+- **Python, read**: `jiter.from_json(data)`, with the fastest `cache_mode` for each document, against
+  `json.loads(data)`.
+- **Python, write**: `jiter.to_json(value)` against `json.dumps(value)`.
+
+Measured in December 2026 on an Apple M3 Max: jiter 0.19.0 with Rust 1.100, and jiter 0.20.1 built locally with
+profile-guided optimization on CPython 3.15.2 with the GIL, not the free-threaded build.
+The PGO training of that build is newer than the one the 0.20.1 wheels on PyPI were built with.
+[Performance](https://pydantic.dev/docs/jiter/performance/) in the documentation has the rest of the measurements
+and how to run them, and [the benchmarks](https://github.com/pydantic/jiter/tree/main/crates/jiter/benches)
+describes what each one does.
 
 ## Part of the Pydantic Stack
 

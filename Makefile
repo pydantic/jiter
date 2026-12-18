@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := all
-python_sources = crates/jiter/benches/prepare_documents.py crates/jiter/benches/generate_big.py crates/jiter/benches/criterion_table.py crates/jiter-python/bench.py crates/jiter-python/jiter.pyi crates/jiter-python/tests/test_jiter.py scripts
+python_sources = crates/jiter/benches/prepare_documents.py crates/jiter/benches/generate_big.py crates/jiter/benches/criterion_table.py crates/jiter-python/bench.py crates/jiter-python/pgo_corpus.py crates/jiter-python/pgo_types.py crates/jiter-python/jiter.pyi crates/jiter-python/tests scripts
 
 .PHONY: .uv
 .uv:
@@ -28,13 +28,17 @@ format-python: .uv
 	uv run --group linting ruff format $(python_sources)
 	uv run --group linting ruff check --fix --fix-only $(python_sources)
 
+# The API pages are left out: the Rust pages are generated, and mdformat would join up the lines of the
+# `::: jiter` block in the Python page
+md_args = --exclude '**/.*/**' --exclude '**/target/**' --exclude 'docs/rust/api/**' --exclude 'docs/python/api.md' README.md AGENTS.md crates docs
+
 .PHONY: format-md
 format-md: .uv
-	uv run --group linting mdformat --exclude '**/.*/**' --exclude '**/target/**' README.md AGENTS.md crates
+	uv run --group linting mdformat $(md_args)
 
 .PHONY: lint-md
 lint-md: .uv
-	uv run --group linting mdformat --check --exclude '**/.*/**' --exclude '**/target/**' README.md AGENTS.md crates
+	uv run --group linting mdformat --check $(md_args)
 
 .PHONY: test
 test:
@@ -56,6 +60,31 @@ python-dev:
 .PHONY: python-test
 python-test: python-dev
 	uv run pytest crates/jiter-python/tests
+
+.PHONY: test-docs
+test-docs: python-dev  ## run the examples in docs/, Python then Rust
+	uv run pytest crates/jiter-python/tests/test_docs.py
+	cargo test -p jiter --doc -F python,serde
+
+.PHONY: generate-api-docs
+generate-api-docs:  ## write what the API reference is built from: docs/rust/api/ and docs/_stubs/ (both gitignored)
+	@rustdoc-markdown --toolchain > /dev/null || (echo 'Please install rustdoc-markdown, see "Documentation" in AGENTS.md' && exit 1)
+	rustdoc-markdown
+	# griffe, which reads the docstrings for the Python page, finds a package but not a lone stub
+	mkdir -p docs/_stubs/jiter
+	cp crates/jiter-python/jiter.pyi docs/_stubs/jiter/__init__.pyi
+
+.PHONY: docs
+docs: generate-api-docs .uv  ## build the docs with mkdocs, to check them
+	uv run --group docs mkdocs build --strict
+
+.PHONY: docs-serve
+docs-serve: generate-api-docs .uv  ## serve the docs locally with mkdocs
+	uv run --group docs mkdocs serve
+
+.PHONY: docs-dev
+docs-dev: generate-api-docs  ## preview this checkout in a sibling pydantic/unified-docs checkout (../unified-docs)
+	pnpm --dir ../unified-docs docs:dev --library jiter --source $(CURDIR)
 
 .PHONY: python-dev-release
 python-dev-release:
@@ -104,6 +133,11 @@ mutants:  ## mutate the whole of the jiter crate, pass extra arguments as ARGS="
 
 .PHONY: mutants-diff
 mutants-diff:  ## mutate only the lines this branch changes against origin/main
+	scripts/mutants.py --diff $(ARGS)
+
+.PHONY: mutants-commits
+mutants-commits: export MUTANTS_COMMITS = $(or $(COMMITS),HEAD)
+mutants-commits:  ## mutate only the lines that commits change, as COMMITS=HEAD~3..HEAD, the last commit by default
 	scripts/mutants.py --diff $(ARGS)
 
 .PHONY: mutants-python

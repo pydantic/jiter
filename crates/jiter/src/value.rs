@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::TryReserveError;
 use std::sync::{Arc, OnceLock};
 
 #[cfg(feature = "num-bigint")]
@@ -10,7 +11,7 @@ use crate::errors::{DEFAULT_RECURSION_LIMIT, JsonError, json_error};
 use crate::number_decoder::{NumberAny, NumberInt, NumberRange};
 use crate::parse::{Parser, Peek};
 use crate::string_decoder::{StringDecoder, StringDecoderRange, StringOutput, Tape};
-use crate::writer::{JsonFormat, JsonWriter};
+use crate::writer::{JsonBuffer, JsonFormat, JsonWriter};
 
 /// Enum representing a JSON value.
 #[derive(Clone, Debug, PartialEq)]
@@ -124,10 +125,17 @@ impl<'j> JsonValue<'j> {
     /// Serialize the value as compact JSON.
     ///
     /// `NaN` and infinite floats are written as `null`.
+    ///
+    /// # Panics
+    ///
+    /// If the memory for the JSON cannot be allocated. [`write_json`](Self::write_json) returns
+    /// an error for that.
     pub fn to_json(&self) -> Vec<u8> {
-        let mut json = Vec::with_capacity(1024);
+        // the writer reserves the first of its room, so that failing to is a panic too
+        let mut json = Vec::new();
         let mut writer = JsonWriter::new(&mut json);
-        self.write_json(&mut writer);
+        self.write_json(&mut writer)
+            .unwrap_or_else(|error| allocation_failed(&error));
         writer.finish();
         json
     }
@@ -146,17 +154,27 @@ impl<'j> JsonValue<'j> {
     /// let json = String::from_utf8(value.to_json_pretty(2)).unwrap();
     /// assert_eq!(json, "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": {}\n}");
     /// ```
+    ///
+    /// # Panics
+    ///
+    /// If the memory for the JSON cannot be allocated, as [`to_json`](Self::to_json) does.
     pub fn to_json_pretty(&self, indent: usize) -> Vec<u8> {
-        let mut json = Vec::with_capacity(1024);
+        // the writer reserves the first of its room, so that failing to is a panic too
+        let mut json = Vec::new();
         let mut writer = JsonWriter::pretty(&mut json, indent);
-        self.write_json(&mut writer);
+        self.write_json(&mut writer)
+            .unwrap_or_else(|error| allocation_failed(&error));
         writer.finish();
         json
     }
 
     /// Write the value as the next JSON value of `writer`, see [`to_json`](Self::to_json).
+    ///
+    /// # Errors
+    ///
+    /// If the writer's buffer cannot be made longer.
     #[inline]
-    pub fn write_json<F: JsonFormat>(&self, writer: &mut JsonWriter<F>) {
+    pub fn write_json<F: JsonFormat, B: JsonBuffer>(&self, writer: &mut JsonWriter<F, B>) -> Result<(), B::Error> {
         match self {
             Self::Null => writer.write_null(),
             Self::Bool(b) => writer.write_bool(*b),
@@ -182,28 +200,42 @@ impl<'j> JsonValue<'j> {
 }
 
 #[inline(never)]
-fn write_array<F: JsonFormat>(array: &[JsonValue], parent: &mut JsonWriter<F>) {
+fn write_array<F: JsonFormat, B: JsonBuffer>(
+    array: &[JsonValue],
+    parent: &mut JsonWriter<F, B>,
+) -> Result<(), B::Error> {
     let mut writer = parent.nested();
-    writer.start_array();
+    writer.start_array()?;
     for value in array {
-        value.write_json(&mut writer);
+        value.write_json(&mut writer)?;
     }
-    writer.end_array_of(array.is_empty());
+    writer.end_array_of(array.is_empty())?;
     let position = writer.position();
     parent.resume(position);
+    Ok(())
 }
 
 #[inline(never)]
-fn write_object<F: JsonFormat>(object: &[(Cow<str>, JsonValue)], parent: &mut JsonWriter<F>) {
+fn write_object<F: JsonFormat, B: JsonBuffer>(
+    object: &[(Cow<str>, JsonValue)],
+    parent: &mut JsonWriter<F, B>,
+) -> Result<(), B::Error> {
     let mut writer = parent.nested();
-    writer.start_object();
+    writer.start_object()?;
     for (key, value) in object {
-        writer.write_key(key);
-        value.write_json(&mut writer);
+        writer.write_key(key)?;
+        value.write_json(&mut writer)?;
     }
-    writer.end_object_of(object.is_empty());
+    writer.end_object_of(object.is_empty())?;
     let position = writer.position();
     parent.resume(position);
+    Ok(())
+}
+
+#[cold]
+#[inline(never)]
+fn allocation_failed(error: &TryReserveError) -> ! {
+    panic!("cannot allocate the memory for the JSON: {error}")
 }
 
 fn value_static(v: JsonValue<'_>) -> JsonValue<'static> {
@@ -556,14 +588,18 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
 
     let mut recursion_stack: SmallVec<[RecursedValue; 8]> = SmallVec::new();
     let partial_active = allow_partial.is_active();
-    let mut partial_eof = false;
+    // where the input was cut off, if a value it cut short was accepted
+    let mut truncated_at = None;
 
-    // EOF can leave the cursor at the start of a truncated token. Once accepted,
-    // finish the enclosing containers without looking for any more delimiters.
+    // EOF can leave the cursor at the start of a truncated token. Once that is accepted, the
+    // cursor goes to the end of the input, where each enclosing container finds its end as it
+    // looks for its next delimiter, so nothing more is read. It is put back before returning, for
+    // a caller that checks the whole input was read.
     macro_rules! allow_partial_err {
         ($error:expr) => {
             if partial_active && $error.allowed_if_partial() {
-                partial_eof = true;
+                truncated_at.get_or_insert(parser.index);
+                parser.skip_to_end();
                 true
             } else {
                 false
@@ -646,7 +682,7 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                     let base = match result {
                         Ok(value) => {
                             // now try to advance position in the current array
-                            match if partial_eof { Ok(None) } else { parser.array_step() } {
+                            match parser.array_step() {
                                 Ok(Some(next_peek)) => {
                                     elements.push(value);
                                     peek = next_peek;
@@ -737,11 +773,7 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                     let base = match result {
                         Ok(value) => {
                             // now try to advance position in the current object
-                            match if partial_eof {
-                                Ok(None)
-                            } else {
-                                parser.object_step::<StringDecoder>(tape)
-                            } {
+                            match parser.object_step::<StringDecoder>(tape) {
                                 Ok(Some(yet_another_key)) => {
                                     match parser.peek() {
                                         Ok(next_peek) => {
@@ -787,13 +819,16 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
             if let Some(next_recursion) = recursion_stack.pop() {
                 current_recursion = next_recursion;
             } else {
+                if let Some(index) = truncated_at {
+                    parser.index = index;
+                }
                 return Ok(value);
             }
 
             value = match current_recursion {
                 RecursedValue::Array { base } => {
                     elements.push(value);
-                    match if partial_eof { Ok(None) } else { parser.array_step() } {
+                    match parser.array_step() {
                         Ok(Some(next_peek)) => {
                             current_recursion = RecursedValue::Array { base };
                             break next_peek;
@@ -806,11 +841,7 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                 RecursedValue::Object { base, next_key } => {
                     members.push((next_key, value));
 
-                    match if partial_eof {
-                        Ok(None)
-                    } else {
-                        parser.object_step::<StringDecoder>(tape)
-                    } {
+                    match parser.object_step::<StringDecoder>(tape) {
                         Ok(Some(next_key)) => match parser.peek() {
                             Ok(next_peek) => {
                                 current_recursion = RecursedValue::Object {

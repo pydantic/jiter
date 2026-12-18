@@ -62,18 +62,19 @@ The first is the three [nativejson-benchmark](https://github.com/miloyip/nativej
 
 The second is `ser_micro_*`, synthetic payloads that each stress one part of a serializer, so that a change in a document benchmark can be traced to its cause:
 
-| payloads                     | what they isolate                                                                                                           |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `micro_ints_*`               | integer formatting: one or two digits, `u32`, 19 and 20 digits, lengths that can't be predicted, and signs                  |
-| `micro_floats_*`             | float formatting: integral values, two decimals, six decimals, full precision, the whole exponent range, and `f32`          |
-| `micro_strings_*`            | string escaping: short, medium and 8 kB ASCII, prose with line breaks, one escape per string, mostly escapes, and non-ASCII |
-| `micro_bools`, `micro_nulls` | the cost of an array element with next to nothing in it                                                                     |
-| `micro_nested_arrays`        | opening and closing containers, many of them empty                                                                          |
-| `micro_struct_*`             | derived structs, where field names are known at compile time                                                                |
-| `micro_map_*`                | maps with string and integer keys, which are only known at run time                                                         |
-| `micro_enums`                | the four kinds of enum variant                                                                                              |
+| payloads                     | what they isolate                                                                                                                   |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `micro_ints_*`               | integer formatting: one or two digits, `u32`, 19 and 20 digits, lengths that can't be predicted, and signs                          |
+| `micro_scalars_ints`         | a writer made and finished for every value, where the others make one for the whole payload                                         |
+| `micro_floats_*`             | float formatting: integral values, two decimals, six decimals, full precision, the whole exponent range, and `f32`                  |
+| `micro_strings_*`            | string escaping: short, medium, 8 kB and 100 kB ASCII, prose with line breaks, one escape per string, mostly escapes, and non-ASCII |
+| `micro_bools`, `micro_nulls` | the cost of an array element with next to nothing in it                                                                             |
+| `micro_nested_arrays`        | opening and closing containers, many of them empty                                                                                  |
+| `micro_struct_*`             | derived structs, where field names are known at compile time                                                                        |
+| `micro_map_*`                | maps with string and integer keys, which are only known at run time                                                                 |
+| `micro_enums`                | the four kinds of enum variant                                                                                                      |
 
-The micro payloads are written into a buffer that keeps its capacity between iterations, so that allocation doesn't hide the part under test. They are generated from a fixed seed and are the same on every run.
+The micro payloads are written into a buffer that keeps its capacity between iterations, so that allocation doesn't hide the part under test. `micro_strings_huge` is the exception: eight strings of 100 kB written into a new `Vec`, where making the buffer longer is the part under test. They are generated from a fixed seed and are the same on every run.
 
 Each payload is serialized by jiter (`*_jiter`) and by serde_json (`*_serde`), and the benchmark checks first that the two give the same bytes. For the typed payloads that is `jiter::serde::to_vec` against `serde_json::to_vec`, the same `Serialize` implementations driving both. For the `*_value_*` benchmarks it is `JsonValue::to_json` against serde_json serializing the same `JsonValue`: a `serde_json::Value` would not be a fair baseline, because this crate's dev-dependency turns on `arbitrary_precision`, under which it holds its numbers as text and never has to format them.
 

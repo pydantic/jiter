@@ -260,3 +260,193 @@ fn test_parsed_strings_match_their_ascii_flag() {
         jiter::cache_clear();
     });
 }
+
+/// [`CustomFormat`] against Python's `json.dumps`, which is what it has to match for a caller that
+/// implements `json.dumps` with it.
+mod custom_format_matches_json_dumps {
+    use std::borrow::Cow;
+    use std::sync::Arc;
+
+    use pyo3::prelude::*;
+    use pyo3::types::{PyDict, PyTuple};
+
+    use jiter::{AsciiFormat, CompactFormat, CustomFormat, JsonFormat, JsonValue, JsonWriter, PrettyFormat};
+
+    /// SplitMix64, the cases have to be the same on every run.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            usize::try_from(self.next() % n as u64).unwrap()
+        }
+
+        fn pick<T: Copy>(&mut self, options: &[T]) -> T {
+            options[self.below(options.len())]
+        }
+
+        /// A string with the characters that are written in a way of their own, and of every
+        /// length in UTF-8.
+        fn string(&mut self) -> String {
+            // the ends of each range of code points which UTF-8 or the escaping treats alike
+            const CODE_POINTS: [u32; 22] = [
+                0x00, 0x08, 0x09, 0x0a, 0x0c, 0x0d, 0x1f, 0x20, 0x22, 0x5b, 0x5c, 0x7b, 0x7e, 0x7f, 0x80, 0xe9, 0x7ff,
+                0x800, 0xd7ff, 0xffff, 0x1_0000, 0x10_ffff,
+            ];
+            let len = self.pick(&[0, 1, 2, 3, 5, 8, 9, 17, 40, 300]);
+            (0..len)
+                .map(|_| {
+                    if self.below(3) == 0 {
+                        char::from_u32(self.pick(&CODE_POINTS)).unwrap()
+                    } else {
+                        char::from(b'a' + u8::try_from(self.below(26)).unwrap())
+                    }
+                })
+                .collect()
+        }
+
+        /// A value whose numbers Python and jiter write the same way.
+        fn value(&mut self, depth: usize) -> JsonValue<'static> {
+            let kinds = if depth < 4 { 8 } else { 6 };
+            match self.below(kinds) {
+                0 => JsonValue::Null,
+                1 => JsonValue::Bool(self.below(2) == 0),
+                2 => JsonValue::Int(self.pick(&[0, 7, -1, 1234, -98_765_432, i64::MAX, i64::MIN])),
+                3 => JsonValue::Float(self.pick(&[0.5, -1.25, 1.0, 3.75, -100.0, 0.1])),
+                4 | 5 => JsonValue::Str(Cow::Owned(self.string())),
+                6 => {
+                    let len = self.pick(&[0, 0, 1, 2, 5]);
+                    JsonValue::Array(Arc::new((0..len).map(|_| self.value(depth + 1)).collect()))
+                }
+                _ => {
+                    let len = self.pick(&[0, 0, 1, 2, 5]);
+                    // a `dict` holds a key once, so each key is made different from the others
+                    let members = (0..len).map(|index| {
+                        let key = if index == 0 {
+                            self.string()
+                        } else {
+                            format!("{index}{}", self.string())
+                        };
+                        (Cow::Owned(key), self.value(depth + 1))
+                    });
+                    JsonValue::Object(Arc::new(members.collect()))
+                }
+            }
+        }
+    }
+
+    /// Write `value` with `end_array` and `end_object`, which have to find out for themselves
+    /// whether a container is empty, where `JsonValue::write_json` tells the writer.
+    fn write_detecting<F: JsonFormat>(value: &JsonValue, writer: &mut JsonWriter<F>) {
+        match value {
+            JsonValue::Array(array) => {
+                writer.start_array().unwrap();
+                for item in array.iter() {
+                    write_detecting(item, writer);
+                }
+                writer.end_array().unwrap();
+            }
+            JsonValue::Object(object) => {
+                writer.start_object().unwrap();
+                for (key, item) in object.iter() {
+                    writer.write_key(key).unwrap();
+                    write_detecting(item, writer);
+                }
+                writer.end_object().unwrap();
+            }
+            scalar => scalar.write_json(writer).unwrap(),
+        }
+    }
+
+    #[test]
+    fn random_values_and_arguments() {
+        const ITEM_SEPARATORS: [&str; 8] = [",", ", ", ";", "", " ,  ", "é", "=>", "]["];
+        const KEY_SEPARATORS: [&str; 6] = [":", ": ", "=", "", " => ", "€"];
+        const INDENTS: [Option<&str>; 7] = [None, None, Some(""), Some(" "), Some("    "), Some("\t"), Some("-é-")];
+        // longer than one write of indentation holds, once it is nested
+        let long_indent = " ".repeat(20);
+
+        Python::attach(|py| {
+            let dumps = py.import("json").unwrap().getattr("dumps").unwrap();
+            let mut rng = Rng(1);
+            for case in 0..3000 {
+                let value = rng.value(0);
+                // one case in four has the separators of the compact and pretty formats
+                let (item, key) = match rng.below(8) {
+                    0 => (",", ":"),
+                    1 => (",", ": "),
+                    _ => (rng.pick(&ITEM_SEPARATORS), rng.pick(&KEY_SEPARATORS)),
+                };
+                let indent = if case % 50 == 0 {
+                    Some(long_indent.as_str())
+                } else {
+                    rng.pick(&INDENTS)
+                };
+                let ensure_ascii = rng.below(2) == 0;
+
+                let kwargs = PyDict::new(py);
+                kwargs.set_item("ensure_ascii", ensure_ascii).unwrap();
+                kwargs.set_item("indent", indent).unwrap();
+                kwargs
+                    .set_item("separators", PyTuple::new(py, [item, key]).unwrap())
+                    .unwrap();
+                let python_value = value.clone().into_pyobject(py).unwrap();
+                let expected: String = dumps.call((python_value,), Some(&kwargs)).unwrap().extract().unwrap();
+
+                let mut format = CustomFormat::new()
+                    .separators(item, key)
+                    .ensure_ascii(ensure_ascii)
+                    .escape_delete(true);
+                if let Some(indent) = indent {
+                    format = format.indent(indent);
+                }
+                let context = format!("case {case}: {format:?}");
+
+                let mut json = b"prefix".to_vec();
+                let mut writer = JsonWriter::with_format(&mut json, format);
+                value.write_json(&mut writer).unwrap();
+                writer.finish();
+                assert_eq!(std::str::from_utf8(&json[6..]).unwrap(), expected, "{context}");
+
+                // the layouts of the other formats, which an `AsciiFormat` can wrap
+                if ensure_ascii && (item, key, indent) == (",", ":", None) {
+                    let mut json = Vec::new();
+                    let format = AsciiFormat::new(CompactFormat).escape_delete(true);
+                    let mut writer = JsonWriter::with_format(&mut json, format);
+                    write_detecting(&value, &mut writer);
+                    writer.finish();
+                    assert_eq!(std::str::from_utf8(&json).unwrap(), expected, "compact, {context}");
+                }
+                if let Some(indent) = indent
+                    && ensure_ascii
+                    && (item, key) == (",", ": ")
+                    && indent.bytes().all(|byte| byte == b' ')
+                {
+                    let mut json = Vec::new();
+                    let format = AsciiFormat::new(PrettyFormat::new(indent.len())).escape_delete(true);
+                    let mut writer = JsonWriter::with_format(&mut json, format);
+                    write_detecting(&value, &mut writer);
+                    writer.finish();
+                    assert_eq!(std::str::from_utf8(&json).unwrap(), expected, "pretty, {context}");
+                }
+
+                // an item separator that ends in a bracket is the one that cannot be told from a
+                // container with nothing in it
+                if !item.ends_with('[') {
+                    let mut json = Vec::new();
+                    let mut writer = JsonWriter::with_format(&mut json, format);
+                    write_detecting(&value, &mut writer);
+                    writer.finish();
+                    assert_eq!(std::str::from_utf8(&json).unwrap(), expected, "detecting, {context}");
+                }
+            }
+        });
+    }
+}

@@ -1,0 +1,87 @@
+# The Rust API reference under docs/rust/api/, written by `make generate-api-docs`.
+# See https://github.com/pydantic/rustdoc-markdown for the format.
+out_dir = "docs/rust/api"
+generated_by = "make generate-api-docs"
+
+[[crate]]
+name = "jiter"
+features = ["serde", "python"]
+
+[[page]]
+file = "value"
+title = "JsonValue"
+intro = """
+A JSON document parsed into a tree. See [the `JsonValue` guide](../json-value.md) for how to use it.
+"""
+items = ["JsonValue", "JsonArray", "JsonObject", "PartialMode", "JsonValueScratch"]
+
+[[page]]
+file = "jiter"
+title = "Jiter"
+intro = """
+The pull parser, which reads a document one value at a time, and the types its methods return.
+See [the `Jiter` guide](../iterator.md) for how to use it.
+"""
+items = ["Jiter", "Peek", "NumberInt", "NumberFloat", "NumberAny", "JiterResult"]
+
+[[page]]
+file = "writer"
+title = "JsonWriter"
+intro = """
+Writes JSON one value at a time. See [the guide to writing JSON](../writing.md) for how to use it.
+"""
+items = ["JsonWriter", "JsonFormat", "CompactFormat", "PrettyFormat", "AsciiFormat", "CustomFormat", "JsonBuffer"]
+
+[[page]]
+file = "serde"
+title = "serde"
+intro = """
+The `jiter::serde` module: a [serde](https://serde.rs) deserializer and serializer.
+Everything on this page needs the `serde` feature.
+See [the serde guide](../serde.md) for how to use it.
+"""
+docs = true
+module = "serde"
+order = [
+    "from_str",
+    "from_slice",
+    "to_string",
+    "to_vec",
+    "write_to_vec",
+    "to_string_pretty",
+    "to_vec_pretty",
+    "write_to_vec_pretty",
+    "JiterDeserializer",
+    "Error",
+]
+
+[[page]]
+file = "errors"
+title = "Errors"
+intro = """
+The errors that parsing returns, and the position of an error in the input.
+See [the guide to errors](../errors.md) for how to use them.
+"""
+items = ["JsonError", "JsonErrorType", "JiterError", "JiterErrorType", "JsonType", "LinePosition", "JsonResult"]
+
+[[page]]
+file = "python"
+title = "Python objects"
+intro = """
+Parsing JSON straight into Python objects with [PyO3](https://pyo3.rs), which is what the `jiter` Python package is
+built on.
+Everything on this page needs the `python` feature.
+See [the guide to building Python objects](../python.md) for how to use it.
+"""
+items = [
+    "PythonParse",
+    "FloatMode",
+    "LosslessFloat",
+    "StringCacheMode",
+    "cache_clear",
+    "cache_usage",
+    "cached_py_string",
+    "cached_py_string_ascii",
+    "pystring_ascii_new",
+    "map_json_error",
+]
