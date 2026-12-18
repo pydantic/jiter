@@ -235,8 +235,6 @@ struct Scanner<'j> {
     ends_odd_backslashes: u64,
     /// all ones if the previous block ended inside a string
     in_string: u64,
-    /// 1 if the previous block ended inside a number or literal
-    in_scalar: u64,
     /// escapes up to this index are checked; a `\u` surrogate pair is checked as one escape
     escapes_checked_to: usize,
     // the grammar
@@ -256,7 +254,6 @@ impl<'j> Scanner<'j> {
             limit: usize::from(recursion_limit),
             ends_odd_backslashes: 0,
             in_string: 0,
-            in_scalar: 0,
             escapes_checked_to: start,
             last: Last::Nothing,
             in_object: 0,
@@ -273,10 +270,6 @@ impl<'j> Scanner<'j> {
     /// control character. Its first byte may still be escaped by a backslash run ending the
     /// previous block, in which case it must be a legal escape.
     fn skip_string_block(&mut self, pos: usize) -> Option<()> {
-        debug_assert_eq!(
-            self.in_scalar, 0,
-            "a block ending inside a string cannot end inside a number"
-        );
         if std::mem::take(&mut self.ends_odd_backslashes) != 0 && pos > self.escapes_checked_to {
             self.escapes_checked_to = skip_escape(self.data, pos).ok()?;
         }
@@ -311,23 +304,9 @@ impl<'j> Scanner<'j> {
 
         let outside = !in_string;
         let scalar = outside & !(m.structural | m.whitespace | m.quote);
-        let token_starts = scalar & !((scalar << 1) | self.in_scalar);
-
-        // A number or literal that starts in this block and runs into the next would have to
-        // go to the decoders: stop this block where it starts instead and begin the next one
-        // there, so it is seen whole. The byte before a token is never a backslash, a quote or
-        // part of a string, so nothing else is carried across that cut.
-        let (cut, next) = if scalar >> 63 != 0 && token_starts >> 1 != 0 {
-            let start = 63 - token_starts.leading_zeros() as usize;
-            ((1u64 << start) - 1, pos + start)
-        } else {
-            (u64::MAX, pos + 64)
-        };
-        self.in_scalar = if cut == u64::MAX { scalar >> 63 } else { 0 };
-        if cut != u64::MAX {
-            // the byte before the token is not a backslash, whatever the block's tail held
-            self.ends_odd_backslashes = 0;
-        }
+        // no block starts inside a number or literal: one that runs into the next block is
+        // checked whole by the decoders, and the next block starts just past it
+        let token_starts = scalar & !(scalar << 1);
 
         // 1. Brackets: depth, matching closers, the container's end, which bytes lie in an
         //    object, and which bracket is which.
@@ -338,11 +317,11 @@ impl<'j> Scanner<'j> {
             close_object,
             close_array,
             done,
-        } = self.walk_brackets(block, pos, m.brackets & outside & cut)?;
-        // the checks over the whole block stop where the container does, or at the cut
+        } = self.walk_brackets(block, pos, m.brackets & outside)?;
+        // the checks over the whole block stop where the container does
         let region = match done {
             Some(end) if end - pos < 64 => (1u64 << (end - pos)) - 1,
-            _ => cut,
+            _ => u64::MAX,
         };
 
         // 2. The grammar, from what each token follows.
@@ -367,6 +346,15 @@ impl<'j> Scanner<'j> {
 
         // 3. Numbers and literals.
         let mut pending = scalar_start;
+        let mut next = pos + 64;
+        if (scalar & region) >> 63 != 0 {
+            // the last token runs into the next block
+            let start = 63 - scalar_start.leading_zeros() as usize;
+            pending &= !(1u64 << start);
+            next = self.check_scalar(block[start], pos + start)?;
+            // what is carried is as it is after any number or literal
+            self.ends_odd_backslashes = 0;
+        }
         let mut digits = None;
         while pending != 0 {
             let i = pending.trailing_zeros() as usize;
@@ -508,7 +496,7 @@ impl<'j> Scanner<'j> {
 
     /// The token starting at bit `i` of the block at `pos`. A literal is compared as a word; a
     /// number, `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`, is checked from the digit and
-    /// dot masks; anything else, and any token reaching the block's end, goes to the decoders.
+    /// dot masks; anything else goes to the decoders. The token ends inside the block.
     #[inline(always)]
     fn check_token(
         &mut self,
@@ -523,10 +511,7 @@ impl<'j> Scanner<'j> {
         let bit = 1u64 << i;
         // the run of scalar bytes from `i`: adding `bit` carries through it and stops just past it
         let token = scalar & (scalar ^ scalar.wrapping_add(bit));
-        if token >> 63 != 0 {
-            // reaches the block's end
-            return self.check_scalar(first, at);
-        }
+        debug_assert_eq!(token >> 63, 0, "a token reaching the block's end is checked by `step`");
         let literal_len = usize::from(LITERAL_LEN[usize::from(first)]);
         if literal_len != 0 {
             // the whole token must be the literal: exactly its length, and its bytes; compared
@@ -554,7 +539,7 @@ impl<'j> Scanner<'j> {
         };
         if mantissa == 0 {
             // `-` alone, or something that is not a number, such as `NaN`: the decoder decides
-            return self.check_scalar(first, at);
+            return self.check_scalar(first, at).map(drop);
         }
         let dots = dot & mantissa;
         // at most one dot, with a digit on both sides: neither the first byte of the mantissa
@@ -572,7 +557,7 @@ impl<'j> Scanner<'j> {
         if exponent != 0 {
             let e = exponent & exponent.wrapping_neg();
             if !matches!(block[e.trailing_zeros() as usize], b'e' | b'E') {
-                return self.check_scalar(first, at);
+                return self.check_scalar(first, at).map(drop);
             }
             exponent &= !e;
             let sign = exponent & exponent.wrapping_neg();
@@ -586,8 +571,9 @@ impl<'j> Scanner<'j> {
         Some(())
     }
 
-    /// A number or literal starts at `at`: check it with the decoders the per-value skip uses.
-    fn check_scalar(&mut self, first: u8, at: usize) -> Option<()> {
+    /// A number or literal starts at `at`: check it with the decoders the per-value skip uses,
+    /// and return the index just past it.
+    fn check_scalar(&mut self, first: u8, at: usize) -> Option<usize> {
         let end = match first {
             b't' => consume_ident(self.data, at, TRUE_REST),
             b'f' => consume_ident(self.data, at, FALSE_REST),
@@ -599,7 +585,7 @@ impl<'j> Scanner<'j> {
         if self.data.get(end).is_some_and(|&next| is_scalar_byte(next)) {
             return None;
         }
-        Some(())
+        Some(end)
     }
 }
 
@@ -651,6 +637,31 @@ mod tests {
             2 => b'0'..=b'9',
             1 => any::<u8>(),
         ]
+    }
+
+    /// Every byte value, in four blocks of 64.
+    #[test]
+    fn classify_block_matches_reference_on_every_byte() {
+        for first in (0..=255u8).step_by(64) {
+            let block: [u8; 64] = std::array::from_fn(|i| first + u8::try_from(i).unwrap());
+            let m = crate::simd::classify_block(&block, false);
+            let d = crate::simd::digit_masks(&block);
+            assert_eq!(
+                [
+                    m.quote,
+                    m.backslash,
+                    m.structural,
+                    m.brackets,
+                    m.comma,
+                    m.whitespace,
+                    m.control,
+                    d.digit,
+                    d.dot
+                ],
+                reference_masks(&block),
+                "block from {first:#x}"
+            );
+        }
     }
 
     /// Escaped positions and in-string bits, from the definition: a character is escaped when
