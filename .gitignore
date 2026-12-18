@@ -23,3 +23,4 @@ __pycache__
 /docs/rust/api/
 # a copy of jiter.pyi laid out as a package, which the Python API reference is read from
 /docs/_stubs/
+/crates/memory/Cargo.lock

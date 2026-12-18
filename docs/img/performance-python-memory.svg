@@ -1,0 +1,96 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='760' height='734' viewBox='0 0 760 734' role='img' aria-labelledby='title'>
+<title id='title'>Peak memory to read JSON in Python, with jiter, orjson, ujson and the standard library's json</title>
+<text x='126.0' y='18.0' text-anchor='start' fill='#8a8f98' font-size='15' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>Peak memory reading JSON</text>
+<text x='126.0' y='36.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>shorter is less memory, 2.0x is twice what jiter holds</text>
+<text x='126.0' y='65.0' text-anchor='start' fill='#8a8f98' font-size='12' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>twitter</text>
+<text x='118.0' y='84.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>jiter</text>
+<path d='M126,74 H297.5 A3.0,3.0 0 0 1 300.5,77.0 V83.0 A3.0,3.0 0 0 1 297.5,86 H126 Z' fill='#e520e9'/>
+<text x='306.5' y='84.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>1.08 MB</text>
+<text x='118.0' y='100.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> orjson</text>
+<path d='M126,90 H482.6 A3.0,3.0 0 0 1 485.6,93.0 V99.0 A3.0,3.0 0 0 1 482.6,102 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='491.6' y='100.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>2.23 MB <tspan font-weight='700'>2.1x</tspan></text>
+<text x='118.0' y='116.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> ujson</text>
+<path d='M126,106 H416.5 A3.0,3.0 0 0 1 419.5,109.0 V115.0 A3.0,3.0 0 0 1 416.5,118 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='425.5' y='116.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>1.82 MB <tspan font-weight='700'>1.7x</tspan></text>
+<text x='118.0' y='132.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>json</text>
+<path d='M126,122 H665.0 A3.0,3.0 0 0 1 668.0,125.0 V131.0 A3.0,3.0 0 0 1 665.0,134 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='674.0' y='132.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>3.36 MB <tspan font-weight='700'>3.1x</tspan></text>
+<text x='126.0' y='161.0' text-anchor='start' fill='#8a8f98' font-size='12' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>citm_catalog</text>
+<text x='118.0' y='180.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>jiter</text>
+<path d='M126,170 H400.8 A3.0,3.0 0 0 1 403.8,173.0 V179.0 A3.0,3.0 0 0 1 400.8,182 H126 Z' fill='#e520e9'/>
+<text x='409.8' y='180.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>3.67 MB</text>
+<text x='118.0' y='196.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> orjson</text>
+<path d='M126,186 H594.3 A3.0,3.0 0 0 1 597.3,189.0 V195.0 A3.0,3.0 0 0 1 594.3,198 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='603.3' y='196.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>6.23 MB <tspan font-weight='700'>1.7x</tspan></text>
+<text x='118.0' y='212.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> ujson</text>
+<path d='M126,202 H497.6 A3.0,3.0 0 0 1 500.6,205.0 V211.0 A3.0,3.0 0 0 1 497.6,214 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='506.6' y='212.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>4.95 MB <tspan font-weight='700'>1.3x</tspan></text>
+<text x='118.0' y='228.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>json</text>
+<path d='M126,218 H665.0 A3.0,3.0 0 0 1 668.0,221.0 V227.0 A3.0,3.0 0 0 1 665.0,230 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='674.0' y='228.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>7.16 MB <tspan font-weight='700'>2.0x</tspan></text>
+<text x='126.0' y='257.0' text-anchor='start' fill='#8a8f98' font-size='12' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>canada</text>
+<text x='118.0' y='276.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>jiter</text>
+<path d='M126,266 H476.5 A3.0,3.0 0 0 1 479.5,269.0 V275.0 A3.0,3.0 0 0 1 476.5,278 H126 Z' fill='#e520e9'/>
+<text x='485.5' y='276.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>8.6 MB</text>
+<text x='118.0' y='292.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> orjson</text>
+<path d='M126,282 H665.0 A3.0,3.0 0 0 1 668.0,285.0 V291.0 A3.0,3.0 0 0 1 665.0,294 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='674.0' y='292.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>13.2 MB <tspan font-weight='700'>1.5x</tspan></text>
+<text x='118.0' y='308.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> ujson</text>
+<path d='M126,298 H504.8 A3.0,3.0 0 0 1 507.8,301.0 V307.0 A3.0,3.0 0 0 1 504.8,310 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='513.8' y='308.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>9.29 MB <tspan font-weight='700'>1.1x</tspan></text>
+<text x='118.0' y='324.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>json</text>
+<path d='M126,314 H596.3 A3.0,3.0 0 0 1 599.3,317.0 V323.0 A3.0,3.0 0 0 1 596.3,326 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='605.3' y='324.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>11.5 MB <tspan font-weight='700'>1.3x</tspan></text>
+<text x='126.0' y='353.0' text-anchor='start' fill='#8a8f98' font-size='12' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>big</text>
+<text x='118.0' y='372.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>jiter</text>
+<path d='M126,362 H385.8 A3.0,3.0 0 0 1 388.8,365.0 V371.0 A3.0,3.0 0 0 1 385.8,374 H126 Z' fill='#e520e9'/>
+<text x='394.8' y='372.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>6.34 MB</text>
+<text x='118.0' y='388.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> orjson</text>
+<path d='M126,378 H665.0 A3.0,3.0 0 0 1 668.0,381.0 V387.0 A3.0,3.0 0 0 1 665.0,390 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='674.0' y='388.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>13.1 MB <tspan font-weight='700'>2.1x</tspan></text>
+<text x='118.0' y='404.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> ujson</text>
+<path d='M126,394 H393.3 A3.0,3.0 0 0 1 396.3,397.0 V403.0 A3.0,3.0 0 0 1 393.3,406 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='402.3' y='404.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>6.52 MB <tspan font-weight='700'>1.0x</tspan></text>
+<text x='118.0' y='420.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>json</text>
+<path d='M126,410 H508.8 A3.0,3.0 0 0 1 511.8,413.0 V419.0 A3.0,3.0 0 0 1 508.8,422 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='517.8' y='420.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>9.31 MB <tspan font-weight='700'>1.5x</tspan></text>
+<text x='126.0' y='449.0' text-anchor='start' fill='#8a8f98' font-size='12' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>array_short_strings</text>
+<text x='118.0' y='468.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>jiter</text>
+<path d='M126,458 H250.1 A3.0,3.0 0 0 1 253.1,461.0 V467.0 A3.0,3.0 0 0 1 250.1,470 H126 Z' fill='#e520e9'/>
+<text x='259.1' y='468.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>1.87 MB</text>
+<text x='118.0' y='484.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> orjson</text>
+<path d='M126,474 H665.0 A3.0,3.0 0 0 1 668.0,477.0 V483.0 A3.0,3.0 0 0 1 665.0,486 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='674.0' y='484.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>7.96 MB <tspan font-weight='700'>4.3x</tspan></text>
+<text x='118.0' y='500.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> ujson</text>
+<path d='M126,490 H508.9 A3.0,3.0 0 0 1 511.9,493.0 V499.0 A3.0,3.0 0 0 1 508.9,502 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='517.9' y='500.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>5.67 MB <tspan font-weight='700'>3.0x</tspan></text>
+<text x='118.0' y='516.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>json</text>
+<path d='M126,506 H554.6 A3.0,3.0 0 0 1 557.6,509.0 V515.0 A3.0,3.0 0 0 1 554.6,518 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='563.6' y='516.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>6.34 MB <tspan font-weight='700'>3.4x</tspan></text>
+<text x='126.0' y='545.0' text-anchor='start' fill='#8a8f98' font-size='12' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>object_short_strings</text>
+<text x='118.0' y='564.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>jiter</text>
+<path d='M126,554 H485.7 A3.0,3.0 0 0 1 488.7,557.0 V563.0 A3.0,3.0 0 0 1 485.7,566 H126 Z' fill='#e520e9'/>
+<text x='494.7' y='564.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>17.4 MB</text>
+<text x='118.0' y='580.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> orjson</text>
+<path d='M126,570 H594.8 A3.0,3.0 0 0 1 597.8,573.0 V579.0 A3.0,3.0 0 0 1 594.8,582 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='603.8' y='580.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>22.7 MB <tspan font-weight='700'>1.3x</tspan></text>
+<text x='118.0' y='596.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> ujson</text>
+<path d='M126,586 H482.6 A3.0,3.0 0 0 1 485.6,589.0 V595.0 A3.0,3.0 0 0 1 482.6,598 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='491.6' y='596.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>17.3 MB <tspan font-weight='700'>1.0x</tspan></text>
+<text x='118.0' y='612.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>json</text>
+<path d='M126,602 H665.0 A3.0,3.0 0 0 1 668.0,605.0 V611.0 A3.0,3.0 0 0 1 665.0,614 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='674.0' y='612.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>26.1 MB <tspan font-weight='700'>1.5x</tspan></text>
+<text x='126.0' y='641.0' text-anchor='start' fill='#8a8f98' font-size='12' font-weight='600' font-family='ui-sans-serif, system-ui, sans-serif'>1m_strings</text>
+<text x='118.0' y='660.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>jiter</text>
+<path d='M126,650 H561.6 A3.0,3.0 0 0 1 564.6,653.0 V659.0 A3.0,3.0 0 0 1 561.6,662 H126 Z' fill='#e520e9'/>
+<text x='570.6' y='660.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>66.5 MB</text>
+<text x='118.0' y='676.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> orjson</text>
+<path d='M126,666 H665.0 A3.0,3.0 0 0 1 668.0,669.0 V675.0 A3.0,3.0 0 0 1 665.0,678 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='674.0' y='676.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>82.1 MB <tspan font-weight='700'>1.2x</tspan></text>
+<text x='118.0' y='692.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'><tspan fill='#e5484d' font-size='9' font-weight='600'>Unmaintained</tspan> ujson</text>
+<path d='M126,682 H507.0 A3.0,3.0 0 0 1 510.0,685.0 V691.0 A3.0,3.0 0 0 1 507.0,694 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='516.0' y='692.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>58.2 MB <tspan font-weight='700'>0.9x</tspan></text>
+<text x='118.0' y='708.0' text-anchor='end' fill='#8a8f98' font-size='12' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>json</text>
+<path d='M126,698 H572.3 A3.0,3.0 0 0 1 575.3,701.0 V707.0 A3.0,3.0 0 0 1 572.3,710 H126 Z' fill='#8a8f98' fill-opacity='0.55'/>
+<text x='581.3' y='708.0' text-anchor='start' fill='#8a8f98' font-size='11' font-weight='400' font-family='ui-sans-serif, system-ui, sans-serif'>68.1 MB <tspan font-weight='700'>1.0x</tspan></text>
+</svg>

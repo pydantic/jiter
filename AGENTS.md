@@ -142,6 +142,10 @@ anchors, and `make docs-dev` previews them in a sibling checkout of unified-docs
   PGO build (see Running the benchmarks on that page) on a CPython which is not free-threaded. jiter's reading time
   is the fastest of its cache modes on each document.
 
+- The memory charts, `docs/img/performance-python-memory.svg` and `docs/img/performance-rust-memory.svg`, are also
+  drawn by `scripts/performance_chart.py`, from `crates/jiter-python/bench.py --mode memory jiter-cache orjson ujson json`
+  and from `crates/memory`. That crate is outside the workspace so that `serde_json` has its default features.
+
 - `pip/uv-add jiter` in a `bash` block is shorthand which the site expands into a pair of tabs, one
   with `pip install jiter` and one with `uv add jiter`. mkdocs shows it as written.
 

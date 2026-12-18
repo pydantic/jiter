@@ -1,10 +1,13 @@
-"""Render `docs/img/performance-python.svg` and `docs/img/performance-rust.svg` from the times in this file.
+"""Render the charts of `docs/performance/index.md` into `docs/img/` from the figures in this file.
 
 The times come from the run behind the tables in `docs/performance/index.md`: `cargo bench -p jiter -F python,serde`
 for Rust, where reading a document is its `*_jiter_value_parse` benchmark and any other task its `*_jiter_value`
 one, and `crates/jiter-python/bench.py --mode both jiter jiter-cache jiter-keys json orjson ujson` with a PGO build
 for Python, where jiter's reading time is the fastest of its three cache modes, which the task's note names.
 Change them together, then run this script.
+
+The memory charts are from `crates/jiter-python/bench.py --mode memory jiter-cache orjson ujson json` for Python,
+and `cargo run --release --manifest-path crates/memory/Cargo.toml` for Rust. They have one column, for reading.
 
 Each chart has a column of tasks for reading JSON and one for writing it. A task has a bar for each library,
 whose length is its time as a share of the slowest library's time for that task, so a shorter bar is faster and
@@ -31,7 +34,10 @@ class Chart:
     title: str
     libraries: tuple[str, ...]
     reading: list[Task]
+    # empty for a chart with only a column for reading
     writing: list[Task]
+    # 'time', in microseconds, or 'memory', in bytes
+    measure: str = 'time'
 
 
 PYTHON = Chart(
@@ -82,15 +88,48 @@ RUST = Chart(
     ],
 )
 
+PYTHON_MEMORY = Chart(
+    file='performance-python-memory.svg',
+    title="Peak memory to read JSON in Python, with jiter, orjson, ujson and the standard library's json",
+    libraries=('jiter', 'orjson', 'ujson', 'json'),
+    reading=[
+        ('twitter', (1_081_344, 2_228_224, 1_818_624, 3_358_720), ''),
+        ('citm_catalog', (3_670_016, 6_225_920, 4_947_968, 7_159_808), ''),
+        ('canada', (8_601_600, 13_189_120, 9_289_728, 11_517_952), ''),
+        ('big', (6_340_608, 13_074_432, 6_520_832, 9_306_112), ''),
+        ('array_short_strings', (1_867_776, 7_962_624, 5_668_864, 6_340_608), ''),
+        ('object_short_strings', (17_432_576, 22_675_456, 17_285_120, 26_050_560), ''),
+        ('1m_strings', (66_469_888, 82_149_376, 58_195_968, 68_091_904), ''),
+    ],
+    writing=[],
+    measure='memory',
+)
+
+RUST_MEMORY = Chart(
+    file='performance-rust-memory.svg',
+    title='Peak memory to read JSON in Rust, with jiter and serde_json',
+    libraries=('jiter', 'serde_json'),
+    reading=[
+        ('twitter', (889_964, 2_071_269), ''),
+        ('citm_catalog', (2_388_583, 7_681_413), ''),
+        ('canada', (8_116_712, 9_754_170), ''),
+        ('big', (8_131_008, 10_749_056), ''),
+        ('medium_response', (5_656, 12_814), ''),
+        ('string_array', (6_144, 6_339), ''),
+        ('floats_array', (49_152, 49_152), ''),
+        ('bigints_array', (49_152, 49_152), ''),
+    ],
+    writing=[],
+    measure='memory',
+)
+
 # shown in red after the library's name
 TAGS = {'orjson': 'Unmaintained', 'ujson': 'Unmaintained'}
 
 WIDTH = 760
 COLUMN_GAP = 30
-COLUMN_WIDTH = (WIDTH - COLUMN_GAP) // 2
 LABEL_WIDTH = 126
 TIME_WIDTH = 92
-BAR_WIDTH = COLUMN_WIDTH - LABEL_WIDTH - TIME_WIDTH
 BAR_HEIGHT = 12
 ROW_GAP = 4
 TASK_HEADING = 22
@@ -107,7 +146,7 @@ FONT = "font-family='ui-sans-serif, system-ui, sans-serif'"
 
 def main() -> None:
     IMG.mkdir(parents=True, exist_ok=True)
-    for chart in (PYTHON, RUST):
+    for chart in (PYTHON, RUST, PYTHON_MEMORY, RUST_MEMORY):
         path = IMG / chart.file
         path.write_text(render(chart))
         print(f'wrote {path}')
@@ -124,34 +163,40 @@ def render(chart: Chart) -> str:
         f"viewBox='0 0 {WIDTH} {height}' role='img' aria-labelledby='title'>"
     )
     parts = [svg, f"<title id='title'>{chart.title}</title>"]
-    columns = (('Reading JSON', chart.reading), ('Writing JSON', chart.writing))
+    if chart.measure == 'memory':
+        columns = [('Peak memory reading JSON', chart.reading)]
+        subtitle = 'shorter is less memory, 2.0x is twice what jiter holds'
+    else:
+        columns = [('Reading JSON', chart.reading), ('Writing JSON', chart.writing)]
+        subtitle = 'shorter is faster, 2.0x is twice the time jiter takes'
+    column_width = (WIDTH - COLUMN_GAP * (len(columns) - 1)) // len(columns)
     for column, (heading, tasks) in enumerate(columns):
-        x = column * (COLUMN_WIDTH + COLUMN_GAP)
+        x = column * (column_width + COLUMN_GAP)
         parts.append(text(x + LABEL_WIDTH, 18, heading, size=15, weight=600))
-        parts.append(
-            text(
-                x + LABEL_WIDTH,
-                36,
-                'shorter is faster, 2.0x is twice the time jiter takes',
-                size=11,
-            )
-        )
-        for index, (name, times, note) in enumerate(tasks):
-            parts.extend(
-                task(chart, x, MARGIN_TOP + index * task_height, name, times, note)
-            )
+        parts.append(text(x + LABEL_WIDTH, 36, subtitle, size=11))
+        for index, (name, values, note) in enumerate(tasks):
+            y = MARGIN_TOP + index * task_height
+            parts.extend(task(chart, x, y, column_width, name, values, note))
     parts.append('</svg>')
     return '\n'.join(parts) + '\n'
 
 
 def task(
-    chart: Chart, x: float, y: float, name: str, times: tuple[float, ...], note: str
+    chart: Chart,
+    x: float,
+    y: float,
+    column_width: int,
+    name: str,
+    values: tuple[float, ...],
+    note: str,
 ) -> list[str]:
     """One task: its name, then a labelled bar for each library."""
     parts = [text(x + LABEL_WIDTH, y + 13, name, size=12, weight=600)]
-    slowest = max(times)
+    bar_width = column_width - LABEL_WIDTH - TIME_WIDTH
+    largest = max(values)
+    form = format_bytes if chart.measure == 'memory' else format_time
     y += TASK_HEADING
-    for library, time in zip(chart.libraries, times, strict=True):
+    for library, value in zip(chart.libraries, values, strict=True):
         baseline = y + BAR_HEIGHT - 2
         label = library
         if library in TAGS:
@@ -159,11 +204,11 @@ def task(
         elif library == 'jiter' and note:
             label = f"<tspan font-size='9'>{note}</tspan> {library}"
         parts.append(text(x + LABEL_WIDTH - 8, baseline, label, anchor='end'))
-        width = max(2.0, BAR_WIDTH * time / slowest)
+        width = max(2.0, bar_width * value / largest)
         parts.append(bar(x + LABEL_WIDTH, y, width, jiter=library == 'jiter'))
-        after = format_time(time)
+        after = form(value)
         if library != 'jiter':
-            after += f" <tspan font-weight='700'>{time / times[0]:.1f}x</tspan>"
+            after += f" <tspan font-weight='700'>{value / values[0]:.1f}x</tspan>"
         parts.append(text(x + LABEL_WIDTH + width + 6, baseline, after, size=11))
         y += BAR_HEIGHT + ROW_GAP
     return parts
@@ -201,6 +246,12 @@ def format_time(microseconds: float) -> str:
     if microseconds < 1000:
         return f'{microseconds:.3g} µs'
     return f'{microseconds / 1000:.3g} ms'
+
+
+def format_bytes(size: float) -> str:
+    if size < 1_000_000:
+        return f'{size / 1000:.3g} kB'
+    return f'{size / 1_000_000:.3g} MB'
 
 
 if __name__ == '__main__':
