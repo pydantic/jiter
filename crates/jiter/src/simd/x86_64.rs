@@ -268,11 +268,14 @@ const DOT_16: SimdVec = simd_const!([b'.'; 16]);
 #[inline]
 #[target_feature(enable = "sse2")]
 fn load_block(block: &[u8; 64]) -> [SimdVec; 4] {
+    let (b0, rest) = block.split_first_chunk::<16>().unwrap();
+    let (b1, rest) = rest.split_first_chunk::<16>().unwrap();
+    let (b2, b3) = rest.split_first_chunk::<16>().unwrap();
     [
-        load_slice(&block[..16]),
-        load_slice(&block[16..32]),
-        load_slice(&block[32..48]),
-        load_slice(&block[48..]),
+        load_slice(b0),
+        load_slice(b1),
+        load_slice(b2),
+        load_slice(b3.try_into().unwrap()),
     ]
 }
 
