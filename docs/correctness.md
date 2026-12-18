@@ -19,6 +19,10 @@ Where `serde_json` has an equivalent, a test checks jiter's result against it.
 
 - `allocation.rs` replaces the global allocator with one that can be told to refuse a size, and checks that each
   serializer returns an error, rather than aborting, when it cannot grow its output.
+- `bounds.rs` builds documents meant to make a parser do more work per byte than usual, such as one key repeated,
+  strings of escapes, big integers, nesting at the depth limit and documents cut off at the end.
+  It checks that, for input 16 times larger, the time and the most memory held at once grow by no more than three times
+  that, through `JsonValue::parse`, partial mode, `Jiter::next_skip` and the serde deserializer.
 - The string and number decoders have property tests, written with [`proptest`](https://docs.rs/proptest), which
   compare the vector code with a scalar implementation, and string decoding with `serde_json`, on generated input.
 - The Python package is tested with pytest in
@@ -65,20 +69,30 @@ The inputs from those vulnerabilities are in json-cases, in `valid/known-vulnera
 `invalid/known-vulnerabilities/`, so jiter's tests run them on every change.
 As with the rest of the corpus, jiter must accept the valid ones and reject the invalid ones as `serde_json` does, and
 return the same value, apart from the known differences listed in the test.
+The `known_vulnerabilities` test also checks that `Jiter::next_skip` accepts each document that parses, and that each
+partial mode returns the same value or the same error, unless the document is cut off or has trailing characters.
 
 ## Fuzzing
 
-Three [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets in
+Five [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets in
 [`crates/fuzz`](https://github.com/pydantic/jiter/tree/main/crates/fuzz) each compare jiter with another
 implementation:
 
 - `compare_to_serde` parses the input with `JsonValue::parse` and with `serde_json`, and checks that they agree on the
   value or on the error, apart from a list of known differences in the target.
   Floats, and integers too big for an `i64`, are compared approximately.
+  It does the same for jiter's serde deserializer, reading into a `serde_json::Value`.
 - `compare_skip` checks that `Jiter::next_skip` accepts exactly the documents `JsonValue::parse` does, and stops at the
   same position on an error.
 - `serialize` writes generated values with `JsonValue::to_json` and `to_json_pretty`, and with `jiter::serde::to_vec`,
   `to_vec_pretty` and `write_to_vec`, and checks that the bytes are those `serde_json` writes.
+  A `JsonValue` that contains an integer too big for an `i64` is left out of the byte comparison, since the target
+  passes it to `serde_json` as a string.
+- `partial` parses the input in each partial mode.
+  A complete document must give the same value as a normal parse, and up to 2048 of its prefixes must each give a value
+  that the full one extends, or an error for running out of input.
+- `python` builds Python objects with `PythonParse`, in every combination of string cache and partial mode, and checks
+  that they equal the result of `JsonValue::parse` converted to Python.
 
 Each runs for five minutes in CI, with the address sanitizer, and `compare_to_serde` runs on both Linux and macOS, so
 on both sets of vector code.
@@ -89,6 +103,8 @@ on both sets of vector code.
 undefined behaviour, such as a read out of bounds, a misaligned or dangling pointer, or a data race.
 CI runs the library's unit tests and the `main`, `serde` and `mutants` test suites under Miri, on x86-64 and on
 aarch64, so the `unsafe` code in both vector implementations is checked.
+It also runs the `known_vulnerabilities` test under Miri, on the documents up to 32 KB long, since Miri is too slow for
+the larger ones.
 
 ## Mutation testing
 
