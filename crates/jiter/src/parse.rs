@@ -317,6 +317,7 @@ impl<'j, W: Whitespace> Parser<'j, W> {
     }
 
     /// private method to get an object key, then consume the colon which should follow
+    #[inline]
     fn object_key<'t, D: AbstractStringDecoder<'t, 'j>>(&mut self, tape: &'t mut Tape) -> Result<D::Output, JsonError>
     where
         'j: 't,
