@@ -282,8 +282,7 @@ impl<'j> Parser<'j> {
 /// The index of the first byte from `index` on that is not whitespace, or `data.len()`. Runs of
 /// spaces, which is what indentation is, are skipped eight bytes at a time.
 ///
-/// Cold so that the call stays out of the way of a caller that meets no whitespace.
-#[cold]
+/// Out of line so that the many callers `eat_whitespace` is inlined into stay small.
 #[inline(never)]
 fn skip_whitespace(data: &[u8], mut index: usize) -> usize {
     // mutants-timeout: `with 1` the parser never finishes
