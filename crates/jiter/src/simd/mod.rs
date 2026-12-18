@@ -12,7 +12,7 @@ mod x86_64;
 pub(crate) use fallback_int::decode_int_chunk as decode_int_chunk_small;
 pub(crate) use number::{NumberChunk, decode_number_chunk};
 #[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", target_endian = "little")))]
-pub(crate) use structural::{MIN_INPUT as SKIP_MIN_INPUT, skip_container};
+pub(crate) use structural::skip_rest_of_containers;
 
 use crate::errors::JsonError;
 use crate::number_decoder::IntChunk;

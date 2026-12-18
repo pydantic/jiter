@@ -1,20 +1,24 @@
 //! Skipping arrays and objects with 64-byte structural bitmaps.
 //!
-//! [`skip_container`] finds the end of the array or object at `start` without visiting each
-//! value in turn. Every 64-byte block is classified into bit-per-byte masks (quotes,
+//! [`skip_rest_of_containers`] finds the end of the arrays and objects open at a position, without
+//! visiting each value in turn. `take_value_skip` walks a container value by value first, and
+//! hands it to the scan once the walk has gone 64 bytes into it, so that small containers do not
+//! pay for a block. Every 64-byte block is classified into bit-per-byte masks (quotes,
 //! backslashes, brackets, commas and the other structural characters, whitespace, control
 //! characters); escaped quotes are removed with the backslash-parity trick, the in-string mask
 //! is a prefix xor of the real quotes, and the container ends where the bracket depth returns
 //! to zero. Blocks that lie inside a string need only a check for a quote, backslash or
 //! control character. The grammar is checked per block from what each token follows, numbers
 //! and literals from digit and dot masks or, when those do not settle it, with the decoders
-//! the per-value skip uses, and escapes with its escape check, so the language accepted is
-//! exactly the one `take_value_skip_per_value` accepts.
+//! the per-value skip uses, and escapes with its escape check. The scan accepts nothing the
+//! per-value skip rejects. It is stricter at the recursion limit: it counts every container,
+//! where the per-value skip does not count an empty one, so a document with an empty container
+//! one level past the limit is left to the per-value skip.
 //!
-//! The scan only says *whether* the container is valid. On anything else, the recursion limit
-//! included, it returns `None` and the caller runs the per-value skip from the same start,
-//! which reports the error where and as it always has: error parity is exact by construction
-//! and error handling stays off the hot path. Strings' UTF-8 is not checked, as it never was
+//! The scan only says *whether* the rest is valid. On anything else, the recursion limit
+//! included, it returns `None` and the walk goes on value by value from where it handed over,
+//! reporting the error where and as it always has: error parity is exact by construction and
+//! error handling stays off the hot path. Strings' UTF-8 is not checked, as it never was
 //! on this path.
 
 use crate::number_decoder::{AbstractNumberDecoder, NumberRange};
@@ -48,21 +52,55 @@ pub(crate) struct DigitMasks {
     pub(crate) dot: u64,
 }
 
-/// The index just past the array or object starting at `start`, or `None` if it is not valid
-/// JSON, nests deeper than `recursion_limit`, or is unterminated.
+/// The index just past the containers that are open at `pos`, which is just after a value in
+/// the innermost of them, or `None` if the rest is not valid JSON, nests deeper than
+/// `recursion_limit`, or is unterminated.
+///
+/// # Arguments
+///
+/// - `data`: the whole input
+/// - `pos`: the index just past a value, inside `depth` open containers
+/// - `depth`: how many containers are open, at least one
+/// - `objects`: which of them are objects, the outermost at bit 0 of the first word
+/// - `recursion_limit`: how many containers may be open at once
+/// - `allow_inf_nan`: whether `NaN`, `Infinity` and `-Infinity` are values
+pub(crate) fn skip_rest_of_containers(
+    data: &[u8],
+    pos: usize,
+    depth: usize,
+    objects: [u64; 4],
+    recursion_limit: u8,
+    allow_inf_nan: bool,
+) -> Option<usize> {
+    // mutants-equivalent: `with None` only speed, the walk goes on when the scan declines
+    debug_assert!(depth >= 1, "no container is open");
+    let level = depth - 1;
+    let scanner = Scanner {
+        last: Last::Value,
+        in_object: u8::from(objects[level / 64] & (1 << (level % 64)) != 0),
+        depth,
+        objects,
+        ..Scanner::new(data, pos, recursion_limit, allow_inf_nan)
+    };
+    // SAFETY: SSE2 / NEON are baseline features of the targets that compile this module.
+    unsafe { scan(scanner, pos) }
+}
+
+/// The index just past the array or object starting at `start`, as [`skip_rest_of_containers`].
+#[cfg(test)]
 pub(crate) fn skip_container(data: &[u8], start: usize, recursion_limit: u8, allow_inf_nan: bool) -> Option<usize> {
     debug_assert!(matches!(data.get(start), Some(b'[' | b'{')), "not at a container");
     // SAFETY: SSE2 / NEON are baseline features of the targets that compile this module.
-    unsafe { skip_container_impl(data, start, recursion_limit, allow_inf_nan) }
+    unsafe { scan(Scanner::new(data, start, recursion_limit, allow_inf_nan), start) }
 }
 
-/// Carries the architecture's baseline vector feature so the block classifiers inline into
-/// the loop; the compiler will not inline them into a function without it.
+/// Run `scanner` from the block at `pos`. Carries the architecture's baseline vector feature so
+/// the block classifiers inline into the loop; the compiler will not inline them into a function
+/// without it.
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "sse2"))]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
-fn skip_container_impl(data: &[u8], start: usize, recursion_limit: u8, allow_inf_nan: bool) -> Option<usize> {
-    let mut scanner = Scanner::new(data, start, recursion_limit, allow_inf_nan);
-    let mut pos = start;
+fn scan(mut scanner: Scanner, mut pos: usize) -> Option<usize> {
+    let data = scanner.data;
     let mut tail = [b' '; 64];
     loop {
         let (block, real) = block_at(data, pos, &mut tail);
@@ -141,10 +179,6 @@ fn prefix_xor(mut x: u64) -> u64 {
     x ^= x << 32;
     x
 }
-
-/// With fewer bytes than this left in the input, the per-value skip beats the scan's fixed cost
-/// per block; callers should not bother with the scan.
-pub(crate) const MIN_INPUT: usize = 128;
 
 /// Bits `from..to` set, for `from` and `to` up to 64.
 #[inline(always)]
@@ -601,7 +635,7 @@ mod tests {
     use crate::errors::{DEFAULT_RECURSION_LIMIT, JsonErrorType};
     use crate::parse::Parser;
     use crate::string_decoder::Tape;
-    use crate::value::take_value_skip_per_value;
+    use crate::value::{take_value_skip, take_value_skip_per_value};
 
     /// The masks a block should produce, byte by byte: quote, backslash, structural, brackets,
     /// comma, whitespace, control, digit, dot.
@@ -844,20 +878,47 @@ mod tests {
 
     /// The per-value skip's verdict on the value at the start of `data`.
     fn per_value_skip(data: &[u8], allow_inf_nan: bool) -> SkipResult {
+        skip_outcome(data, allow_inf_nan, DEFAULT_RECURSION_LIMIT, false)
+    }
+
+    /// The verdict of `take_value_skip`, which hands long containers over to the scan, or with
+    /// `scan` false of the per-value skip alone.
+    fn skip_outcome(data: &[u8], allow_inf_nan: bool, recursion_limit: u8, scan: bool) -> SkipResult {
         let mut parser = Parser::new(data);
         let mut tape = Tape::default();
         parser
             .peek()
             .and_then(|peek| {
-                take_value_skip_per_value(peek, &mut parser, &mut tape, DEFAULT_RECURSION_LIMIT, allow_inf_nan)
+                if scan {
+                    take_value_skip(peek, &mut parser, &mut tape, recursion_limit, allow_inf_nan)
+                } else {
+                    take_value_skip_per_value(peek, &mut parser, &mut tape, recursion_limit, allow_inf_nan)
+                }
             })
             .map(|()| parser.index)
             .map_err(|e| (e.error_type, e.index))
     }
 
+    /// `take_value_skip` gives the per-value skip's verdict, error kind and index included, at
+    /// several recursion limits: the scan takes over from the walk part way through a container.
+    fn assert_handover_agrees(data: &[u8], allow_inf_nan: bool) -> Result<(), TestCaseError> {
+        for limit in [1, 2, 3, 5, DEFAULT_RECURSION_LIMIT] {
+            prop_assert_eq!(
+                skip_outcome(data, allow_inf_nan, limit, true),
+                skip_outcome(data, allow_inf_nan, limit, false),
+                "limit={} allow_inf_nan={} on {:?}",
+                limit,
+                allow_inf_nan,
+                String::from_utf8_lossy(data)
+            );
+        }
+        Ok(())
+    }
+
     /// Both skips must agree on the container at the start of `data`: the same end when it
     /// is valid, a rejection from the scan whenever the per-value skip errors.
     fn assert_agree(data: &[u8], allow_inf_nan: bool) -> Result<(), TestCaseError> {
+        assert_handover_agrees(data, allow_inf_nan)?;
         if !matches!(data.first(), Some(b'[' | b'{')) {
             return Ok(());
         }
@@ -901,7 +962,25 @@ mod tests {
     /// skip reports, the recursion limit on both sides, and what follows a container's end.
     fn edge_cases() -> Vec<String> {
         let deep = |n: usize| format!("{}1{}", "[".repeat(n), "]".repeat(n));
+        let ones = "1,".repeat(40);
         vec![
+            // the scan takes over inside an array whose depth an object held before
+            format!(r#"[{{"k":[1]}},[{ones}1]]"#),
+            format!(r#"{{"a":[{{"k":{{"j":1}}}},{{"m":[{ones}1]}}]}}"#),
+            // ... and the rest is invalid, past where it takes over
+            format!(r#"[{{"k":[1]}},[{ones}1}}]"#),
+            format!("[{ones}1,]"),
+            // ... and closed with the other kind of bracket
+            format!(r#"{{"a":"{ones}"]"#),
+            format!(r#"["{ones}"}}"#),
+            format!(r#"{{"a":["{ones}"]]"#),
+            format!(r#"[{{"a":"{ones}"]]"#),
+            format!(r#"{{"a":[{ones}1],"b" 1}}"#),
+            format!("[{ones}[[[[1]]]]]"),
+            format!("[{ones}{}]", deep(250)),
+            // an empty container one level past the limit, which only the scan counts
+            format!("[{ones}[[[[]]]]]"),
+            format!("[{ones}[[[[1]]]]]"),
             "[]".into(),
             "{}".into(),
             "[ ]".into(),
@@ -1042,6 +1121,7 @@ mod tests {
                     want.clone().ok(),
                     "allow_inf_nan={allow_inf_nan} on {case:?}: per-value skip {want:?}"
                 );
+                assert_handover_agrees(data, allow_inf_nan).unwrap();
             }
         }
     }
