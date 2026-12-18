@@ -145,7 +145,6 @@ Through the Rust crate:
 - [Langfuse](https://github.com/langfuse/langfuse), in its native module for processing OpenTelemetry data.
 - [Sail](https://github.com/lakehq/sail), a Spark-compatible engine, in its SQL JSON functions.
 - [Spice.ai](https://github.com/spiceai/spiceai).
-- [Arroyo](https://github.com/ArroyoSystems/arroyo), a stream processing engine.
 - [primp](https://github.com/deedy5/primp), a Python HTTP client, for `response.json()`.
 - [protobuf-py](https://github.com/bufbuild/protobuf-py), Buf's Protocol Buffers library for Python, to parse the
   JSON form of messages.

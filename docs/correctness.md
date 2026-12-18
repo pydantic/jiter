@@ -63,8 +63,8 @@ Each entry describes the mechanism and how to check another library for the same
 
 The inputs from those vulnerabilities are in json-cases, in `valid/known-vulnerabilities/` and
 `invalid/known-vulnerabilities/`, so jiter's tests run them on every change.
-jiter must accept every valid one and return the same value as `serde_json`, and must reject every invalid one without
-reading past the end of the input.
+As with the rest of the corpus, jiter must accept the valid ones and reject the invalid ones as `serde_json` does, and
+return the same value, apart from the known differences listed in the test.
 
 ## Fuzzing
 
@@ -73,11 +73,12 @@ Three [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets in
 implementation:
 
 - `compare_to_serde` parses the input with `JsonValue::parse` and with `serde_json`, and checks that they agree on the
-  value or on the error and its position.
+  value or on the error, apart from a list of known differences in the target.
+  Floats, and integers too big for an `i64`, are compared approximately.
 - `compare_skip` checks that `Jiter::next_skip` accepts exactly the documents `JsonValue::parse` does, and stops at the
   same position on an error.
-- `serialize` writes generated values with `JsonWriter` and with `jiter::serde::to_vec`, and checks that the bytes are
-  those `serde_json` writes.
+- `serialize` writes generated values with `JsonValue::to_json` and `to_json_pretty`, and with `jiter::serde::to_vec`,
+  `to_vec_pretty` and `write_to_vec`, and checks that the bytes are those `serde_json` writes.
 
 Each runs for five minutes in CI, with the address sanitizer, and `compare_to_serde` runs on both Linux and macOS, so
 on both sets of vector code.
@@ -95,8 +96,8 @@ aarch64, so the `unsafe` code in both vector implementations is checked.
 or a function's body with a default value, and runs the tests against each one.
 A change that no test fails on, a "surviving mutant", is behaviour that nothing checks.
 
-CI runs it on every pull request, over only the lines the pull request changes, and lists the surviving mutants in the
-job's summary.
+CI runs it on every pull request, over only the lines the pull request changes.
+The job's summary lists the surviving mutants and timeouts that no comment accounts for.
 A survivor is dealt with in one of two ways:
 
 - If the mutant changes behaviour a caller could see, a test is added that fails with it.
@@ -127,7 +128,7 @@ Tests added to catch mutants found this way are in
 jiter is scanned by [Veria Labs](https://verialabs.com/), whose tools look for vulnerabilities in open source code.
 
 jiter is a dependency of the `openai` and `anthropic` Python SDKs (see [Projects using jiter](index.md#projects-using-jiter)),
-and AI labs such as OpenAI and Anthropic test their dependencies, jiter among them, for security issues.
+and AI labs such as OpenAI test their dependencies, jiter among them, for security issues.
 
 Issues found this way are reported privately and fixed before they are made public.
 To report a vulnerability, use [GitHub's private reporting](https://github.com/pydantic/jiter/security/advisories/new).
