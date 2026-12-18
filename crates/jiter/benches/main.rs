@@ -350,8 +350,9 @@ document_case!(citm_catalog);
 
 /// `next_skip` is one code path that decodes neither numbers nor strings, so it is benchmarked
 /// over a few shapes rather than over every file `test_cases!` covers: `big` for a large mixed
-/// document, `pass1`/`pass2` for a shallow grab-bag and a deep nest, and `string_array` and
-/// `unicode_dense` for the ASCII and non-ASCII string scanners it does still run.
+/// document, `pass1`/`pass2` for a shallow grab-bag and a deep nest, `string_array` and
+/// `unicode_dense` for the ASCII and non-ASCII string scanners it does still run, and
+/// `massive_ints_array` and `true_array` for dense runs of number and literal tokens.
 macro_rules! skip_case {
     ($file_name:ident) => {
         paste::item! {
@@ -368,6 +369,36 @@ skip_case!(pass1);
 skip_case!(pass2);
 skip_case!(string_array);
 skip_case!(unicode_dense);
+skip_case!(massive_ints_array);
+skip_case!(true_array);
+
+/// `next_skip` on each element of an array of small containers, most of them shorter than the
+/// distance after which a container is handed over to the structural scan, as serde's
+/// `deserialize_ignored_any` sees them in members such as `"tags": []` or `"indices": [3, 9]`.
+fn small_containers_jiter_skip_each(c: &mut Criterion) {
+    let elements = [
+        "[]",
+        "{}",
+        "[1,2]",
+        r#"{"a":1}"#,
+        "[117,140]",
+        r#"{"id":123,"name":"abc","tags":["x","y"]}"#,
+        "[-65.613616999999977,43.420273000000009]",
+        r#"{"id":1234567,"name":"some longer name here","tags":["alpha","beta","gamma"],"ok":true,"score":1.5}"#,
+    ];
+    let json = format!("[{}]", vec![elements.join(","); 100].join(","));
+    let json_data = black_box(json.as_bytes());
+    c.bench_function("small_containers_jiter_skip_each", |bench| {
+        bench.iter(|| {
+            let mut jiter = Jiter::new(json_data);
+            let mut next = jiter.next_array().unwrap();
+            while next.is_some() {
+                jiter.next_skip().unwrap();
+                next = jiter.array_step().unwrap();
+            }
+        });
+    });
+}
 
 // https://json.org/JSON_checker/test/pass1.json
 // see https://github.com/python/cpython/blob/main/Lib/test/test_json/test_pass1.py
@@ -434,6 +465,7 @@ criterion_group!(
     benches,
     big_jiter_iter,
     big_jiter_skip,
+    small_containers_jiter_skip_each,
     big_jiter_value,
     big_serde_value,
     bigints_array_jiter_iter,
@@ -452,6 +484,7 @@ criterion_group!(
     long_significand_floats_jiter_value,
     long_significand_floats_serde_value,
     massive_ints_array_jiter_iter,
+    massive_ints_array_jiter_skip,
     massive_ints_array_jiter_value,
     massive_ints_array_serde_value,
     medium_response_jiter_iter,
@@ -486,6 +519,7 @@ criterion_group!(
     string_array_jiter_value_owned,
     string_array_serde_value,
     true_array_jiter_iter,
+    true_array_jiter_skip,
     true_array_jiter_value,
     true_array_serde_value,
     true_object_jiter_iter,

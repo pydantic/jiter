@@ -873,6 +873,31 @@ pub(crate) fn take_value_skip(
     recursion_limit: u8,
     allow_inf_nan: bool,
 ) -> Result<(), JsonError> {
+    skip_value::<true>(peek, parser, tape, recursion_limit, allow_inf_nan)
+}
+
+/// As [`take_value_skip`], walking every value: never handing over to the structural scan.
+#[cfg(test)]
+pub(crate) fn take_value_skip_per_value(
+    peek: Peek,
+    parser: &mut Parser,
+    tape: &mut Tape,
+    recursion_limit: u8,
+    allow_inf_nan: bool,
+) -> Result<(), JsonError> {
+    skip_value::<false>(peek, parser, tape, recursion_limit, allow_inf_nan)
+}
+
+/// With `SCAN`, an array or object that has run past [`SCAN_AFTER`] bytes is handed over to the
+/// structural scan where SIMD is available.
+#[inline(always)]
+fn skip_value<const SCAN: bool>(
+    peek: Peek,
+    parser: &mut Parser,
+    tape: &mut Tape,
+    recursion_limit: u8,
+    allow_inf_nan: bool,
+) -> Result<(), JsonError> {
     match peek {
         Peek::True => parser.consume_true(),
         Peek::False => parser.consume_false(),
@@ -880,14 +905,14 @@ pub(crate) fn take_value_skip(
         Peek::String => parser.consume_string::<StringDecoderRange>(tape, false).map(drop),
         Peek::Array => {
             if let Some(next_peek) = parser.array_first()? {
-                take_value_skip_recursive(next_peek, ARRAY, parser, tape, recursion_limit, allow_inf_nan)
+                take_value_skip_recursive::<SCAN>(next_peek, ARRAY, parser, tape, recursion_limit, allow_inf_nan)
             } else {
                 Ok(())
             }
         }
         Peek::Object => {
             if parser.object_first::<StringDecoderRange>(tape)?.is_some() {
-                take_value_skip_recursive(parser.peek()?, OBJECT, parser, tape, recursion_limit, allow_inf_nan)
+                take_value_skip_recursive::<SCAN>(parser.peek()?, OBJECT, parser, tape, recursion_limit, allow_inf_nan)
             } else {
                 Ok(())
             }
@@ -926,8 +951,57 @@ impl ContainerKinds {
     }
 }
 
+/// How many bytes of an array or object, from its first value, [`take_value_skip`] walks value by
+/// value before it hands the rest to the structural scan, whose fixed cost per 64-byte block is more than a small
+/// container costs to walk.
+#[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", target_endian = "little")))]
+const SCAN_AFTER: usize = 64;
+
+/// Hand the containers open in `take_value_skip_recursive` over to the structural scan, and if it
+/// accepts them move `parser` past them and return true.
+///
+/// # Arguments
+///
+/// - `parser`: just past a value in the innermost open container
+/// - `outer`, `depth`: the kinds of the containers around the innermost, and how many there are
+/// - `innermost`: whether the innermost is an [`ARRAY`] or an [`OBJECT`]
+/// - `recursion_limit`, `allow_inf_nan`: as for [`take_value_skip`]
+#[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", target_endian = "little")))]
+#[cold]
+#[inline(never)]
+fn scan_rest(
+    parser: &mut Parser,
+    outer: &ContainerKinds,
+    depth: usize,
+    innermost: bool,
+    recursion_limit: u8,
+    allow_inf_nan: bool,
+) -> bool {
+    let mut kinds = ContainerKinds(outer.0);
+    kinds.set(depth, innermost);
+    let end = crate::simd::skip_rest_of_containers(
+        parser.data,
+        parser.index,
+        depth + 1,
+        kinds.0,
+        recursion_limit,
+        allow_inf_nan,
+    );
+    if let Some(end) = end {
+        parser.index = end;
+    }
+    end.is_some()
+}
+
+/// # Arguments
+///
+/// - `peek`: the first value of the container
+/// - `current_recursion`: whether the container is an [`ARRAY`] or an [`OBJECT`]
+/// - `parser`, `tape`: as for [`take_value_skip`]
+/// - `recursion_limit`: how many containers may be open below this one
+/// - `allow_inf_nan`: whether `NaN`, `Infinity` and `-Infinity` are values
 #[inline(never)] // this is an iterative algo called only from take_value_skip, no point in inlining
-fn take_value_skip_recursive(
+fn take_value_skip_recursive<const SCAN: bool>(
     mut peek: Peek,
     mut current_recursion: bool,
     parser: &mut Parser,
@@ -936,8 +1010,14 @@ fn take_value_skip_recursive(
     allow_inf_nan: bool,
 ) -> Result<(), JsonError> {
     let mut recursion_stack = ContainerKinds::default();
+    #[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", target_endian = "little")))]
+    let limit = recursion_limit;
     let recursion_limit: usize = recursion_limit.into();
     let mut current_recursion_depth = 0;
+    // the scan is tried once, when the walk first passes this index after a value
+    #[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", target_endian = "little")))]
+    // mutants-equivalent: `+ with *` only speed, the walk and the scan agree wherever it hands over
+    let mut scan_at = if SCAN { parser.index + SCAN_AFTER } else { usize::MAX };
 
     macro_rules! push_recursion {
         ($next_peek:expr, $value:expr) => {
@@ -985,6 +1065,24 @@ fn take_value_skip_recursive(
                             e
                         }
                     })?;
+            }
+        }
+
+        #[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", target_endian = "little")))]
+        // mutants-timeout: `>= with <` the scan is retried after every value, quadratic
+        if parser.index >= scan_at {
+            // The scan only says whether the rest is valid. If it is not, the walk goes on from
+            // here and reports the error where and as it always has.
+            scan_at = usize::MAX;
+            if scan_rest(
+                parser,
+                &recursion_stack,
+                current_recursion_depth,
+                current_recursion,
+                limit,
+                allow_inf_nan,
+            ) {
+                return Ok(());
             }
         }
 
