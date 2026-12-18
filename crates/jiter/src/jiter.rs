@@ -336,6 +336,7 @@ impl<'j> Jiter<'j> {
     }
 
     /// Peek at the next value in an array.
+    #[inline]
     pub fn array_step(&mut self) -> Result<Option<Peek>, JiterError> {
         self.parser.array_step().map_err(Into::into)
     }
