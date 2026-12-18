@@ -904,18 +904,15 @@ fn skip_value<const SCAN: bool>(
         Peek::Null => parser.consume_null(),
         Peek::String => parser.consume_string::<StringDecoderRange>(tape, false).map(drop),
         Peek::Array => {
-            let start = parser.index;
             if let Some(next_peek) = parser.array_first()? {
-                take_value_skip_recursive::<SCAN>(next_peek, ARRAY, start, parser, tape, recursion_limit, allow_inf_nan)
+                take_value_skip_recursive::<SCAN>(next_peek, ARRAY, parser, tape, recursion_limit, allow_inf_nan)
             } else {
                 Ok(())
             }
         }
         Peek::Object => {
-            let start = parser.index;
             if parser.object_first::<StringDecoderRange>(tape)?.is_some() {
-                let peek = parser.peek()?;
-                take_value_skip_recursive::<SCAN>(peek, OBJECT, start, parser, tape, recursion_limit, allow_inf_nan)
+                take_value_skip_recursive::<SCAN>(parser.peek()?, OBJECT, parser, tape, recursion_limit, allow_inf_nan)
             } else {
                 Ok(())
             }
@@ -954,8 +951,8 @@ impl ContainerKinds {
     }
 }
 
-/// How many bytes of an array or object [`take_value_skip`] walks value by value before it hands
-/// the rest to the structural scan, whose fixed cost per 64-byte block is more than a small
+/// How many bytes of an array or object, from its first value, [`take_value_skip`] walks value by
+/// value before it hands the rest to the structural scan, whose fixed cost per 64-byte block is more than a small
 /// container costs to walk.
 #[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", target_endian = "little")))]
 const SCAN_AFTER: usize = 64;
@@ -1000,16 +997,13 @@ fn scan_rest(
 ///
 /// - `peek`: the first value of the container
 /// - `current_recursion`: whether the container is an [`ARRAY`] or an [`OBJECT`]
-/// - `start`: the index of the container's opening bracket
 /// - `parser`, `tape`: as for [`take_value_skip`]
 /// - `recursion_limit`: how many containers may be open below this one
 /// - `allow_inf_nan`: whether `NaN`, `Infinity` and `-Infinity` are values
 #[inline(never)] // this is an iterative algo called only from take_value_skip, no point in inlining
-#[allow(clippy::too_many_arguments)]
 fn take_value_skip_recursive<const SCAN: bool>(
     mut peek: Peek,
     mut current_recursion: bool,
-    #[allow(unused_variables)] start: usize,
     parser: &mut Parser,
     tape: &mut Tape,
     recursion_limit: u8,
@@ -1023,7 +1017,7 @@ fn take_value_skip_recursive<const SCAN: bool>(
     // the scan is tried once, when the walk first passes this index after a value
     #[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", target_endian = "little")))]
     // mutants-equivalent: `+ with *` only speed, the walk and the scan agree wherever it hands over
-    let mut scan_at = if SCAN { start + SCAN_AFTER } else { usize::MAX };
+    let mut scan_at = if SCAN { parser.index + SCAN_AFTER } else { usize::MAX };
 
     macro_rules! push_recursion {
         ($next_peek:expr, $value:expr) => {
