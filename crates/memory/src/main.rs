@@ -81,10 +81,23 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        // the old block is held until the new one is filled
-        Self::grow(new_size);
-        HELD.fetch_sub(layout.size(), Relaxed);
-        unsafe { System.realloc(ptr, layout, new_size) }
+        let new = unsafe { System.realloc(ptr, layout, new_size) };
+        if new.is_null() {
+            return new;
+        }
+        if new == ptr {
+            // resized in place
+            if new_size >= layout.size() {
+                Self::grow(new_size - layout.size());
+            } else {
+                HELD.fetch_sub(layout.size() - new_size, Relaxed);
+            }
+        } else {
+            // moved: the old block is held until the new one is filled
+            Self::grow(new_size);
+            HELD.fetch_sub(layout.size(), Relaxed);
+        }
+        new
     }
 }
 
