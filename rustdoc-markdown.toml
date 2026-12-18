@@ -22,7 +22,7 @@ intro = """
 The pull parser, which reads a document one value at a time, and the types its methods return.
 See [the `Jiter` guide](../iterator.md) for how to use it.
 """
-items = ["Jiter", "Peek", "NumberInt", "NumberFloat", "NumberAny", "JiterResult"]
+items = ["Jiter", "Peek", "NumberInt", "NumberFloat", "NumberAny", "JiterResult", "Json", "Jsonc", "Whitespace"]
 
 [[page]]
 file = "writer"
