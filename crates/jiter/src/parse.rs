@@ -100,6 +100,7 @@ impl Whitespace for Jsonc {
         loop {
             match Json::eat_whitespace(data, index)? {
                 // `/` can't start a value, so if it's not a comment the caller errors on it
+                // mutants-timeout: `with true` a slash that does not start a comment is never moved past
                 b'/' if skip_comment(data, index) => {}
                 next => return Some(next),
             }
@@ -111,6 +112,7 @@ impl Whitespace for Jsonc {
 #[cold]
 #[inline(never)]
 fn skip_comment(data: &[u8], index: &mut usize) -> bool {
+    // mutants-timeout: `with true` a slash that does not start a comment is never moved past
     let start = *index + 2;
     match data.get(*index + 1) {
         Some(b'/') => {
@@ -123,6 +125,7 @@ fn skip_comment(data: &[u8], index: &mut usize) -> bool {
         Some(b'*') => {
             let mut i = start;
             while let Some(offset) = data.get(i..).and_then(|rest| rest.iter().position(|&b| b == b'*')) {
+                // mutants-timeout: `+ with *`, `+ with -` the scan stops moving at a star
                 i += offset + 1;
                 if data.get(i) == Some(&b'/') {
                     *index = i + 1;
