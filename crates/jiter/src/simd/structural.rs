@@ -86,14 +86,6 @@ pub(crate) fn skip_rest_of_containers(
     unsafe { scan(scanner, pos) }
 }
 
-/// The index just past the array or object starting at `start`, as [`skip_rest_of_containers`].
-#[cfg(test)]
-pub(crate) fn skip_container(data: &[u8], start: usize, recursion_limit: u8, allow_inf_nan: bool) -> Option<usize> {
-    debug_assert!(matches!(data.get(start), Some(b'[' | b'{')), "not at a container");
-    // SAFETY: SSE2 / NEON are baseline features of the targets that compile this module.
-    unsafe { scan(Scanner::new(data, start, recursion_limit, allow_inf_nan), start) }
-}
-
 /// Run `scanner` from the block at `pos`. Carries the architecture's baseline vector feature so
 /// the block classifiers inline into the loop; the compiler will not inline them into a function
 /// without it.
@@ -627,10 +619,17 @@ impl<'j> Scanner<'j> {
     }
 }
 
+/// The documents `tests/skip_scan.rs` skips, shared so that the tests below can hold the scan to
+/// the per-value walk on them.
+#[cfg(test)]
+#[path = "../../tests/skip_scan_cases/mod.rs"]
+mod skip_scan_cases;
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
 
+    use super::skip_scan_cases::{HANDOVER_AT, after_handover, apply, block_edge_cases, edge_cases, edit, json_text};
     use super::*;
     use crate::errors::{DEFAULT_RECURSION_LIMIT, JsonErrorType};
     use crate::parse::Parser;
@@ -777,364 +776,103 @@ mod tests {
         }
     }
 
-    fn json_string() -> impl Strategy<Value = String> {
-        prop_oneof![
-            4 => prop::collection::vec(
-                prop_oneof![
-                    8 => any::<char>(),
-                    1 => Just('"'), 1 => Just('\\'), 1 => Just('/'), 1 => Just('\n'), 1 => Just('\t'),
-                    1 => Just('{'), 1 => Just('}'), 1 => Just('['), 1 => Just(']'), 1 => Just(','),
-                    1 => Just('\u{1}'), 1 => Just('\u{1F600}'), 1 => Just('\u{e9}'),
-                ],
-                0..40,
-            )
-            .prop_map(|chars| serde_json::to_string(&chars.into_iter().collect::<String>()).unwrap()),
-            // long enough to span several blocks
-            1 => (60usize..300).prop_map(|n| format!("\"{}\"", "abcdefgh".repeat(n / 8 + 1))),
-            // explicit escapes, surrogate pairs included
-            1 => prop::sample::select(vec![
-                r#""éA""#, r#""😀""#, r#""a\\\"b""#, r#""\/\b\f\n\r\t""#,
-                r#""é tail""#, "\"\\\\\\\\\"",
-            ]).prop_map(str::to_string),
-        ]
-    }
-
-    fn json_number() -> impl Strategy<Value = String> {
-        prop_oneof![
-            any::<i64>().prop_map(|i| i.to_string()),
-            "-?(0|[1-9][0-9]{0,25})(\\.[0-9]{1,30})?([eE][+-]?[0-9]{1,3})?",
-            any::<f64>()
-                .prop_filter("finite", |f| f.is_finite())
-                .prop_map(|f| format!("{f:?}")),
-            prop::sample::select(vec!["NaN", "Infinity", "-Infinity"]).prop_map(str::to_string),
-        ]
-    }
-
-    /// Well-formed documents (bar the `NaN`/`Infinity` extension, which only `allow_inf_nan`
-    /// admits), with varied whitespace, as text so number spellings are generated too.
-    fn json_text() -> impl Strategy<Value = String> {
-        let ws = prop::sample::select(vec!["", " ", "\n", "\t ", " \r\n  "]);
-        let leaf = prop_oneof![
-            Just("null".to_string()),
-            Just("true".to_string()),
-            Just("false".to_string()),
-            json_number(),
-            json_string(),
-        ];
-        leaf.prop_recursive(6, 80, 8, move |inner| {
-            let ws2 = ws.clone();
-            prop_oneof![
-                (prop::collection::vec(inner.clone(), 0..8), ws.clone())
-                    .prop_map(|(items, w)| { format!("[{w}{}{w}]", items.join(&format!("{w},{w}"))) }),
-                (prop::collection::vec((json_string(), inner), 0..8), ws2).prop_map(|(entries, w)| {
-                    let body = entries
-                        .iter()
-                        .map(|(k, v)| format!("{k}{w}:{w}{v}"))
-                        .collect::<Vec<_>>()
-                        .join(&format!("{w},{w}"));
-                    format!("{{{w}{body}{w}}}")
-                }),
-            ]
-        })
-    }
-
-    /// A single edit that usually breaks a document.
-    #[derive(Debug, Clone)]
-    enum Edit {
-        Replace(prop::sample::Index, u8),
-        Insert(prop::sample::Index, u8),
-        Delete(prop::sample::Index),
-        Truncate(prop::sample::Index),
-    }
-
-    fn edit() -> impl Strategy<Value = Edit> {
-        let byte = prop::sample::select(b"\"\\{}[]:, x0-.e\x01\xc3u".to_vec());
-        prop_oneof![
-            (any::<prop::sample::Index>(), byte.clone()).prop_map(|(i, b)| Edit::Replace(i, b)),
-            (any::<prop::sample::Index>(), byte).prop_map(|(i, b)| Edit::Insert(i, b)),
-            any::<prop::sample::Index>().prop_map(Edit::Delete),
-            any::<prop::sample::Index>().prop_map(Edit::Truncate),
-        ]
-    }
-
-    fn apply(data: &mut Vec<u8>, edit: &Edit) {
-        if data.is_empty() {
-            return;
-        }
-        match *edit {
-            Edit::Replace(i, b) => {
-                let at = i.index(data.len());
-                data[at] = b;
-            }
-            Edit::Insert(i, b) => data.insert(i.index(data.len() + 1), b),
-            Edit::Delete(i) => {
-                data.remove(i.index(data.len()));
-            }
-            Edit::Truncate(i) => data.truncate(i.index(data.len() + 1)),
-        }
-    }
-
     type SkipResult = Result<usize, (JsonErrorType, usize)>;
 
-    /// The per-value skip's verdict on the value at the start of `data`.
-    fn per_value_skip(data: &[u8], allow_inf_nan: bool) -> SkipResult {
-        skip_outcome(data, allow_inf_nan, DEFAULT_RECURSION_LIMIT, false)
-    }
-
-    /// The verdict of `take_value_skip`, which hands long containers over to the scan, or with
-    /// `scan` false of the per-value skip alone.
-    fn skip_outcome(data: &[u8], allow_inf_nan: bool, recursion_limit: u8, scan: bool) -> SkipResult {
+    /// `take_value_skip` on the value at the start of `data`, or with `scan` false the per-value
+    /// walk alone: where the value ends, or the error.
+    fn skip_outcome(data: &[u8], recursion_limit: u8, scan: bool) -> SkipResult {
         let mut parser = Parser::new(data);
         let mut tape = Tape::default();
         parser
             .peek()
             .and_then(|peek| {
                 if scan {
-                    take_value_skip(peek, &mut parser, &mut tape, recursion_limit, allow_inf_nan)
+                    take_value_skip(peek, &mut parser, &mut tape, recursion_limit, false)
                 } else {
-                    take_value_skip_per_value(peek, &mut parser, &mut tape, recursion_limit, allow_inf_nan)
+                    take_value_skip_per_value(peek, &mut parser, &mut tape, recursion_limit, false)
                 }
             })
             .map(|()| parser.index)
             .map_err(|e| (e.error_type, e.index))
     }
 
-    /// `take_value_skip` gives the per-value skip's verdict, error kind and index included, at
-    /// several recursion limits: the scan takes over from the walk part way through a container.
-    fn assert_handover_agrees(data: &[u8], allow_inf_nan: bool) -> Result<(), TestCaseError> {
-        for limit in [1, 2, 3, 5, DEFAULT_RECURSION_LIMIT] {
-            prop_assert_eq!(
-                skip_outcome(data, allow_inf_nan, limit, true),
-                skip_outcome(data, allow_inf_nan, limit, false),
-                "limit={} allow_inf_nan={} on {:?}",
-                limit,
-                allow_inf_nan,
-                String::from_utf8_lossy(data)
-            );
+    /// The scan, taking over from the walk as `take_value_skip` has it do, gives the walk's
+    /// verdict on `data`: where it ends if it is valid, and a rejection if not. Through the public
+    /// API a scan that rejected too much would only be slower, since the walk then takes over.
+    fn assert_scan_agrees(data: &[u8]) -> Result<(), TestCaseError> {
+        for placed in after_handover(data) {
+            for allow_inf_nan in [false, true] {
+                let mut parser = Parser::new(&placed);
+                let mut tape = Tape::default();
+                let walked = parser
+                    .peek()
+                    .and_then(|peek| {
+                        take_value_skip_per_value(peek, &mut parser, &mut tape, DEFAULT_RECURSION_LIMIT, allow_inf_nan)
+                    })
+                    .map(|()| parser.index);
+                let scanned =
+                    skip_rest_of_containers(&placed, HANDOVER_AT, 1, [0; 4], DEFAULT_RECURSION_LIMIT, allow_inf_nan);
+                prop_assert_eq!(
+                    scanned,
+                    walked.as_ref().ok().copied(),
+                    "allow_inf_nan={} on {:?}: walk {:?}",
+                    allow_inf_nan,
+                    String::from_utf8_lossy(&placed),
+                    walked
+                );
+            }
         }
-        Ok(())
-    }
-
-    /// Both skips must agree on the container at the start of `data`: the same end when it
-    /// is valid, a rejection from the scan whenever the per-value skip errors.
-    fn assert_agree(data: &[u8], allow_inf_nan: bool) -> Result<(), TestCaseError> {
-        assert_handover_agrees(data, allow_inf_nan)?;
-        if !matches!(data.first(), Some(b'[' | b'{')) {
-            return Ok(());
-        }
-        let want = per_value_skip(data, allow_inf_nan);
-        let got = skip_container(data, 0, DEFAULT_RECURSION_LIMIT, allow_inf_nan);
-        prop_assert_eq!(
-            got,
-            want.clone().ok(),
-            "allow_inf_nan={} on {:?}: per-value skip {:?}",
-            allow_inf_nan,
-            String::from_utf8_lossy(data),
-            want
-        );
         Ok(())
     }
 
     proptest! {
-        // 20k cases of each ran on both architectures while this was written; enough here to
-        // catch a regression without slowing the suite
         #![proptest_config(ProptestConfig::with_cases(1000))]
 
         #[test]
-        fn agrees_with_per_value_skip_on_valid_documents(json in json_text()) {
-            assert_agree(json.as_bytes(), false)?;
-            assert_agree(json.as_bytes(), true)?;
+        fn scan_agrees_with_walk_on_valid_documents(json in json_text()) {
+            assert_scan_agrees(json.as_bytes())?;
         }
 
         #[test]
-        fn agrees_with_per_value_skip_on_edited_documents(json in json_text(), edits in prop::collection::vec(edit(), 1..3)) {
+        fn scan_agrees_with_walk_on_edited_documents(json in json_text(), edits in prop::collection::vec(edit(), 1..3)) {
             let mut data = json.into_bytes();
             for edit in &edits {
                 apply(&mut data, edit);
             }
-            assert_agree(&data, false)?;
-            assert_agree(&data, true)?;
+            assert_scan_agrees(&data)?;
         }
-    }
-
-    /// Hand-picked shapes: empty and whitespace-only containers, escapes of every kind and
-    /// escapes and tokens straddling a 64-byte block edge, every grammar error the per-value
-    /// skip reports, the recursion limit on both sides, and what follows a container's end.
-    fn edge_cases() -> Vec<String> {
-        let deep = |n: usize| format!("{}1{}", "[".repeat(n), "]".repeat(n));
-        let ones = "1,".repeat(40);
-        vec![
-            // the scan takes over inside an array whose depth an object held before
-            format!(r#"[{{"k":[1]}},[{ones}1]]"#),
-            format!(r#"{{"a":[{{"k":{{"j":1}}}},{{"m":[{ones}1]}}]}}"#),
-            // ... and the rest is invalid, past where it takes over
-            format!(r#"[{{"k":[1]}},[{ones}1}}]"#),
-            format!("[{ones}1,]"),
-            // ... and closed with the other kind of bracket
-            format!(r#"{{"a":"{ones}"]"#),
-            format!(r#"["{ones}"}}"#),
-            format!(r#"{{"a":["{ones}"]]"#),
-            format!(r#"[{{"a":"{ones}"]]"#),
-            format!(r#"{{"a":[{ones}1],"b" 1}}"#),
-            format!("[{ones}[[[[1]]]]]"),
-            format!("[{ones}{}]", deep(250)),
-            // an empty container one level past the limit, which only the scan counts
-            format!("[{ones}[[[[]]]]]"),
-            format!("[{ones}[[[[1]]]]]"),
-            "[]".into(),
-            "{}".into(),
-            "[ ]".into(),
-            "{ }".into(),
-            r#"{"a":"}"}"#.into(),
-            r#"["\"]", 1]"#.into(),
-            r#"["\\"]"#.into(),
-            r#"["\\\"]"]"#.into(),
-            r#"["😀"]"#.into(),
-            r#"["\ud83d"]"#.into(),
-            r#"["\ude00"]"#.into(),
-            r#"["\ud83dA"]"#.into(),
-            r#"["\u12"]"#.into(),
-            r#"["\x"]"#.into(),
-            r#"["\"#.into(),
-            "[\"\u{1}\"]".into(),
-            "[\"\t\"]".into(),
-            format!("[{}]", "\"x\",".repeat(30) + "1"),
-            format!("{{\"k\":\"{}\"}}", "\\\\".repeat(70)),
-            format!("{{\"k\":\"{}\\\"\"}}", "\\\\".repeat(31)),
-            format!("[\"{}\"]", "a".repeat(200)),
-            format!("[\"{}\\n\"]", "a".repeat(63)),
-            format!("[\"{}\\u00e9\"]", "a".repeat(61)),
-            format!("[{}1]", " ".repeat(63)),
-            format!("[{}]", "1,".repeat(40) + "1"),
-            format!("[{}12345]", " ".repeat(60)),
-            format!("[{}true]", " ".repeat(61)),
-            format!("[{}truex]", " ".repeat(61)),
-            "[1,2".into(),
-            r#"{"a":"unterminated}"#.into(),
-            "[1,]".into(),
-            r#"{"a":1,}"#.into(),
-            "[,1]".into(),
-            "[1 2]".into(),
-            r#"{"a" 1}"#.into(),
-            r#"{"a":}"#.into(),
-            r#"{"a"}"#.into(),
-            "{,}".into(),
-            "{1:2}".into(),
-            "[1}".into(),
-            "{]".into(),
-            r#"{"a":[1}]"#.into(),
-            "[01]".into(),
-            "[1.]".into(),
-            "[1e]".into(),
-            "[-]".into(),
-            "[+1]".into(),
-            "[.5]".into(),
-            "[1.5e3]".into(),
-            "[123abc]".into(),
-            "[nul]".into(),
-            "[nulll]".into(),
-            "[NaN]".into(),
-            "[Infinity]".into(),
-            "[-Infinity]".into(),
-            "[-Infinityx]".into(),
-            "[Inf]".into(),
-            "[\u{e9}]".into(),
-            "[\u{1}]".into(),
-            "[\"a\"\"b\"]".into(),
-            "[1\"a\"]".into(),
-            deep(199),
-            deep(200),
-            deep(201),
-            deep(1000),
-            // the container ends and what follows must not be looked at, even in the same block
-            "[]\n\"\u{1}\"".into(),
-            "[]\"\\x\"".into(),
-            "{}}".into(),
-            "[]]".into(),
-            "[] x".into(),
-            "{}\"\\ud83d\"".into(),
-            "[1]\"unterminated".into(),
-            "[[]]\"\u{1}".into(),
-            format!("[]{}\"\u{1}\"", " ".repeat(70)),
-            format!("[\"{}\"]\u{1}", "a".repeat(60)),
-        ]
-    }
-
-    /// Shapes that straddle a 64-byte block edge or sit at the end of a block: escapes, long
-    /// tokens, and literals whose token is shorter than the literal.
-    fn block_edge_cases() -> Vec<String> {
-        vec![
-            // an escape straddling a block edge, the rest of the next block plain string content
-            format!("[\"{}\\n{}\"]", "a".repeat(61), "b".repeat(70)),
-            format!("[\"{}\\a{}\"]", "a".repeat(61), "b".repeat(70)),
-            format!("[\"{}\\u00e9{}\"]", "a".repeat(61), "b".repeat(70)),
-            format!("[\"{}\\u00g9{}\"]", "a".repeat(61), "b".repeat(70)),
-            format!("[\"{}\\\"{}\"]", "a".repeat(61), "b".repeat(70)),
-            format!("[\"{}\\\\{}\"]", "a".repeat(61), "b".repeat(70)),
-            format!("[\"{}\\\\{}\"]", "a".repeat(62), "b".repeat(70)),
-            format!("[\"{}\\ud83d\\ude00{}\"]", "a".repeat(58), "b".repeat(70)),
-            format!("[\"{}\\ud83d\\ude00{}\"]", "a".repeat(55), "b".repeat(70)),
-            format!("{}1{}", "{\"a\":".repeat(200), "}".repeat(200)),
-            format!("{}1{}", "{\"a\":".repeat(201), "}".repeat(201)),
-            // literals entirely inside a block, ending at its last byte or just before
-            format!("[{}true]", " ".repeat(58)),
-            format!("[{}null]", " ".repeat(58)),
-            format!("[{}false]", " ".repeat(57)),
-            format!("[{}true,1]", " ".repeat(30)),
-            format!("[{}false,null,true]", " ".repeat(20)),
-            format!("[{}truex]", " ".repeat(30)),
-            // right length, wrong bytes: only the word compare can reject these
-            format!("[{}trux]", " ".repeat(58)),
-            format!("[{}nulx]", " ".repeat(30)),
-            format!("[{}fxlse]", " ".repeat(30)),
-            format!("[{}falsx]", " ".repeat(57)),
-            format!("[{}fals]", " ".repeat(30)),
-            format!("[{}nulll]", " ".repeat(30)),
-            format!("[{}tru]", " ".repeat(58)),
-            format!("[{}nul]", " ".repeat(30)),
-            // a literal's first byte near the end of a block, the token shorter than the literal
-            format!("[{}t,1]", " ".repeat(60)),
-            format!("[{}fa,1]", " ".repeat(59)),
-            format!("[{}nul]", " ".repeat(60)),
-            format!("[{}true]", " ".repeat(59)),
-            format!("[{}-5]", " ".repeat(60)),
-            // tokens of a block or more, starting like a literal, a number, or nothing known
-            format!("[{}]", "t".repeat(70)),
-            format!("[{}]", "false".repeat(20)),
-            format!("[{}]", "n".repeat(64)),
-            format!("[{}]", "1".repeat(70)),
-            format!("[{}]", "x".repeat(70)),
-            format!("[{}]", "-".repeat(70)),
-            format!("[{}.{}e{}]", "1".repeat(30), "2".repeat(30), "3".repeat(30)),
-        ]
     }
 
     #[test]
-    fn edge_cases_agree_with_per_value_skip() {
+    fn scan_agrees_with_walk_on_edge_cases() {
         for case in edge_cases().iter().chain(&block_edge_cases()) {
-            let data = case.as_bytes();
-            for allow_inf_nan in [false, true] {
-                let want = per_value_skip(data, allow_inf_nan);
-                let got = skip_container(data, 0, DEFAULT_RECURSION_LIMIT, allow_inf_nan);
-                assert_eq!(
-                    got,
-                    want.clone().ok(),
-                    "allow_inf_nan={allow_inf_nan} on {case:?}: per-value skip {want:?}"
-                );
-                assert_handover_agrees(data, allow_inf_nan).unwrap();
-            }
+            assert_scan_agrees(case.as_bytes()).unwrap();
         }
     }
 
-    /// The scan honours a smaller recursion budget, as serde's ignored-any passes it one.
+    /// The scan honours a recursion limit below the default, as serde's ignored-any passes it
+    /// one, from wherever it takes over: `tests/skip_scan.rs` can only reach the default.
     #[test]
     fn honours_the_recursion_limit_given() {
-        let nested = |n: usize| format!("{}1{}", "[".repeat(n), "]".repeat(n));
+        let ones = "1,".repeat(40);
         for limit in [1u8, 2, 3, 10] {
-            for n in 1..=12 {
-                let data = nested(n);
-                let got = skip_container(data.as_bytes(), 0, limit, false);
-                assert_eq!(got.is_some(), n <= usize::from(limit), "limit {limit}, {n} deep");
+            for n in 0..=12 {
+                let (open, close) = ("[".repeat(n), "]".repeat(n));
+                let objects = ("{\"a\":".repeat(n), "}".repeat(n));
+                for data in [
+                    // nested in the part the walk reads, and in the part the scan reads
+                    format!("{open}[{ones}1]{close}"),
+                    format!("[{ones}{open}1{close}]"),
+                    format!("[{ones}{open}{close}]"),
+                    format!("[{ones}{}1{}]", objects.0, objects.1),
+                    format!("{{\"k\":[{ones}{}1{}]}}", objects.0, objects.1),
+                ] {
+                    assert_eq!(
+                        skip_outcome(data.as_bytes(), limit, true),
+                        skip_outcome(data.as_bytes(), limit, false),
+                        "limit {limit} on {data:?}"
+                    );
+                }
             }
         }
     }
