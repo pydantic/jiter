@@ -1,0 +1,81 @@
+site_name: jiter
+site_description: A fast JSON parser and serializer written in Rust, for Python and Rust.
+
+theme:
+  name: 'material'
+  palette:
+    - scheme: 'default'
+      media: '(prefers-color-scheme: light)'
+      primary: 'blue'
+      toggle:
+        icon: 'material/lightbulb'
+        name: 'Switch to dark mode'
+    - scheme: 'slate'
+      media: '(prefers-color-scheme: dark)'
+      primary: 'blue'
+      toggle:
+        icon: 'material/lightbulb-outline'
+        name: 'Switch to light mode'
+
+repo_name: pydantic/jiter
+repo_url: https://github.com/pydantic/jiter/
+edit_uri: ''
+
+# The site at https://pydantic.dev/docs/jiter/ reads its navigation from here.
+nav:
+  - Introduction: 'index.md'
+  - Performance: 'performance/index.md'
+  - Correctness: 'correctness.md'
+  - Python:
+      - Overview: 'python/index.md'
+      - Parsing JSON: 'python/parsing.md'
+      - Partial JSON: 'python/partial.md'
+      - Floats: 'python/floats.md'
+      - The String Cache: 'python/string-cache.md'
+      - Writing JSON: 'python/serializing.md'
+      - Examples: 'python/examples.md'
+      - API: 'python/api.md'
+  - Rust:
+      - Overview: 'rust/index.md'
+      - JsonValue: 'rust/json-value.md'
+      - Jiter: 'rust/iterator.md'
+      - serde: 'rust/serde.md'
+      - Writing JSON: 'rust/writing.md'
+      - Errors: 'rust/errors.md'
+      - Building Python Objects: 'rust/python.md'
+      - Examples: 'rust/examples.md'
+      - API:
+          - JsonValue: 'rust/api/value.md'
+          - Jiter: 'rust/api/jiter.md'
+          - JsonWriter: 'rust/api/writer.md'
+          - serde: 'rust/api/serde.md'
+          - Errors: 'rust/api/errors.md'
+          - Python objects: 'rust/api/python.md'
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - pymdownx.highlight:
+      use_pygments: true
+      pygments_lang_class: true
+  - pymdownx.superfences
+
+# The `::: jiter` block in docs/python/api.md is expanded by mkdocstrings here and by the
+# pydantic.dev docs pipeline, which reads the handler options below from this file. Both read
+# the copy of jiter.pyi that `make generate-api-docs` puts in docs/_stubs.
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [docs/_stubs]
+          options:
+            members_order: source
+            separate_signature: true
+            show_signature_annotations: true
+            signature_crossrefs: true
+            group_by_category: false
+            heading_level: 2
+            docstring_options:
+              warn_unknown_params: false
