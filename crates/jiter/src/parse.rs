@@ -247,6 +247,7 @@ impl<'j> Parser<'j> {
         Ok(())
     }
 
+    #[inline(always)]
     fn array_peek(&mut self) -> Result<Option<Peek>, JsonError> {
         if let Some(next) = self.eat_whitespace() {
             match next {
@@ -258,6 +259,7 @@ impl<'j> Parser<'j> {
         }
     }
 
+    #[inline(always)]
     fn eat_whitespace(&mut self) -> Option<u8> {
         let mut next = *self.data.get(self.index)?;
         // every byte that can start a token is above a space, and whitespace is not
