@@ -62,7 +62,7 @@ pub use ser::{to_string, to_string_pretty, to_vec, to_vec_pretty, write_to_vec, 
 use serde::de::{self, Deserializer as _, EnumAccess, IntoDeserializer, MapAccess, SeqAccess, VariantAccess, Visitor};
 use serde::forward_to_deserialize_any;
 
-use crate::errors::{DEFAULT_RECURSION_LIMIT, JsonError, JsonErrorType, LinePosition};
+use crate::errors::{DEFAULT_RECURSION_LIMIT, JsonError, JsonErrorType, LinePosition, json_error};
 use crate::number_decoder::{NumberAny, NumberFloat, NumberInt};
 use crate::parse::{Parser, Peek};
 use crate::string_decoder::{StringDecoder, StringOutput, StringOutputType, Tape};
@@ -341,11 +341,17 @@ impl<'de> de::Deserializer<'de> for &mut JiterDeserializer<'de> {
                 self.leave();
                 Ok(value)
             }
-            // otherwise a number (or an invalid token, which `consume_number` reports)
+            // otherwise a number, or a byte no value starts with
             _ => match self
                 .parser
-                .consume_number::<NumberAny>(peek.into_inner(), self.allow_inf_nan)?
-            {
+                .consume_number::<NumberAny>(peek.into_inner(), self.allow_inf_nan)
+                .map_err(|e| {
+                    if peek.is_num() {
+                        e
+                    } else {
+                        json_error!(ExpectedSomeValue, self.parser.index)
+                    }
+                })? {
                 NumberAny::Int(int) => visit_int(int, visitor, start),
                 NumberAny::Float(f) if f.is_finite() => visitor.visit_f64(f),
                 NumberAny::Float(_) if !self.is_non_finite_token(start) => Err(number_out_of_range(start)),
