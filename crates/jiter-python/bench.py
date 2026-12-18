@@ -265,6 +265,7 @@ def run_memory(selected, cases: dict[str, str | bytes]) -> None:
             if isinstance(json_data, str):
                 json_data = json_data.encode()
             if len(json_data) < MEMORY_MIN_SIZE:
+                print(f'Case: {name}: under {MEMORY_MIN_SIZE:,} bytes, skipped')
                 continue
             path = Path(tmp) / f'{name}.json'
             path.write_bytes(json_data)

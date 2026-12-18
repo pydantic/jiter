@@ -4,13 +4,16 @@ Guidance for coding agents working in this repository.
 
 ## Layout
 
-A Cargo workspace with two members, plus a fuzz crate that is deliberately outside it:
+A Cargo workspace with two members, plus two crates that are deliberately outside it:
 
 - `crates/jiter`: the Rust JSON parser, published to crates.io.
 - `crates/jiter-python`: the PyO3 extension module, published to PyPI as `jiter`. It is a thin
   wrapper; the Python parsing code is in `crates/jiter` behind the `python` feature.
 - `crates/fuzz`: `cargo-fuzz` targets. It needs nightly and is built on its own, not as part of
   the workspace.
+- `crates/memory`: measures the memory `JsonValue::parse` and `serde_json` take to read the
+  benchmark documents, for the performance page. It is outside the workspace so that `serde_json`
+  has its default features.
 
 Features of `crates/jiter`: `num-bigint` (default, integers beyond `i64`), `serde` (the
 `jiter::serde` deserializer and serializer) and `python`. Code has to build with any combination, including none.
