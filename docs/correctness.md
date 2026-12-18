@@ -75,8 +75,8 @@ partial mode returns the same value or the same error, unless the document is cu
 ## Fuzzing
 
 Five [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets in
-[`crates/fuzz`](https://github.com/pydantic/jiter/tree/main/crates/fuzz) each compare jiter with another
-implementation:
+[`crates/fuzz`](https://github.com/pydantic/jiter/tree/main/crates/fuzz) each check jiter's result against `serde_json`
+or against another of jiter's code paths:
 
 - `compare_to_serde` parses the input with `JsonValue::parse` and with `serde_json`, and checks that they agree on the
   value or on the error, apart from a list of known differences in the target.
@@ -92,7 +92,7 @@ implementation:
   A complete document must give the same value as a normal parse, and up to 2048 of its prefixes must each give a value
   that the full one extends, or an error for running out of input.
 - `python` builds Python objects with `PythonParse`, in every combination of string cache and partial mode, and checks
-  that they equal the result of `JsonValue::parse` converted to Python.
+  that they equal the result of `JsonValue::parse_with_config`, in the same partial mode, converted to Python.
 
 Each runs for five minutes in CI, with the address sanitizer, and `compare_to_serde` runs on both Linux and macOS, so
 on both sets of vector code.
