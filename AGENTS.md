@@ -4,13 +4,16 @@ Guidance for coding agents working in this repository.
 
 ## Layout
 
-A Cargo workspace with two members, plus a fuzz crate that is deliberately outside it:
+A Cargo workspace with two members, plus two crates that are deliberately outside it:
 
 - `crates/jiter`: the Rust JSON parser, published to crates.io.
 - `crates/jiter-python`: the PyO3 extension module, published to PyPI as `jiter`. It is a thin
   wrapper; the Python parsing code is in `crates/jiter` behind the `python` feature.
 - `crates/fuzz`: `cargo-fuzz` targets. It needs nightly and is built on its own, not as part of
   the workspace.
+- `crates/memory`: measures the memory `JsonValue::parse` and `serde_json` take to read the
+  benchmark documents, for the performance page. It is outside the workspace so that `serde_json`
+  has its default features.
 
 Features of `crates/jiter`: `num-bigint` (default, integers beyond `i64`), `serde` (the
 `jiter::serde` deserializer and serializer) and `python`. Code has to build with any combination, including none.
@@ -141,6 +144,10 @@ anchors, and `make docs-dev` previews them in a sibling checkout of unified-docs
   `crates/jiter-python/bench.py --mode both jiter jiter-cache jiter-keys json json-compact orjson ujson`, run with a
   PGO build (see Running the benchmarks on that page) on a CPython which is not free-threaded. jiter's reading time
   is the fastest of its cache modes on each document.
+
+- The memory charts, `docs/img/performance-python-memory.svg` and `docs/img/performance-rust-memory.svg`, are also
+  drawn by `scripts/performance_chart.py`, from `crates/jiter-python/bench.py --mode memory jiter-cache orjson ujson json`
+  and from `crates/memory`. That crate is outside the workspace so that `serde_json` has its default features.
 
 - `pip/uv-add jiter` in a `bash` block is shorthand which the site expands into a pair of tabs, one
   with `pip install jiter` and one with `uv add jiter`. mkdocs shows it as written.

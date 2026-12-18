@@ -11,6 +11,8 @@ The [tables](#tables) further down have more measurements, but not every task in
 
 ## Python
 
+### Speed
+
 ![Time to read and to write JSON in Python, with jiter, orjson, ujson and json](../img/performance-python.svg)
 
 Each task reads or writes one document, with `jiter.from_json` and `jiter.to_json`, `orjson.loads` and
@@ -23,7 +25,20 @@ Another library's bar is labelled with its time and that time divided by jiter's
 faster.
 They were measured with orjson 3.13.0 and ujson 6.1.0 from PyPI.
 
+### Memory
+
+![Peak memory to read JSON in Python, with jiter, orjson, ujson and json](../img/performance-python-memory.svg)
+
+Each bar is how far the peak resident memory of a new Python process grows while the library reads the document,
+which includes the value it returns.
+Each figure is the median of five processes.
+jiter uses its default `cache_mode='all'`, and the other libraries their default settings.
+The documents are every case of `bench.py` of at least 500 kB.
+Reading a smaller one changes a process's resident memory by too little to measure this way.
+
 ## Rust
+
+### Speed
 
 ![Time to read and to write JSON in Rust, with jiter and serde_json](../img/performance-rust.svg)
 
@@ -33,6 +48,16 @@ with `to_vec` into a new `Vec` for the three documents, and with `write_to_vec` 
 a reused `Vec` for the `micro_*` tasks.
 The label after a `serde_json` bar is its time and that time divided by jiter's.
 
+### Memory
+
+![Peak memory to read JSON in Rust, with jiter and serde_json](../img/performance-rust-memory.svg)
+
+Each bar is the most memory held at once by the global allocator while `JsonValue::parse` or `serde_json::from_slice`
+into a `serde_json::Value` reads the document, which includes the value it returns.
+For this chart `serde_json` is built with its default features.
+With `arbitrary_precision`, which jiter's own tests and the speed chart above use, a `serde_json::Value` keeps every
+number as a `String`.
+
 The figures were measured in December 2026 on an idle Apple M3 Max.
 The Rust figures are for jiter 0.19.0 built with Rust 1.100.
 The Python figures are for jiter 0.20.1 built locally with profile-guided optimization, trained on the test suite,
@@ -40,6 +65,7 @@ the benchmarks, the json-cases corpus and every type `to_json` writes, on CPytho
 free-threaded build.
 The 0.20.1 wheels on PyPI were built with a training that covers less of that.
 Times depend on the machine, so compare the columns of a row with each other and not with times measured elsewhere.
+The memory figures are for jiter 0.21.0, with the same versions of CPython, orjson and ujson.
 
 ## Tables
 
@@ -234,6 +260,14 @@ bench-env/bin/python crates/jiter-python/bench.py --mode both jiter jiter-cache 
 ```
 
 `--mode` is `loads`, `dumps` or `both`, and the names after it are the packages to run.
+`--mode memory` measures the memory reading takes instead, and the Rust memory figures come from a crate of their
+own, outside the workspace:
+
+```bash
+bench-env/bin/python crates/jiter-python/bench.py --mode memory jiter-cache orjson ujson json
+python3 crates/jiter/benches/prepare_documents.py   # writes twitter.json and the others, which cargo bench does itself
+cargo run --release --manifest-path crates/memory/Cargo.toml
+```
 
 The corpus benchmark registers nothing unless [json-cases](https://github.com/samuelcolvin/json-cases) is cloned
 next to the repository and built with `make -C ../json-cases build`, or `JSON_CASES` is set to a built checkout.

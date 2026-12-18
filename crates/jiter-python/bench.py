@@ -1,25 +1,35 @@
 import argparse
+import gc
 import json
 import math
+import statistics
+import subprocess
+import sys
+import tempfile
 import timeit
 from pathlib import Path
 
-CASES = {
-    'array_short_strings': '[{}]'.format(', '.join('"123"' for _ in range(100_000))),
-    'object_short_strings': '{%s}'  # noqa UP031
-    % ', '.join(f'"{i}": "{i}x"' for i in range(100_000)),
-    'array_short_arrays': '[{}]'.format(
-        ', '.join('["a", "b", "c", "d"]' for _ in range(10_000))
-    ),
-    'one_long_string': json.dumps('x' * 100),
-    'one_short_string': b'"foobar"',
-    '1m_strings': json.dumps([str(i) for i in range(1_000_000)]),
-}
-
 BENCHES_DIR = Path(__file__).parent.parent / 'jiter/benches/'
 
-for p in BENCHES_DIR.glob('*.json'):
-    CASES[p.stem] = p.read_bytes()
+
+def load_cases() -> dict[str, str | bytes]:
+    """The documents to benchmark, by name: some generated, and every JSON file in `BENCHES_DIR`."""
+    cases: dict[str, str | bytes] = {
+        'array_short_strings': '[{}]'.format(
+            ', '.join('"123"' for _ in range(100_000))
+        ),
+        'object_short_strings': '{%s}'  # noqa UP031
+        % ', '.join(f'"{i}": "{i}x"' for i in range(100_000)),
+        'array_short_arrays': '[{}]'.format(
+            ', '.join('["a", "b", "c", "d"]' for _ in range(10_000))
+        ),
+        'one_long_string': json.dumps('x' * 100),
+        'one_short_string': b'"foobar"',
+        '1m_strings': json.dumps([str(i) for i in range(1_000_000)]),
+    }
+    for p in BENCHES_DIR.glob('*.json'):
+        cases[p.stem] = p.read_bytes()
+    return cases
 
 
 def run_bench(func, d, fast: bool):
@@ -140,14 +150,18 @@ DUMPERS = {
 
 
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == '--memory-of':
+        print(peak_memory(sys.argv[2], Path(sys.argv[3])))
+        return
+    all_cases = load_cases()
     parser = argparse.ArgumentParser()
-    parser.add_argument('--case', default='all', choices=[*CASES.keys(), 'all'])
+    parser.add_argument('--case', default='all', choices=[*all_cases.keys(), 'all'])
     parser.add_argument('--fast', action='store_true', default=False)
     parser.add_argument(
         '--mode',
         default='loads',
-        choices=['loads', 'dumps', 'both'],
-        help='benchmark parsing, serialization or one after the other',
+        choices=['loads', 'dumps', 'both', 'memory'],
+        help='benchmark parsing, serialization or one after the other, or measure the memory parsing takes',
     )
     parser.add_argument(
         'packages',
@@ -157,21 +171,26 @@ def main():
     )
     args = parser.parse_args()
 
-    cases = [*CASES.keys()] if args.case == 'all' else [args.case]
+    cases = all_cases if args.case == 'all' else {args.case: all_cases[args.case]}
+    if args.mode == 'memory':
+        run_memory(args.packages, cases)
+        return
     if args.mode != 'dumps':
         run_mode('loads', PARSERS, args.packages, cases, args.fast)
     if args.mode != 'loads':
         run_mode('dumps', DUMPERS, args.packages, cases, args.fast)
 
 
-def run_mode(mode: str, setups: dict, selected, cases: list[str], fast: bool) -> None:
+def run_mode(
+    mode: str, setups: dict, selected, cases: dict[str, str | bytes], fast: bool
+) -> None:
     """Benchmark every case with each selected package which `setups` has and which is installed.
 
     Args:
         mode: `'loads'` to time parsing each case, `'dumps'` to time serializing what it parses to
         setups: the functions which build the callable to time, by package name
         selected: the package names asked for, or `'all'`
-        cases: the names of the cases to run
+        cases: the documents to run, by name
         fast: run each callable once, without repeating it for an accurate time
     """
     funcs = {}
@@ -186,10 +205,9 @@ def run_mode(mode: str, setups: dict, selected, cases: list[str], fast: bool) ->
         return
     slowdowns: dict[str, list[float]] = {name: [] for name in funcs}
 
-    for name in cases:
+    for name, json_data in cases.items():
         print(f'Case: {name} ({mode})')
 
-        json_data = CASES[name]
         if isinstance(json_data, str):
             json_data = json_data.encode()
         value = json.loads(json_data)
@@ -225,6 +243,90 @@ def run_mode(mode: str, setups: dict, selected, cases: list[str], fast: bool) ->
 
     if len(cases) > 1:
         print_summary(slowdowns)
+
+
+MEMORY_RUNS = 5
+# reading a smaller document changes the resident memory by too little to measure
+MEMORY_MIN_SIZE = 500_000
+
+
+def run_memory(selected, cases: dict[str, str | bytes]) -> None:
+    """Print the most memory each selected parser holds at once while parsing each case of `MEMORY_MIN_SIZE` or more.
+
+    Each measurement is in a new process, and the figure is the median of `MEMORY_RUNS` of them.
+
+    Args:
+        selected: the package names asked for, or `'all'`
+        cases: the documents to run, by name
+    """
+    packages = [name for name in PARSERS if 'all' in selected or name in selected]
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, json_data in cases.items():
+            if isinstance(json_data, str):
+                json_data = json_data.encode()
+            if len(json_data) < MEMORY_MIN_SIZE:
+                print(f'Case: {name}: under {MEMORY_MIN_SIZE:,} bytes, skipped')
+                continue
+            path = Path(tmp) / f'{name}.json'
+            path.write_bytes(json_data)
+            print(f'Case: {name} (memory, {len(json_data):,} bytes)')
+            peaks = []
+            for package in packages:
+                runs = []
+                for _ in range(MEMORY_RUNS):
+                    out = subprocess.run(
+                        [sys.executable, __file__, '--memory-of', package, str(path)],
+                        capture_output=True,
+                        check=False,
+                        text=True,
+                    )
+                    if out.returncode != 0:
+                        break
+                    runs.append(int(out.stdout))
+                if len(runs) < MEMORY_RUNS:
+                    print(f'{package}: failed or not installed, skipped')
+                    continue
+                peaks.append((package, statistics.median(runs)))
+
+            peaks.sort(key=lambda x: x[1])
+            least = peaks[0][1] if peaks else 0
+            print(f'{"package":>12} | {"peak kB":>10} | ratio')
+            print(f'{"-" * 13}|{"-" * 12}|{"-" * 9}')
+            for package, peak in peaks:
+                ratio = f'{peak / least:8.2f}' if least else f'{"-":>8}'
+                print(f'{package:>12} | {peak / 1000:10.0f} | {ratio}')
+            print()
+
+
+def peak_memory(package: str, path: Path) -> int:
+    """The bytes of memory the process's peak resident size grows by while `package` parses the file.
+
+    The value parsing returns is included. Run in a new process, since the peak can't be reset.
+
+    Args:
+        package: the name of a parser in `PARSERS`
+        path: the JSON document to parse
+    """
+    func = PARSERS[package]()
+    data = path.read_bytes()
+    # whatever a parser sets up on its first call is not counted
+    func(b'{"a": [1, 2.5, "x", null, true]}')
+    gc.collect()
+    before = max_resident()
+    value = func(data)
+    after = max_resident()
+    del value
+    return after - before
+
+
+def max_resident() -> int:
+    """The most memory the process has had resident, in bytes."""
+    # not on Windows, where the PGO build runs the other modes of this script
+    import resource
+
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    # bytes on macOS, kilobytes on Linux
+    return peak if sys.platform == 'darwin' else peak * 1024
 
 
 def print_summary(slowdowns: dict[str, list[float]]) -> None:
