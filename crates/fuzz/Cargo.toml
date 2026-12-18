@@ -21,6 +21,11 @@ indexmap = "2.0.0"
 num-bigint = "0.4.4"
 num-traits = "0.2.17"
 jiter = {path = "../jiter", features = ["serde"]}
+pyo3 = {version = "0.30.1", features = ["auto-initialize"], optional = true}
+
+[features]
+# the `python` target, which embeds a Python interpreter
+python = ["jiter/python", "dep:pyo3"]
 
 [[bin]]
 name = "compare_to_serde"
@@ -39,3 +44,16 @@ name = "serialize"
 path = "fuzz_targets/serialize.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "partial"
+path = "fuzz_targets/partial.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "python"
+path = "fuzz_targets/python.rs"
+test = false
+doc = false
+required-features = ["python"]

@@ -18,6 +18,25 @@ fn de_value_inf_nan(s: &str) -> serde_json::Value {
     v
 }
 
+/// A byte that no value starts with is "expected value", as it is from `JsonValue::parse` and
+/// `serde_json`, whatever type is asked for, and not an invalid number.
+#[test]
+fn byte_no_value_starts_with() {
+    for json in ["\u{1}", "x", "@", "[x]", "{\"a\": x}", "[1, +1]"] {
+        let expected = serde_json::from_str::<serde_json::Value>(json).unwrap_err().to_string();
+        assert!(expected.starts_with("expected value"), "{json:?}: {expected}");
+        let value_error = jiter::JsonValue::parse(json.as_bytes(), false).unwrap_err();
+        assert_eq!(value_error.description(json.as_bytes()), expected, "{json:?}");
+        let error = from_str::<serde_json::Value>(json).unwrap_err();
+        assert_eq!(error.description(json.as_bytes()), expected, "{json:?}");
+    }
+    for json in ["[x]", "[1, x]"] {
+        let expected = serde_json::from_str::<Vec<f64>>(json).unwrap_err().to_string();
+        let error = from_str::<Vec<f64>>(json).unwrap_err();
+        assert_eq!(error.description(json.as_bytes()), expected, "{json:?}");
+    }
+}
+
 #[test]
 fn primitives() {
     assert!(from_str::<bool>("true").unwrap());

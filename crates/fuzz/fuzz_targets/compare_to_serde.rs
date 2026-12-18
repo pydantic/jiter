@@ -101,9 +101,81 @@ fn errors_equal(jiter_error: &JiterError, serde_error: &SerdeError, json_data: &
     }
 }
 
-// fuzz_target!(|json: String| {
-//     let json_data = json.as_bytes();
 fuzz_target!(|json_data: &[u8]| {
+    compare_deserializer(json_data);
+    compare_value(json_data);
+});
+
+/// `jiter::serde::from_slice` into a `serde_json::Value` must agree with `serde_json::from_slice`.
+fn compare_deserializer(json_data: &[u8]) {
+    match (
+        jiter::serde::from_slice::<SerdeValue>(json_data),
+        serde_json::from_slice::<SerdeValue>(json_data),
+    ) {
+        (Ok(jiter_value), Ok(serde_value)) => {
+            if !serde_values_equal(&jiter_value, &serde_value) {
+                dbg!(jiter_value, serde_value);
+                panic!("jiter::serde and serde_json deserialized different values");
+            }
+        }
+        (Ok(jiter_value), Err(serde_error)) => {
+            let serde_error = serde_error.to_string();
+            if !serde_error.starts_with("recursion limit exceeded") {
+                dbg!(jiter_value, serde_error);
+                panic!("jiter::serde deserialized what serde_json rejected");
+            }
+        }
+        // an integer outside the `i64` and `u64` ranges reaches the visitor as an `i128` or `u128`,
+        // which `serde_json::Value` refuses without `arbitrary_precision`, where serde_json reads a
+        // float; the message is the one `serde_json::Number` gives for that
+        (Err(jiter_error), _) if jiter_error.to_string().starts_with("JSON number out of range") => {}
+        (Err(jiter_error), Ok(serde_value)) => {
+            dbg!(jiter_error, serde_value);
+            panic!("serde_json deserialized what jiter::serde rejected");
+        }
+        (Err(jiter_error), Err(serde_error)) => {
+            let jiter_error = jiter_error.description(json_data);
+            let serde_error = serde_error.to_string();
+            if !deserializer_errors_equal(&jiter_error, &serde_error) {
+                dbg!(jiter_error, serde_error);
+                panic!("jiter::serde and serde_json gave different errors");
+            }
+        }
+    }
+}
+
+/// The differences between the two deserializers' errors that are accepted, see `errors_equal`.
+fn deserializer_errors_equal(jiter_error: &str, serde_error: &str) -> bool {
+    // the two have different recursion limits
+    let recursion =
+        serde_error.starts_with("recursion limit exceeded") || jiter_error.starts_with("recursion limit exceeded");
+    // the same error at a different position: jiter points at the start of a number that is out of
+    // range, serde_json at its end
+    let moved = ["invalid unicode code point", "invalid escape", "number out of range"]
+        .iter()
+        .any(|message| jiter_error.starts_with(message))
+        && remove_suffix(jiter_error) == remove_suffix(serde_error);
+    recursion || moved || jiter_error == serde_error
+}
+
+fn serde_values_equal(v1: &SerdeValue, v2: &SerdeValue) -> bool {
+    match (v1, v2) {
+        (SerdeValue::Number(n1), SerdeValue::Number(n2)) => n1 == n2 || floats_approx(n1.as_f64(), n2.as_f64()),
+        (SerdeValue::Array(a1), SerdeValue::Array(a2)) => {
+            a1.len() == a2.len() && a1.iter().zip(a2).all(|(v1, v2)| serde_values_equal(v1, v2))
+        }
+        (SerdeValue::Object(o1), SerdeValue::Object(o2)) => {
+            o1.len() == o2.len()
+                && o1
+                    .iter()
+                    .zip(o2)
+                    .all(|((k1, v1), (k2, v2))| k1 == k2 && serde_values_equal(v1, v2))
+        }
+        _ => v1 == v2,
+    }
+}
+
+fn compare_value(json_data: &[u8]) {
     let jiter_value = match JiterValue::parse(json_data, false) {
         Ok(v) => v,
         Err(jiter_error) => {
@@ -151,4 +223,4 @@ fuzz_target!(|json_data: &[u8]| {
         dbg!(jiter_value, serde_value);
         panic!("values not equal");
     }
-});
+}
