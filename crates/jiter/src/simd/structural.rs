@@ -270,6 +270,7 @@ impl<'j> Scanner<'j> {
     /// control character. Its first byte may still be escaped by a backslash run ending the
     /// previous block, in which case it must be a legal escape.
     fn skip_string_block(&mut self, pos: usize) -> Option<()> {
+        // mutants-equivalent: `> with >=` no checked escape ends on an escaped first byte
         if std::mem::take(&mut self.ends_odd_backslashes) != 0 && pos > self.escapes_checked_to {
             self.escapes_checked_to = skip_escape(self.data, pos).ok()?;
         }
@@ -303,6 +304,7 @@ impl<'j> Scanner<'j> {
         self.in_string = 0u64.wrapping_sub(in_string >> 63);
 
         let outside = !in_string;
+        // mutants-equivalent: `| with ^` the three masks are disjoint
         let scalar = outside & !(m.structural | m.whitespace | m.quote);
         // no block starts inside a number or literal: one that runs into the next block is
         // checked whole by the decoders, and the next block starts just past it
@@ -329,11 +331,13 @@ impl<'j> Scanner<'j> {
         let comma = m.comma & outside & region;
         let string = quotes & in_string & region;
         let scalar_start = token_starts & region;
+        // mutants-equivalent: `| with ^` the three masks are disjoint
         let tokens = (m.structural & outside & region) | string | scalar_start;
         self.check_grammar(&Tokens {
             all: tokens,
             open_object,
             open_array,
+            // mutants-equivalent: `| with ^` a closer is one or the other
             close: close_object | close_array,
             close_object,
             colon,
