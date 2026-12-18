@@ -16,6 +16,10 @@ use std::arch::aarch64::{
     vmaxvq_u8 as simd_max_lane_16,
     vreinterpretq_u64_u8 as simd_cast_u64_2,
     vgetq_lane_u64 as simd_get_lane_u64_2,
+    vqtbl1q_u8 as simd_table_lookup_16,
+    vshrq_n_u8 as simd_shift_right_16,
+    vtstq_u8 as simd_test_bits_16,
+    vdupq_n_u8 as simd_splat_16,
     vcgtq_u8 as simd_gt_16,
     vcltq_u8 as simd_lt_16,
     vorrq_u8 as simd_or_16,
@@ -367,16 +371,28 @@ fn load_slice(bytes: &[u8; SIMD_STEP]) -> SimdVecu8_16 {
     unsafe { simd_load_16(bytes.as_ptr()) }
 }
 
-const OPEN_BRACE_16: SimdVecu8_16 = simd_const!([b'{'; 16]);
-const CLOSE_BRACE_16: SimdVecu8_16 = simd_const!([b'}'; 16]);
-const OPEN_BRACKET_16: SimdVecu8_16 = simd_const!([b'['; 16]);
-const CLOSE_BRACKET_16: SimdVecu8_16 = simd_const!([b']'; 16]);
-const COLON_16: SimdVecu8_16 = simd_const!([b':'; 16]);
-const COMMA_16: SimdVecu8_16 = simd_const!([b','; 16]);
-const SPACE_16: SimdVecu8_16 = simd_const!([b' '; 16]);
-const TAB_16: SimdVecu8_16 = simd_const!([b'\t'; 16]);
-const LINE_FEED_16: SimdVecu8_16 = simd_const!([b'\n'; 16]);
-const CARRIAGE_RETURN_16: SimdVecu8_16 = simd_const!([b'\r'; 16]);
+/// Bits of a byte's class, from `class_of`.
+const CLASS_COMMA: u8 = 1;
+const CLASS_COLON: u8 = 2;
+const CLASS_BRACKET: u8 = 4;
+const CLASS_SPACE: u8 = 8;
+/// tab, line feed and carriage return
+const CLASS_CONTROL_WHITESPACE: u8 = 16;
+/// The classes a byte's low nibble allows: a byte is in a class when both of its nibbles allow it.
+#[rustfmt::skip]
+const LOW_NIBBLE_CLASSES: SimdVecu8_16 = simd_const!([
+    CLASS_SPACE, 0, 0, 0, 0, 0, 0, 0,
+    0, CLASS_CONTROL_WHITESPACE, CLASS_CONTROL_WHITESPACE | CLASS_COLON, CLASS_BRACKET,
+    CLASS_COMMA, CLASS_CONTROL_WHITESPACE | CLASS_BRACKET, 0, 0,
+]);
+/// The classes a byte's high nibble allows.
+#[rustfmt::skip]
+const HIGH_NIBBLE_CLASSES: SimdVecu8_16 = simd_const!([
+    CLASS_CONTROL_WHITESPACE, 0, CLASS_SPACE | CLASS_COMMA, CLASS_COLON,
+    0, CLASS_BRACKET, 0, CLASS_BRACKET,
+    0, 0, 0, 0, 0, 0, 0, 0,
+]);
+const LOW_NIBBLE_16: SimdVecu8_16 = simd_const!([0x0fu8; 16]);
 const DOT_16: SimdVecu8_16 = simd_const!([b'.'; 16]);
 const TEN_16: SimdVecu8_16 = simd_const!([10u8; 16]);
 /// one bit per lane, repeated for each half, for `masks_to_u64`
@@ -415,26 +431,13 @@ fn masks_to_u64(masks: [SimdVecu8_16; 4], lane_bits: SimdVecu8_16) -> u64 {
     simd_get_lane_u64_2::<0>(simd_cast_u64_2(sum))
 }
 
-#[rustfmt::skip]
+/// The class bits of each byte: `,` `:` `[` `]` `{` `}` and the four whitespace bytes, with a
+/// table lookup on each nibble (simdjson's arm64 `classify`).
 #[target_feature(enable = "neon")]
-fn bracket_mask(v: SimdVecu8_16) -> SimdVecu8_16 {
-    simd_or_16(
-        simd_or_16(simd_eq_16(v, OPEN_BRACE_16), simd_eq_16(v, CLOSE_BRACE_16)),
-        simd_or_16(simd_eq_16(v, OPEN_BRACKET_16), simd_eq_16(v, CLOSE_BRACKET_16)),
-    )
-}
-
-#[target_feature(enable = "neon")]
-fn punctuation_mask(v: SimdVecu8_16) -> SimdVecu8_16 {
-    simd_or_16(simd_eq_16(v, COLON_16), simd_eq_16(v, COMMA_16))
-}
-
-#[rustfmt::skip]
-#[target_feature(enable = "neon")]
-fn whitespace_mask(v: SimdVecu8_16) -> SimdVecu8_16 {
-    simd_or_16(
-        simd_or_16(simd_eq_16(v, SPACE_16), simd_eq_16(v, TAB_16)),
-        simd_or_16(simd_eq_16(v, LINE_FEED_16), simd_eq_16(v, CARRIAGE_RETURN_16)),
+fn class_of(v: SimdVecu8_16) -> SimdVecu8_16 {
+    simd_and_16(
+        simd_table_lookup_16(LOW_NIBBLE_CLASSES, simd_and_16(v, LOW_NIBBLE_16)),
+        simd_table_lookup_16(HIGH_NIBBLE_CLASSES, simd_shift_right_16::<4>(v)),
     )
 }
 
@@ -448,14 +451,15 @@ pub(crate) fn classify_block(block: &[u8; 64], outside_string: bool) -> BlockMas
     let v = load_block(block);
     let lane_bits = lane_bits();
     let quotes = v.map(|x| simd_eq_16(x, QUOTE_16));
-    let brackets = v.map(|x| bracket_mask(x));
-    let structural = masks_to_u64(
-        [0, 1, 2, 3].map(|i| simd_or_16(brackets[i], punctuation_mask(v[i]))),
-        lane_bits,
-    );
-    let brackets = masks_to_u64(brackets, lane_bits);
-    let comma = masks_to_u64(v.map(|x| simd_eq_16(x, COMMA_16)), lane_bits);
-    let whitespace = masks_to_u64(v.map(|x| whitespace_mask(x)), lane_bits);
+    let classes = v.map(|x| class_of(x));
+    let in_class = |bits: u8| {
+        let bits = simd_splat_16(bits);
+        masks_to_u64(classes.map(|c| simd_test_bits_16(c, bits)), lane_bits)
+    };
+    let structural = in_class(CLASS_COMMA | CLASS_COLON | CLASS_BRACKET);
+    let brackets = in_class(CLASS_BRACKET);
+    let comma = in_class(CLASS_COMMA);
+    let whitespace = in_class(CLASS_SPACE | CLASS_CONTROL_WHITESPACE);
     let [q0, q1, q2, q3] = quotes;
     if outside_string && simd_max_lane_16(simd_or_16(simd_or_16(q0, q1), simd_or_16(q2, q3))) == 0 {
         return BlockMasks {
