@@ -295,7 +295,7 @@ fn nested_array_start_errors() {
         assert_eq!(skip.index, strict.index, "{json}");
 
         for mode in [PartialMode::On, PartialMode::TrailingStrings] {
-            let partial = JsonValue::parse_with_config(json.as_bytes(), false, mode);
+            let partial = JsonValue::parse_with_config(json.as_bytes(), false, mode, false);
             if json.contains(',') && json.contains("[,") {
                 let partial = partial.unwrap_err();
                 assert_eq!(partial.error_type, strict.error_type, "{json}");
