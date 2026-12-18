@@ -54,9 +54,9 @@ The label after a `serde_json` bar is its time and that time divided by jiter's.
 
 Each bar is the most memory held at once by the global allocator while `JsonValue::parse` or `serde_json::from_slice`
 into a `serde_json::Value` reads the document, which includes the value it returns.
-`serde_json` is built with its default features.
-With `arbitrary_precision`, which jiter's own tests turn on, a `serde_json::Value` would keep every number as a
-`String`.
+For this chart `serde_json` is built with its default features.
+With `arbitrary_precision`, which jiter's own tests and the speed chart above use, a `serde_json::Value` keeps every
+number as a `String`.
 
 The figures were measured in December 2026 on an idle Apple M3 Max.
 The Rust figures are for jiter 0.19.0 built with Rust 1.100.
@@ -265,6 +265,7 @@ own, outside the workspace:
 
 ```bash
 bench-env/bin/python crates/jiter-python/bench.py --mode memory jiter-cache orjson ujson json
+python3 crates/jiter/benches/prepare_documents.py   # writes twitter.json and the others, which cargo bench does itself
 cargo run --release --manifest-path crates/memory/Cargo.toml
 ```
 

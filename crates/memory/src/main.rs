@@ -1,9 +1,11 @@
 //! The most memory `JsonValue::parse` and `serde_json::from_slice::<serde_json::Value>` hold at
 //! once while reading each benchmark document, the value they return included.
 //!
-//! Run from the repository root, after `crates/jiter/benches/prepare_documents.py`:
+//! Run from the repository root, after writing the documents which are not committed:
 //!
 //! ```bash
+//! python3 crates/jiter/benches/prepare_documents.py
+//! JITER_BENCH_SEED=0 python3 crates/jiter/benches/generate_big.py
 //! cargo run --release --manifest-path crates/memory/Cargo.toml
 //! ```
 #![allow(clippy::print_stdout, clippy::cast_precision_loss)]
@@ -25,19 +27,18 @@ const DOCUMENTS: [&str; 8] = [
 
 fn main() {
     println!(
-        "{:<20} {:>10} {:>12} {:>12} {:>8}",
-        "document", "size", "jiter", "serde_json", "ratio"
+        "{:<20} {:>10} {:>12} {:>14} {:>8}",
+        "document", "size, B", "jiter, B", "serde_json, B", "ratio"
     );
     for name in DOCUMENTS {
         let path = format!("crates/jiter/benches/{name}.json");
-        let Ok(data) = std::fs::read(&path) else {
-            println!("{name:<20} not found at {path}");
-            continue;
-        };
+        let data = std::fs::read(&path).unwrap_or_else(|e| {
+            panic!("{path}: {e}, run prepare_documents.py and generate_big.py in crates/jiter/benches")
+        });
         let jiter = peak(|| jiter::JsonValue::parse(&data, false).unwrap());
         let serde = peak(|| serde_json::from_slice::<serde_json::Value>(&data).unwrap());
         println!(
-            "{name:<20} {:>10} {:>12} {:>12} {:>7.2}x",
+            "{name:<20} {:>10} {:>12} {:>14} {:>7.2}x",
             data.len(),
             jiter,
             serde,

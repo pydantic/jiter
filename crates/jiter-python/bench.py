@@ -2,7 +2,6 @@ import argparse
 import gc
 import json
 import math
-import resource
 import statistics
 import subprocess
 import sys
@@ -247,10 +246,12 @@ def run_mode(
 
 
 MEMORY_RUNS = 5
+# reading a smaller document changes the resident memory by too little to measure
+MEMORY_MIN_SIZE = 500_000
 
 
 def run_memory(selected, cases: dict[str, str | bytes]) -> None:
-    """Print the most memory each selected parser holds at once while parsing each case.
+    """Print the most memory each selected parser holds at once while parsing each case of `MEMORY_MIN_SIZE` or more.
 
     Each measurement is in a new process, and the figure is the median of `MEMORY_RUNS` of them.
 
@@ -263,6 +264,8 @@ def run_memory(selected, cases: dict[str, str | bytes]) -> None:
         for name, json_data in cases.items():
             if isinstance(json_data, str):
                 json_data = json_data.encode()
+            if len(json_data) < MEMORY_MIN_SIZE:
+                continue
             path = Path(tmp) / f'{name}.json'
             path.write_bytes(json_data)
             print(f'Case: {name} (memory, {len(json_data):,} bytes)')
@@ -317,6 +320,9 @@ def peak_memory(package: str, path: Path) -> int:
 
 def max_resident() -> int:
     """The most memory the process has had resident, in bytes."""
+    # not on Windows, where the PGO build runs the other modes of this script
+    import resource
+
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     # bytes on macOS, kilobytes on Linux
     return peak if sys.platform == 'darwin' else peak * 1024

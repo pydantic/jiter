@@ -7,12 +7,13 @@ for Python, where jiter's reading time is the fastest of its three cache modes, 
 Change them together, then run this script.
 
 The memory charts are from `crates/jiter-python/bench.py --mode memory jiter-cache orjson ujson json` for Python,
-and `cargo run --release --manifest-path crates/memory/Cargo.toml` for Rust. They have one column, for reading.
+and `cargo run --release --manifest-path crates/memory/Cargo.toml` for Rust, in bytes.
 
-Each chart has a column of tasks for reading JSON and one for writing it. A task has a bar for each library,
-whose length is its time as a share of the slowest library's time for that task, so a shorter bar is faster and
-bars are only comparable within a task. The label after a bar is the time, and for a library other than jiter
-how many times jiter's time that is. jiter is the first library of each chart.
+A time chart has a column of tasks for reading JSON and one for writing it, and a memory chart only the column for
+reading. A task has a bar for each library, whose length is its figure as a share of the largest for that task, so
+a shorter bar is faster or uses less memory, and bars are only comparable within a task. The label after a bar is
+the figure, and for a library other than jiter how many times jiter's figure that is. jiter is the first library
+of each chart.
 The SVGs use mid-grey text and bars, so they read on both light and dark backgrounds.
 """
 
@@ -23,8 +24,8 @@ from pathlib import Path
 
 IMG = Path(__file__).parent.parent / 'docs' / 'img'
 
-# a task is (name, times in microseconds in the order of the chart's libraries, and a note shown before jiter's
-# name, such as the cache mode its time is for, or '')
+# a task is (name, figures in the order of the chart's libraries, and a note shown before jiter's name, such as
+# the cache mode its time is for, or ''); a figure is in microseconds on a time chart and bytes on a memory one
 Task = tuple[str, tuple[float, ...], str]
 
 
@@ -249,7 +250,8 @@ def format_time(microseconds: float) -> str:
 
 
 def format_bytes(size: float) -> str:
-    if size < 1_000_000:
+    # below 999.5 kB, so that `.3g` never rounds a figure up to `1e+03 kB`
+    if size < 999_500:
         return f'{size / 1000:.3g} kB'
     return f'{size / 1_000_000:.3g} MB'
 
