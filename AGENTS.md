@@ -183,7 +183,7 @@ make fuzz-python      # python: PythonParse in every cache and partial mode agai
 
 `fuzz-python` builds with the fuzz crate's `python` feature and embeds an interpreter, which needs
 a Python with a shared library, as `cargo test -F python` does. CPython does not free everything
-it allocates at start up, so it runs with `-detect_leaks=0`.
+it allocates, so it runs with `ASAN_OPTIONS=detect_leaks=0`.
 
 All need `cargo install cargo-fuzz` and a nightly toolchain, and run until stopped; add
 `-- -max_total_time=300` to the underlying command to bound a run, as CI does. Each target keeps a

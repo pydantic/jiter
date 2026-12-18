@@ -502,9 +502,12 @@ jobs:
 
       - run: |
           # cargo fuzz defaults to musl targets, which is seemingly incompatible with sanitizers according to CI failures
-          # CPython does not free everything it allocates at start up, so leaks are not reported
           RUST_TARGET=$(rustc --print host-tuple)
-          cargo fuzz run --target=$RUST_TARGET --fuzz-dir crates/fuzz python --features python --release -- -max_total_time=300s -detect_leaks=0
+          cargo fuzz run --target=$RUST_TARGET --fuzz-dir crates/fuzz python --features python --release -- -max_total_time=300s
+        env:
+          # CPython does not free everything it allocates, so neither libFuzzer nor AddressSanitizer
+          # at exit reports leaks
+          ASAN_OPTIONS: detect_leaks=0
 
   miri:
     name: miri on ${{ matrix.runs-on }}

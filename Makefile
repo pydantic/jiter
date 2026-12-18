@@ -135,7 +135,7 @@ fuzz-partial:
 
 .PHONY: fuzz-python
 fuzz-python:
-	cargo +nightly fuzz run --fuzz-dir crates/fuzz python --features python --release -- -detect_leaks=0
+	ASAN_OPTIONS=detect_leaks=0 cargo +nightly fuzz run --fuzz-dir crates/fuzz python --features python --release
 
 .PHONY: mutants
 mutants:  ## mutate the whole of the jiter crate, pass extra arguments as ARGS="-f crates/jiter/src/value.rs"
