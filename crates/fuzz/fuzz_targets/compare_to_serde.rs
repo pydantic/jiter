@@ -2,7 +2,7 @@
 #![allow(clippy::dbg_macro)]
 
 use indexmap::IndexMap;
-use jiter::{JsonError as JiterError, JsonErrorType as JiterJsonErrorType, JsonValue as JiterValue};
+use jiter::{JsonError as JiterError, JsonErrorType as JiterJsonErrorType, JsonValue as JiterValue, LinePosition};
 use serde_json::{Error as SerdeError, Number as SerdeNumber, Value as SerdeValue};
 
 use libfuzzer_sys::fuzz_target;
@@ -127,8 +127,15 @@ fn compare_deserializer(json_data: &[u8]) {
         }
         // an integer outside the `i64` and `u64` ranges reaches the visitor as an `i128` or `u128`,
         // which `serde_json::Value` refuses without `arbitrary_precision`, where serde_json reads a
-        // float; the message is the one `serde_json::Number` gives for that
-        (Err(jiter_error), _) if jiter_error.to_string().starts_with("JSON number out of range") => {}
+        // float; the message is the one `serde_json::Number` gives for that. serde_json goes on to
+        // a value, or to an error further on
+        (Err(jiter_error), Ok(_)) if jiter_error.to_string().starts_with("JSON number out of range") => {}
+        (Err(jiter_error), Err(serde_error))
+            if jiter_error.to_string().starts_with("JSON number out of range")
+                && jiter_error.index().is_some_and(|index| {
+                    let position = LinePosition::find(json_data, index);
+                    (serde_error.line(), serde_error.column()) > (position.line, position.column)
+                }) => {}
         (Err(jiter_error), Ok(serde_value)) => {
             dbg!(jiter_error, serde_value);
             panic!("serde_json deserialized what jiter::serde rejected");

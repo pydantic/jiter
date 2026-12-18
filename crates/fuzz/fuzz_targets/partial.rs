@@ -46,7 +46,7 @@ fn check(data: &[u8], mode: PartialMode) {
 fn check_prefix(prefix: &[u8], full: &JsonValue, mode: PartialMode) {
     match JsonValue::parse_with_config(prefix, false, mode) {
         Ok(value) => assert!(
-            extends(full, &value, mode),
+            extends(full, &value, mode, trailing_number(prefix)),
             "{:?} in {mode:?} gave {value:?}, which {full:?} doesn't extend",
             String::from_utf8_lossy(prefix)
         ),
@@ -67,6 +67,17 @@ fn check_prefix(prefix: &[u8], full: &JsonValue, mode: PartialMode) {
     }
 }
 
+/// The number the prefix ends in, as it would parse on its own: `None` when the prefix does not end
+/// in a number, or ends in one that cannot be complete as it stands, such as `1.`, which partial
+/// mode leaves out.
+fn trailing_number(prefix: &[u8]) -> Option<JsonValue<'_>> {
+    let start = prefix
+        .iter()
+        .rposition(|b| !matches!(b, b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E'))
+        .map_or(0, |i| i + 1);
+    JsonValue::parse(&prefix[start..], false).ok()
+}
+
 fn is_eof(error_type: &JsonErrorType) -> bool {
     matches!(
         error_type,
@@ -78,9 +89,9 @@ fn is_eof(error_type: &JsonErrorType) -> bool {
 }
 
 /// Whether `partial` can be what a prefix of `full` parses to: every value but the last one
-/// opened is complete, and that one may be a shorter number, string (only with trailing strings),
-/// array or object.
-fn extends(full: &JsonValue, partial: &JsonValue, mode: PartialMode) -> bool {
+/// opened is complete, and that one may be a shorter string (only with trailing strings), array or
+/// object, or the number the prefix ends in.
+fn extends(full: &JsonValue, partial: &JsonValue, mode: PartialMode, number: Option<JsonValue>) -> bool {
     match (full, partial) {
         (JsonValue::Array(full), JsonValue::Array(partial)) => {
             let Some((last, complete)) = partial.split_last() else {
@@ -88,7 +99,7 @@ fn extends(full: &JsonValue, partial: &JsonValue, mode: PartialMode) -> bool {
             };
             partial.len() <= full.len()
                 && complete == &full[..complete.len()]
-                && extends(&full[complete.len()], last, mode)
+                && extends(&full[complete.len()], last, mode, number)
         }
         (JsonValue::Object(full), JsonValue::Object(partial)) => {
             let Some(((last_key, last), complete)) = partial.split_last() else {
@@ -97,17 +108,17 @@ fn extends(full: &JsonValue, partial: &JsonValue, mode: PartialMode) -> bool {
             partial.len() <= full.len()
                 && complete == &full[..complete.len()]
                 && *last_key == full[complete.len()].0
-                && extends(&full[complete.len()].1, last, mode)
+                && extends(&full[complete.len()].1, last, mode, number)
         }
         (JsonValue::Str(full), JsonValue::Str(partial)) => match mode {
             PartialMode::TrailingStrings => full.starts_with(partial.as_ref()),
             _ => full == partial,
         },
-        // a number cut short can be another number of another type, `1` of `1.5e3`
+        // a number cut short, `1` of `1.5e3`, is what its digits so far parse to
         (
             JsonValue::Int(_) | JsonValue::BigInt(_) | JsonValue::Float(_),
             JsonValue::Int(_) | JsonValue::BigInt(_) | JsonValue::Float(_),
-        ) => true,
+        ) if full != partial => number.as_ref() == Some(partial),
         _ => full == partial,
     }
 }

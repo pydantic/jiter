@@ -177,7 +177,7 @@ is built from, and asks unified-docs to rebuild.
 make fuzz             # compare_to_serde: JsonValue::parse and jiter::serde::from_slice against serde_json
 make fuzz-skip        # compare_skip: Jiter::next_skip against JsonValue::parse
 make fuzz-serialize   # serialize: JsonWriter and jiter::serde::to_vec against serde_json
-make fuzz-partial     # partial: every prefix of a document in partial mode
+make fuzz-partial     # partial: prefixes of a document in partial mode, up to 2048 of them
 make fuzz-python      # python: PythonParse in every cache and partial mode against JsonValue::parse
 ```
 

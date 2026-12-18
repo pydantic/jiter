@@ -19,7 +19,7 @@ fn de_value_inf_nan(s: &str) -> serde_json::Value {
 }
 
 /// A byte that no value starts with is "expected value", as it is from `JsonValue::parse` and
-/// `serde_json`, whatever type is asked for, and not an invalid number.
+/// `serde_json`, for a `serde_json::Value` or an `f64`, and not an invalid number.
 #[test]
 fn byte_no_value_starts_with() {
     for json in ["\u{1}", "x", "@", "[x]", "{\"a\": x}", "[1, +1]"] {
