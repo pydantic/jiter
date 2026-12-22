@@ -2437,7 +2437,7 @@ fn number_too_large_is_infinity_whatever_allow_inf_nan() {
 #[test]
 fn whitespace_runs_between_tokens() {
     let expected = serde_json::from_str::<serde_json::Value>(r#"{"a":[1,true,"x"],"b":{}}"#).unwrap();
-    let units = [" ", "\n", "\t", "\r", "\n ", " \n", "\r\n\t ", "  \n"];
+    let units = [" ", "\n", "\t", "\r", "\n ", " \n", "\r\n\t ", "  \n", "\n\t\t        "];
     for unit in units {
         for count in 0..=40 {
             let pad = unit.repeat(count);
@@ -2461,7 +2461,7 @@ fn whitespace_runs_between_tokens() {
 #[test]
 fn whitespace_runs_before_an_error() {
     for count in 0..=40 {
-        for unit in [" ", "\n", "\t", "\r", "\n ", " \n", "\r\n\t ", "  \n"] {
+        for unit in [" ", "\n", "\t", "\r", "\n ", " \n", "\r\n\t ", "  \n", "\n\t\t        "] {
             let pad = unit.repeat(count);
             for (rest, error_type) in [
                 ("", JsonErrorType::EofWhileParsingList),

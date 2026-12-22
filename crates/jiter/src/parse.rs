@@ -291,6 +291,11 @@ fn skip_whitespace(data: &[u8], mut index: usize) -> usize {
     while let Some(b' ' | b'\r' | b'\t' | b'\n') = data.get(index) {
         // mutants-timeout: `+= with *=` the parser never finishes
         index += 1;
+        // Skip tab indentation without probing eight bytes for spaces at every tab.
+        while let Some(b'\t') = data.get(index) {
+            // mutants-timeout: `+= with -=`, `+= with *=` the parser never finishes
+            index += 1;
+        }
         while let Some(chunk) = data.get(index..index + 8) {
             // mutants-equivalent: `^ with |` the spaces are then skipped a byte at a time
             let not_spaces = u64::from_le_bytes(chunk.try_into().unwrap()) ^ SPACES;
