@@ -4,13 +4,16 @@ Guidance for coding agents working in this repository.
 
 ## Layout
 
-A Cargo workspace with two members, plus a fuzz crate that is deliberately outside it:
+A Cargo workspace with two members, plus two crates that are deliberately outside it:
 
 - `crates/jiter`: the Rust JSON parser, published to crates.io.
 - `crates/jiter-python`: the PyO3 extension module, published to PyPI as `jiter`. It is a thin
   wrapper; the Python parsing code is in `crates/jiter` behind the `python` feature.
 - `crates/fuzz`: `cargo-fuzz` targets. It needs nightly and is built on its own, not as part of
   the workspace.
+- `crates/memory`: measures the memory `JsonValue::parse` and `serde_json` take to read the
+  benchmark documents, for the performance page. It is outside the workspace so that `serde_json`
+  has its default features.
 
 Features of `crates/jiter`: `num-bigint` (default, integers beyond `i64`), `serde` (the
 `jiter::serde` deserializer and serializer) and `python`. Code has to build with any combination, including none.
@@ -103,7 +106,14 @@ On an Apple Silicon Mac the x86-64 code can be tested under Rosetta with
   ```
 
   `JSON_CASES=/path/to/json-cases` points at a checkout elsewhere. Without the corpus the test
-  panics; `JSON_CASES_SKIP=1` skips it.
+  panics; `JSON_CASES_SKIP=1` skips it. Its `known_vulnerabilities` test, over the documents
+  behind published vulnerabilities in other JSON libraries, reads them without the index so that
+  `make miri` can run it too, on those up to 32 KB.
+
+- `tests/bounds.rs` checks that time and memory grow in proportion to the input, on documents
+  built to make a parser do more work per byte. It replaces the allocator, so it is a binary of its
+  own. The timing compares the fastest of several runs on a document and on one 16 times bigger,
+  and allows three times linear growth, so a loaded machine should not fail it.
 
 - Several modules have property tests (`proptest`) in `#[cfg(test)]` blocks. They take over ten
   seconds on a loaded machine.
@@ -134,6 +144,10 @@ anchors, and `make docs-dev` previews them in a sibling checkout of unified-docs
   `crates/jiter-python/bench.py --mode both jiter jiter-cache jiter-keys json json-compact orjson ujson`, run with a
   PGO build (see Running the benchmarks on that page) on a CPython which is not free-threaded. jiter's reading time
   is the fastest of its cache modes on each document.
+
+- The memory charts, `docs/img/performance-python-memory.svg` and `docs/img/performance-rust-memory.svg`, are also
+  drawn by `scripts/performance_chart.py`, from `crates/jiter-python/bench.py --mode memory jiter-cache orjson ujson json`
+  and from `crates/memory`. That crate is outside the workspace so that `serde_json` has its default features.
 
 - `pip/uv-add jiter` in a `bash` block is shorthand which the site expands into a pair of tabs, one
   with `pip install jiter` and one with `uv add jiter`. mkdocs shows it as written.
@@ -167,10 +181,16 @@ is built from, and asks unified-docs to rebuild.
 ## Fuzzing
 
 ```bash
-make fuzz             # compare_to_serde: JsonValue::parse against serde_json
+make fuzz             # compare_to_serde: JsonValue::parse and jiter::serde::from_slice against serde_json
 make fuzz-skip        # compare_skip: Jiter::next_skip against JsonValue::parse
 make fuzz-serialize   # serialize: JsonWriter and jiter::serde::to_vec against serde_json
+make fuzz-partial     # partial: prefixes of a document in partial mode, up to 2048 of them
+make fuzz-python      # python: PythonParse in every cache and partial mode against JsonValue::parse
 ```
+
+`fuzz-python` builds with the fuzz crate's `python` feature and embeds an interpreter, which needs
+a Python with a shared library, as `cargo test -F python` does. CPython does not free everything
+it allocates, so it runs with `ASAN_OPTIONS=detect_leaks=0`.
 
 All need `cargo install cargo-fuzz` and a nightly toolchain, and run until stopped; add
 `-- -max_total_time=300` to the underlying command to bound a run, as CI does. Each target keeps a

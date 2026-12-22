@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::fmt::Write as _;
 
-use jiter::JsonValue;
+use jiter::{Jiter, JsonErrorType, JsonValue, PartialMode};
 use serde_json::Value as SerdeValue;
 
 mod corpus;
@@ -298,6 +298,96 @@ fn inf_nan_extension() {
         "no NaN/Infinity documents were accepted, is the corpus complete?"
     );
     println!("{} NaN/Infinity documents accepted with allow_inf_nan", extra.len());
+}
+
+/// Under Miri, which reads about a kilobyte a second, the documents longer than this are left out;
+/// the 56 documents left take about a minute.
+const MIRI_MAX_LEN: usize = 32 * 1024;
+
+/// The documents behind JSON library vulnerabilities published in 2026, in the corpus's two
+/// `known-vulnerabilities/` directories. They are read from those directories and not through the
+/// index, so that the test can run under Miri, which checks that the vector code reads none of
+/// them out of bounds (`make miri`), apart from those longer than [`MIRI_MAX_LEN`]. Each must be decoded as serde_json decodes it,
+/// skipped if it parses, and still rejected in partial mode unless what is wrong is that it ends
+/// early or has something after the value.
+#[test]
+fn known_vulnerabilities() {
+    let Some(root) = corpus_root() else {
+        return;
+    };
+    let mut unexpected: Vec<String> = Vec::new();
+    let mut count = 0;
+    for category in ["valid", "invalid"] {
+        let dir = root.join("cases").join(category).join("known-vulnerabilities");
+        let mut paths: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .collect();
+        paths.sort();
+        for path in paths {
+            let name = format!("{category}/{}", path.file_name().unwrap().to_string_lossy());
+            let json_data = std::fs::read(&path).unwrap();
+            if cfg!(miri) && json_data.len() > MIRI_MAX_LEN {
+                continue;
+            }
+            count += 1;
+
+            // serde_json's half of the comparison is most of the time under Miri, and none of jiter's
+            if !cfg!(miri)
+                && let Some(mismatch) = compare(&json_data, false)
+                && known_difference(&mismatch).is_none()
+            {
+                unexpected.push(format!("{name}: {mismatch}"));
+            }
+            let parsed = JsonValue::parse(&json_data, false);
+            if category == "invalid" && parsed.is_ok() {
+                unexpected.push(format!("{name}: parsed, but the corpus says it is invalid"));
+            }
+
+            let mut jiter = Jiter::new(&json_data);
+            let skipped = jiter.next_skip().and_then(|()| jiter.finish());
+            if let (Ok(_), Err(error)) = (&parsed, &skipped) {
+                unexpected.push(format!("{name}: parsed, but skipping it failed: {error}"));
+            }
+
+            let modes: &[PartialMode] = if cfg!(miri) {
+                &[PartialMode::TrailingStrings]
+            } else {
+                &[PartialMode::On, PartialMode::TrailingStrings]
+            };
+            for &mode in modes {
+                let partial = JsonValue::parse_with_config(&json_data, false, mode);
+                match (&parsed, &partial) {
+                    (Ok(value), Ok(partial)) if value == partial => (),
+                    (Ok(_), _) => unexpected.push(format!("{name}: {mode:?} gave {partial:?}")),
+                    (Err(error), Ok(_)) if forgiven_if_partial(&error.error_type) => (),
+                    (Err(error), Err(partial_error)) if error == partial_error => (),
+                    (Err(error), _) => {
+                        unexpected.push(format!("{name}: {error} in full, {mode:?} gave {partial:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        count > 0,
+        "no documents under cases/*/known-vulnerabilities, is the corpus complete?"
+    );
+    println!("{count} known-vulnerability documents");
+    assert!(unexpected.is_empty(), "{}", unexpected.join("\n"));
+}
+
+/// The errors partial mode does not report: the input ending early, and bytes after the value.
+fn forgiven_if_partial(error_type: &JsonErrorType) -> bool {
+    matches!(
+        error_type,
+        JsonErrorType::EofWhileParsingList
+            | JsonErrorType::EofWhileParsingObject
+            | JsonErrorType::EofWhileParsingString
+            | JsonErrorType::EofWhileParsingValue
+            | JsonErrorType::TrailingCharacters
+    )
 }
 
 /// Compare two values jiter decoded, describing where they first differ in `detail`. Members of a

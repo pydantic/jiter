@@ -44,10 +44,12 @@ lint-md: .uv
 test:
 	cargo test
 
-# the python feature calls into CPython, which miri cannot run
+# the python feature calls into CPython, which miri cannot run; of the json-cases corpus, only the
+# known-vulnerability documents up to 32 KB are run, since miri reads about a kilobyte a second
 .PHONY: miri
 miri:
 	MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly miri nextest run -p jiter --features serde --lib --test main --test serde --test mutants
+	MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly miri nextest run -p jiter --test json_cases known_vulnerabilities
 
 .PHONY: python-install
 python-install:
@@ -126,6 +128,14 @@ fuzz-skip:
 .PHONY: fuzz-serialize
 fuzz-serialize:
 	cargo +nightly fuzz run --fuzz-dir crates/fuzz serialize --release
+
+.PHONY: fuzz-partial
+fuzz-partial:
+	cargo +nightly fuzz run --fuzz-dir crates/fuzz partial --release
+
+.PHONY: fuzz-python
+fuzz-python:
+	ASAN_OPTIONS=detect_leaks=0 cargo +nightly fuzz run --fuzz-dir crates/fuzz python --features python --release
 
 .PHONY: mutants
 mutants:  ## mutate the whole of the jiter crate, pass extra arguments as ARGS="-f crates/jiter/src/value.rs"
