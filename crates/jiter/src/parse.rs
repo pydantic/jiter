@@ -288,21 +288,39 @@ fn skip_whitespace(data: &[u8], mut index: usize) -> usize {
     // mutants-timeout: `with 1` the parser never finishes
     const SPACES: u64 = u64::from_le_bytes([b' '; 8]);
 
-    while let Some(b' ' | b'\r' | b'\t' | b'\n') = data.get(index) {
-        // mutants-timeout: `+= with *=` the parser never finishes
-        index += 1;
-        while let Some(chunk) = data.get(index..index + 8) {
-            // mutants-equivalent: `^ with |` the spaces are then skipped a byte at a time
-            let not_spaces = u64::from_le_bytes(chunk.try_into().unwrap()) ^ SPACES;
-            if not_spaces != 0 {
-                // mutants-timeout: `+= with -=`, `+= with *=` the parser never finishes
-                index += (not_spaces.trailing_zeros() / 8) as usize;
-                break;
+    loop {
+        // Spaces often follow a line feed or another space.
+        if let Some(b' ' | b'\n') = data.get(index) {
+            // mutants-timeout: `+= with *=` the parser never finishes
+            index += 1;
+            while let Some(chunk) = data.get(index..index + 8) {
+                // mutants-equivalent: `^ with |` the spaces are then skipped a byte at a time
+                let not_spaces = u64::from_le_bytes(chunk.try_into().unwrap()) ^ SPACES;
+                if not_spaces != 0 {
+                    // mutants-timeout: `+= with -=`, `+= with *=` the parser never finishes
+                    index += (not_spaces.trailing_zeros() / 8) as usize;
+                    break;
+                }
+                index += 8;
             }
-            index += 8;
+        }
+        // Skip tabs and carriage returns without probing each one for a run of spaces.
+        while let Some(b'\t' | b'\r') = data.get(index) {
+            // mutants-timeout: `+= with -=`, `+= with *=` the parser never finishes
+            index += 1;
+        }
+        // mutants-timeout: `delete !` the parser never finishes
+        if !matches!(data.get(index), Some(b' ' | b'\n')) {
+            break;
         }
     }
     index
+}
+
+#[test]
+fn skip_mixed_indentation() {
+    assert_eq!(skip_whitespace(b"\n\t[1, 2, 3]", 0), 2);
+    assert_eq!(skip_whitespace(b"\t          0.123456", 0), 11);
 }
 
 pub(crate) fn consume_infinity(data: &[u8], index: usize) -> Result<usize, JsonError> {
