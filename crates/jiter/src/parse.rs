@@ -317,6 +317,12 @@ fn skip_whitespace(data: &[u8], mut index: usize) -> usize {
     index
 }
 
+#[test]
+fn skip_mixed_indentation() {
+    assert_eq!(skip_whitespace(b"\n\t[1, 2, 3]", 0), 2);
+    assert_eq!(skip_whitespace(b"\t          0.123456", 0), 11);
+}
+
 pub(crate) fn consume_infinity(data: &[u8], index: usize) -> Result<usize, JsonError> {
     consume_ident(data, index, INFINITY_REST)
 }
