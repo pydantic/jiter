@@ -1,3 +1,7 @@
+---
+description: "Parse JSON straight into Python objects from a Rust extension with jiter's PythonParse and PyO3, the code behind the jiter package and pydantic-core."
+---
+
 # Building Python Objects
 
 With the `python` feature, [`PythonParse`](api/python.md#pythonparse) parses JSON straight into Python objects

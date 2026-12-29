@@ -1,3 +1,7 @@
+---
+description: "What jiter.from_json returns for each JSON type in Python, what input it accepts and rejects, and how it differs from json.loads on duplicate keys and NaN."
+---
+
 # Parsing JSON
 
 [`jiter.from_json`](api.md#jiter.from_json) parses one JSON document from `bytes` and returns a Python

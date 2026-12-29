@@ -1,3 +1,7 @@
+---
+description: "Write JSON in Rust one value at a time with JsonWriter, appending to a byte vector without building a tree, with compact, indented or custom layouts."
+---
+
 # Writing JSON
 
 [`JsonWriter`](api/writer.md#jsonwriter) appends JSON to a `Vec<u8>`, one value at a time.

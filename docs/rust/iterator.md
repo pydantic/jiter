@@ -1,3 +1,7 @@
+---
+description: "Read JSON one value at a time in Rust with Jiter: parse straight into the types you expect, skip what you don't need, and avoid building a tree."
+---
+
 # Jiter
 
 [`Jiter`](api/jiter.md#jiter) reads a JSON document one value at a time.

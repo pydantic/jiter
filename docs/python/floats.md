@@ -1,3 +1,7 @@
+---
+description: "Choose how jiter reads JSON floats in Python: as float, as Decimal to keep every digit, or as LosslessFloat, which holds the original bytes until you convert."
+---
+
 # Floats
 
 A JSON number with a fraction or an exponent is a `float` by default, which is a 64-bit binary float: it holds about

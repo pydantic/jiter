@@ -1,3 +1,7 @@
+---
+description: "Complete Python programs that use jiter: show an LLM response as it streams, add up money without rounding, and read and write JSON lines files."
+---
+
 # Examples
 
 Each example is a complete program.
