@@ -67,6 +67,9 @@ its output is meant to be what `serde_json` writes, byte for byte.
 Skipping is intentionally looser than parsing: it does not check that strings are valid UTF-8 or
 that floats fit in an `f64`.
 
+`PythonParse` intentionally accepts a lone surrogate, such as `"\ud83c"`, since a Python `str` can
+hold one. The other front ends reject it, since a Rust `str` cannot.
+
 ## Commands
 
 ```bash

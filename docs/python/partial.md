@@ -67,7 +67,7 @@ Three things to know about those results:
   be the first digits of a longer one.
   A number that cannot be complete as it stands, such as `2.`, is dropped.
 - **An escape sequence that is cut off is dropped from a trailing string.**
-  `"x\u00` gives `'x'`.
+  `"x\u00` gives `'x'`, and so does `"x\ud83d`, which could be the first half of a surrogate pair.
 - **Only a string value can be partial.**
   A key that is cut off is dropped.
 

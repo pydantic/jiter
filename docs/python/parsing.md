@@ -90,7 +90,24 @@ except ValueError as e:
     #> Detected duplicate key "foo" at line 1 column 18
 ```
 
-The check costs a set lookup for each key, so it is off by default.
+The check costs a dict lookup for each key, so it is off by default.
+
+## Lone surrogates
+
+An escape such as `\ud83c` is half of a surrogate pair.
+Without the other half it is not a character, but JSON allows it and a Python `str` can hold it, so it is kept, as with
+`json.loads`:
+
+```python
+import jiter
+
+text = jiter.from_json(rb'"\ud83c"')
+print(ascii(text))
+#> '\ud83c'
+```
+
+Such a string has no UTF-8 encoding: `text.encode()` raises `UnicodeEncodeError`, and so does
+[`to_json`](serializing.md#errors).
 
 ## `NaN` and `Infinity`
 

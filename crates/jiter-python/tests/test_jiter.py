@@ -452,6 +452,61 @@ def test_unicode_roundtrip_ensure_ascii():
     assert json.loads(json_data) == original
 
 
+@pytest.mark.parametrize('cache_mode', ['all', 'keys', 'none'])
+@pytest.mark.parametrize(
+    'string',
+    [
+        rb'"\ud83c"',
+        rb'"\uDFFF"',
+        rb'"\ud800\u0000\udfff"',
+        rb'"text\udce2\udc80\udc99text"',
+        # the first of these has no other half, the second has
+        rb'"\ud83c\ud83c\udf55"',
+        rb'"\udf55\udbff\n\ud83c\u0041"',
+        '"é\\udc00💩"'.encode(),
+    ],
+)
+def test_lone_surrogate(string: bytes, cache_mode: Any):
+    json_data = b'[%b, {%b: 1}, {"a": 1, %b: 2}]' % (string, string, string)
+    assert jiter.from_json(json_data, cache_mode=cache_mode) == json.loads(json_data)
+
+
+@pytest.mark.parametrize(
+    'tail',
+    [
+        b'',
+        # the other half of a leading surrogate could still follow
+        rb'\ud83c',
+        rb'\ud83c\udf',
+        # a character that is cut off, also in place of an escape's digits
+        b'\xe2\x82',
+        b'\\u1\xe2\x82',
+    ],
+)
+def test_lone_surrogate_partial(tail: bytes):
+    json_data = rb'["\udf55' + tail
+    parsed = jiter.from_json(json_data, partial_mode='trailing-strings')
+    assert parsed == ['\udf55']
+
+    with pytest.raises(ValueError, match='EOF while parsing a string'):
+        jiter.from_json(json_data)
+
+
+@pytest.mark.parametrize('partial_mode', ['off', 'on', 'trailing-strings'])
+def test_lone_surrogate_invalid_escape(partial_mode: Any):
+    with pytest.raises(ValueError, match='invalid escape at line 1 column 10$'):
+        jiter.from_json(rb'"\ud800\uZZZZ"', partial_mode=partial_mode)
+
+
+@pytest.mark.parametrize('invalid', [b'\xff', b'\xe2\x82', b'\xed\xa0\xbc'])
+def test_lone_surrogate_invalid_utf8(invalid: bytes):
+    """A surrogate can be escaped, but the input itself has to be UTF-8."""
+    for json_data, column in [(b'"\\ud83c%b"', 8), (b'"%b\\ud83c"', 2)]:
+        error = f'invalid unicode code point at line 1 column {column}$'
+        with pytest.raises(ValueError, match=error):
+            jiter.from_json(json_data % invalid)
+
+
 def test_catch_duplicate_keys():
     assert jiter.from_json(b'{"foo": 1, "foo": 2}') == {'foo': 2}
 
@@ -464,6 +519,30 @@ def test_catch_duplicate_keys():
         ValueError, match='Detected duplicate key "foo" at line 1 column 28'
     ):
         jiter.from_json(b'{"foo": 1, "bar": 2, "foo": 2}', catch_duplicate_keys=True)
+
+    # lone surrogates are not replaced by the same character
+    json_data = rb'{"\ud83c": 1, "\ud83d": 2}'
+    parsed = jiter.from_json(json_data, catch_duplicate_keys=True)
+    assert list(parsed) == ['\ud83c', '\ud83d']
+
+    with pytest.raises(ValueError) as exc_info:
+        jiter.from_json(rb'{"\ud83c": 1, "\uD83C": 2}', catch_duplicate_keys=True)
+    assert str(exc_info.value) == r'Detected duplicate key "\ud83c" at line 1 column 24'
+
+
+@pytest.mark.parametrize(
+    'key',
+    [r'\ud83d', r'\\ud83d', r'a\"\\\udfff\n', r'a\"b\\c\n'],
+)
+def test_duplicate_key_escapes(key: str):
+    # A duplicate is reported before its value, even when that value is cut off.
+    data = f'{{"{key}":1, "{key}"  :'.encode()
+    with pytest.raises(ValueError) as exc_info:
+        jiter.from_json(data, catch_duplicate_keys=True, partial_mode='on')
+    assert (
+        str(exc_info.value)
+        == f'Detected duplicate key "{key}" at line 1 column {len(data)}'
+    )
 
 
 def test_against_json():
