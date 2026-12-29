@@ -1,5 +1,5 @@
 ---
-description: "What jiter.from_json returns for each JSON type in Python, what input it accepts and rejects, and how it differs from json.loads on duplicate keys and NaN."
+description: "What jiter.from_json returns for each JSON type in Python, what input it accepts, how it handles duplicate keys and NaN, and how it differs from json.loads."
 ---
 
 # Parsing JSON

@@ -1,5 +1,5 @@
 ---
-description: "Install the jiter crate and pick an interface for JSON in Rust: serde for your own types, JsonValue for a tree, or Jiter to read one value at a time."
+description: "Install the jiter crate and pick a JSON interface in Rust: serde for your own types, JsonValue for a tree, Jiter to read by value, or JsonWriter to write."
 ---
 
 # jiter in Rust

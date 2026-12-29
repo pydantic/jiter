@@ -1,5 +1,5 @@
 ---
-description: "Write Python objects as JSON bytes with jiter.to_json: supported types, indented output, numbers kept exactly, and the differences from json.dumps."
+description: "Write Python objects as JSON bytes with jiter.to_json: supported types, indented output, Decimal digits kept in full, and the differences from json.dumps."
 ---
 
 # Writing JSON

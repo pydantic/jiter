@@ -1,5 +1,5 @@
 ---
-description: "Handle jiter's three Rust error types, JsonError, JiterError and the serde Error, and turn the byte index each one gives into a line and column."
+description: "Handle jiter's three Rust error types, JsonError, JiterError and the serde Error, and turn an error's byte index into a line and column in the input."
 ---
 
 # Errors

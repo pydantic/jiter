@@ -1,5 +1,5 @@
 ---
-description: "Use jiter with serde in Rust to deserialize JSON into your own types and serialize them back, with the same function names and arguments as serde_json."
+description: "Use jiter with serde in Rust to deserialize JSON into your own types and serialize them back, with functions modeled on their serde_json equivalents."
 ---
 
 # serde
