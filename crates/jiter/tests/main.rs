@@ -2482,3 +2482,84 @@ fn whitespace_runs_before_an_error() {
         }
     }
 }
+
+#[test]
+fn next_int_validates_non_int_and_respects_allow_inf_nan() {
+    // With default allow_inf_nan = false, NaN/Infinity/-Infinity are invalid JSON, not floats.
+    for (input, expected) in [
+        (b"NaN".as_slice(), JsonErrorType::ExpectedSomeValue),
+        (b"Infinity".as_slice(), JsonErrorType::ExpectedSomeValue),
+        (b"-Infinity".as_slice(), JsonErrorType::InvalidNumber),
+    ] {
+        let err = Jiter::new(input).next_int().unwrap_err();
+        assert_eq!(
+            err.error_type,
+            JiterErrorType::JsonError(expected),
+            "input={:?}",
+            std::str::from_utf8(input)
+        );
+    }
+
+    // With allow_inf_nan = true, valid NaN/Infinity/-Infinity are WrongType(Int, Float).
+    for input in [b"NaN".as_slice(), b"Infinity".as_slice(), b"-Infinity".as_slice()] {
+        let err = Jiter::new(input).with_allow_inf_nan().next_int().unwrap_err();
+        assert_eq!(
+            err.error_type,
+            JiterErrorType::WrongType {
+                expected: JsonType::Int,
+                actual: JsonType::Float,
+            },
+            "input={:?}",
+            std::str::from_utf8(input)
+        );
+    }
+
+    // Invalid JSON tokens starting with N/I/digits must report JsonError (not WrongType),
+    // matching next_number() regardless of allow_inf_nan.
+    for allow_inf_nan in [false, true] {
+        let bad_n_i = if allow_inf_nan {
+            JsonErrorType::ExpectedSomeIdent
+        } else {
+            JsonErrorType::ExpectedSomeValue
+        };
+        let bad_neg_i = if allow_inf_nan {
+            JsonErrorType::ExpectedSomeIdent
+        } else {
+            JsonErrorType::InvalidNumber
+        };
+        for (input, expected) in [
+            (b"Nope".as_slice(), bad_n_i.clone()),
+            (b"Invalid".as_slice(), bad_n_i),
+            (b"-Invalid".as_slice(), bad_neg_i),
+            (b"1.".as_slice(), JsonErrorType::EofWhileParsingValue),
+            (b"1.abc".as_slice(), JsonErrorType::InvalidNumber),
+            (b"0e".as_slice(), JsonErrorType::EofWhileParsingValue),
+        ] {
+            let mut j = Jiter::new(input);
+            if allow_inf_nan {
+                j = j.with_allow_inf_nan();
+            }
+            let err = j.next_int().unwrap_err();
+            assert_eq!(
+                err.error_type,
+                JiterErrorType::JsonError(expected),
+                "allow_inf_nan={allow_inf_nan} input={:?}",
+                std::str::from_utf8(input)
+            );
+        }
+    }
+
+    // Valid JSON floats remain WrongType(Int, Float).
+    for input in [b"1.5".as_slice(), b"-0.25".as_slice(), b"1e3".as_slice()] {
+        let err = Jiter::new(input).next_int().unwrap_err();
+        assert_eq!(
+            err.error_type,
+            JiterErrorType::WrongType {
+                expected: JsonType::Int,
+                actual: JsonType::Float,
+            },
+            "input={:?}",
+            std::str::from_utf8(input)
+        );
+    }
+}

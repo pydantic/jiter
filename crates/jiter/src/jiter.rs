@@ -173,7 +173,7 @@ impl<'j> Jiter<'j> {
             .consume_number::<NumberInt>(peek.into_inner(), self.allow_inf_nan)
             .map_err(|e| {
                 if e.error_type == JsonErrorType::FloatExpectingInt {
-                    JiterError::wrong_type(JsonType::Int, JsonType::Float, self.parser.index)
+                    self.wrong_num(peek.into_inner(), JsonType::Int)
                 } else {
                     self.maybe_number_error(e, JsonType::Int, peek)
                 }
