@@ -14,7 +14,7 @@ use crate::simd::decode_int_chunk_big;
 use crate::{
     JsonErrorType::FloatExpectingInt,
     errors::{JsonError, json_err, json_error},
-    simd::{NumberChunk, decode_int_chunk_small, decode_number_chunk, find_digit_run_end},
+    simd::{NumberChunk, decode_number_chunk, find_digit_run_end},
 };
 use lexical_format::JSON;
 
@@ -335,7 +335,6 @@ fn consume_nan(data: &[u8], index: usize, allow_inf_nan: bool) -> Result<(f64, u
 
 impl NumberInt {
     fn parse(data: &[u8], mut index: usize, mut first: u8) -> Result<(Self, usize), JsonError> {
-        let start = index;
         let positive = match first {
             b'N' => return json_err!(FloatExpectingInt, index),
             b'-' => {
@@ -347,7 +346,8 @@ impl NumberInt {
             }
             _ => true,
         };
-        let first_value = match first {
+        let digit_start = index;
+        match first {
             b'0' => {
                 index += 1;
                 return match data.get(index) {
@@ -358,91 +358,36 @@ impl NumberInt {
                 };
             }
             b'I' => return json_err!(FloatExpectingInt, index),
-            digit @ b'1'..=b'9' => (digit & 0x0f) as u64,
+            b'1'..=b'9' => (),
             _ => return json_err!(InvalidNumber, index),
-        };
-
-        index += 1;
-        let (chunk, new_index) = decode_int_chunk_small(data, index, first_value);
-
-        let ongoing: u64 = match chunk {
-            IntChunk::Ongoing(value) => value,
-            IntChunk::Done(value) => {
-                let mut value_i64 = value as i64;
-                if !positive {
-                    value_i64 = -value_i64;
-                }
-                return Ok((NumberInt::Int(value_i64), new_index));
-            }
-            IntChunk::Float => return json_err!(FloatExpectingInt, new_index),
-        };
-
-        // number is too big for i64, we need to use a BigInt,
-        // or error out if num-bigint is not enabled
-
-        #[cfg(not(feature = "num-bigint"))]
-        {
-            // silence unused variable warning
-            let _ = (ongoing, start);
-            json_err!(NumberOutOfRange, index)
         }
 
-        #[cfg(feature = "num-bigint")]
-        {
-            use crate::simd::ONGOING_CHUNK_MULTIPLIER;
-
-            const POW_10: [u64; 18] = [
-                10u64.pow(0),
-                10u64.pow(1),
-                10u64.pow(2),
-                10u64.pow(3),
-                10u64.pow(4),
-                10u64.pow(5),
-                10u64.pow(6),
-                10u64.pow(7),
-                10u64.pow(8),
-                10u64.pow(9),
-                10u64.pow(10),
-                10u64.pow(11),
-                10u64.pow(12),
-                10u64.pow(13),
-                10u64.pow(14),
-                10u64.pow(15),
-                10u64.pow(16),
-                10u64.pow(17),
-            ];
-
-            let mut big_value: BigInt = ongoing.into();
-            index = new_index;
-
-            let digit_start = start + usize::from(!positive);
-            loop {
-                let (chunk, new_index) = decode_int_chunk_big(data, index);
-                if (new_index - digit_start) > 4300 {
-                    return json_err!(NumberOutOfRange, digit_start + 4301);
+        match decode_number_chunk(data, digit_start) {
+            (NumberChunk::Int(magnitude), end) => {
+                let int = if let Some(value) = signed_integer(magnitude, positive) {
+                    NumberInt::Int(value)
+                } else {
+                    decode_bigint(data, digit_start, end, positive, Some(magnitude))?
+                };
+                Ok((int, end))
+            }
+            (NumberChunk::Float, end) => json_err!(FloatExpectingInt, end),
+            (NumberChunk::Ongoing, end) => {
+                let limit = digit_start.saturating_add(4300);
+                let end = find_digit_run_end(data, end, limit)
+                    .ok_or_else(|| json_error!(NumberOutOfRange, digit_start + 4301))?;
+                if matches!(data.get(end), Some(b'.' | b'e' | b'E')) {
+                    return json_err!(FloatExpectingInt, end);
                 }
-                match chunk {
-                    IntChunk::Ongoing(value) => {
-                        big_value *= ONGOING_CHUNK_MULTIPLIER;
-                        big_value += value;
-                        index = new_index;
-                    }
-                    IntChunk::Done(value) => {
-                        big_value *= POW_10[new_index - index];
-                        big_value += value;
-                        if !positive {
-                            big_value = -big_value;
-                        }
-                        return Ok((NumberInt::BigInt(big_value), new_index));
-                    }
-                    IntChunk::Float => return json_err!(FloatExpectingInt, new_index),
-                }
+                let int = decode_bigint(data, digit_start, end, positive, None)?;
+                Ok((int, end))
             }
         }
     }
 }
 
 pub(crate) enum IntChunk {
+    #[cfg_attr(not(feature = "num-bigint"), allow(dead_code))]
     Ongoing(u64),
     Done(u64),
     Float,

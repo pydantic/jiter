@@ -7,7 +7,6 @@ mod swar_int;
 #[cfg(target_arch = "x86_64")]
 mod x86_64;
 
-pub(crate) use fallback_int::decode_int_chunk as decode_int_chunk_small;
 pub(crate) use number::{NumberChunk, decode_number_chunk};
 
 use crate::errors::JsonError;
