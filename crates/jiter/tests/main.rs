@@ -1414,6 +1414,50 @@ fn number_any_i64_boundaries() {
     }
 }
 
+#[test]
+fn number_int_i64_boundaries() {
+    for (json, expected) in [
+        ("1000000000000000000", 1_000_000_000_000_000_000i64),
+        ("-1000000000000000000", -1_000_000_000_000_000_000i64),
+        ("9223372036854775807", i64::MAX),
+        ("-9223372036854775808", i64::MIN),
+    ] {
+        assert_eq!(
+            NumberInt::from_bytes(json.as_bytes()).unwrap(),
+            NumberInt::Int(expected),
+            "{json}"
+        );
+        let mut jiter = Jiter::new(json.as_bytes());
+        assert_eq!(jiter.next_int().unwrap(), NumberInt::Int(expected), "{json}");
+        jiter.finish().unwrap();
+    }
+
+    for json in ["9223372036854775808", "-9223372036854775809", "99999999999999999999"] {
+        let result = NumberInt::from_bytes(json.as_bytes());
+        #[cfg(feature = "num-bigint")]
+        assert_eq!(result.unwrap(), NumberInt::BigInt(json.parse::<BigInt>().unwrap()));
+        #[cfg(not(feature = "num-bigint"))]
+        assert_eq!(result.unwrap_err().error_type, JsonErrorType::NumberOutOfRange);
+    }
+
+    for float_json in [
+        "1000000000000000000.5",
+        "100000000000000000000000.5",
+        "100000000000000000000000e2",
+    ] {
+        let mut jiter = Jiter::new(float_json.as_bytes());
+        let err = jiter.next_int().unwrap_err();
+        assert_eq!(
+            err.error_type,
+            JiterErrorType::WrongType {
+                expected: JsonType::Int,
+                actual: JsonType::Float,
+            },
+            "{float_json}"
+        );
+    }
+}
+
 #[cfg(feature = "num-bigint")]
 #[test]
 fn i64_max() {
