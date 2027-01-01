@@ -31,6 +31,9 @@ Python::attach(|py| {
 });
 ```
 
+A string can hold a [lone surrogate](../python/parsing.md#lone-surrogates), which `JsonValue` rejects.
+Extracting such a `str` to a Rust `String` is an error.
+
 The fields are the keyword arguments of the Python function [`from_json`](../python/api.md#jiter.from_json):
 
 - `allow_inf_nan: bool`, see [`NaN` and `Infinity`](../python/parsing.md#nan-and-infinity).

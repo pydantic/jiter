@@ -1,10 +1,9 @@
-use ahash::AHashSet;
 use std::marker::PhantomData;
 
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::ffi;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyDict, PyList, PyString};
+use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyString};
 
 use smallvec::SmallVec;
 
@@ -15,7 +14,7 @@ use crate::py_lossless_float::{FloatMode, get_decimal_type};
 use crate::py_string_cache::{
     StringCacheAll, StringCacheGuard, StringCacheKeys, StringCacheMode, StringMaybeCache, StringNoCache,
 };
-use crate::string_decoder::{StringDecoder, Tape};
+use crate::string_decoder::{AbstractStringDecoder, StringDecoder, StringDecoderRange, StringOutput, Tape};
 use crate::{JsonErrorType, LosslessFloat, PartialMode};
 
 #[derive(Default)]
@@ -80,7 +79,33 @@ impl PythonParse {
 
 /// Map a `JsonError` to a `PyErr` which can be raised as an exception in Python as a `ValueError`.
 pub fn map_json_error(json_data: &[u8], json_error: &JsonError) -> PyErr {
+    if let JsonErrorType::DuplicateKey(key) = &json_error.error_type
+        && key.contains("\\u")
+        && key_has_lone_surrogate(json_data, json_error.index)
+    {
+        // The key has already been escaped. Debug formatting would double its backslashes.
+        let position = json_error.get_position(json_data);
+        return PyValueError::new_err(format!("Detected duplicate key \"{key}\" at {position}"));
+    }
     PyValueError::new_err(json_error.description(json_data))
+}
+
+/// A literal backslash followed by `u` can look like an escaped surrogate in `DuplicateKey(String)`.
+/// Only on this error path, check the original key with the strict decoder.
+fn key_has_lone_surrogate(data: &[u8], index: usize) -> bool {
+    // The parser has just consumed the colon. Only the opening quote can follow a non-backslash
+    // before the closing quote, since every quote in a key must be escaped.
+    let Some(body) = data
+        .get(..index)
+        .and_then(|s| s.strip_suffix(b":"))
+        .and_then(|s| s.trim_ascii_end().strip_suffix(b"\""))
+    else {
+        return false;
+    };
+    let Some(start) = body.windows(2).rposition(|w| w[0] != b'\\' && w[1] == b'"') else {
+        return false;
+    };
+    StringDecoderRange::decode(data, start + 1, &mut Tape::new(), false).is_err()
 }
 
 struct PythonParser<'j, StringCache, KeyCheck, ParseNumber> {
@@ -141,8 +166,12 @@ impl<StringCache: StringMaybeCache, KeyCheck: MaybeKeyCheck, ParseNumber: MaybeP
             Peek::String => {
                 let s = self
                     .parser
-                    .consume_string::<StringDecoder>(&mut self.tape, self.partial_mode.allow_trailing_str())?;
-                Ok(StringCache::get_value(py, &mut self.string_cache, s).into_any())
+                    .consume_string::<PyStringDecoder>(&mut self.tape, self.partial_mode.allow_trailing_str())?;
+                let s = match s {
+                    PyStringOutput::Utf8(s) => StringCache::get_value(py, &mut self.string_cache, s),
+                    PyStringOutput::Wtf8(s) => wtf8_py_string(py, s, self.parser.index)?,
+                };
+                Ok(s.into_any())
             }
             Peek::Array => {
                 let peek_first = match self.parser.array_first() {
@@ -200,18 +229,20 @@ impl<StringCache: StringMaybeCache, KeyCheck: MaybeKeyCheck, ParseNumber: MaybeP
             // presumably because there are fewer branches.
             assert_ne!(r, -1, "PyDict_SetItem failed");
         };
-        let mut check_keys = KeyCheck::default();
-        if let Some(first_key) = self.parser.object_first::<StringDecoder>(&mut self.tape)? {
-            let first_key_s = first_key.as_str();
-            check_keys.check(first_key_s, self.parser.index)?;
-            let first_key = StringCache::get_key(py, &mut self.string_cache, first_key);
+        if let Some(first_key) = self.parser.object_first::<PyStringDecoder>(&mut self.tape)? {
+            let first_key = match first_key {
+                PyStringOutput::Utf8(s) => StringCache::get_key(py, &mut self.string_cache, s),
+                PyStringOutput::Wtf8(s) => wtf8_py_string(py, s, self.parser.index)?,
+            };
             let peek = self.parser.peek()?;
             let first_value = self.check_take_value(py, peek)?;
             set_item(first_key, first_value);
-            while let Some(key) = self.parser.object_step::<StringDecoder>(&mut self.tape)? {
-                let key_s = key.as_str();
-                check_keys.check(key_s, self.parser.index)?;
-                let key = StringCache::get_key(py, &mut self.string_cache, key);
+            while let Some(key) = self.parser.object_step::<PyStringDecoder>(&mut self.tape)? {
+                let key = match key {
+                    PyStringOutput::Utf8(s) => StringCache::get_key(py, &mut self.string_cache, s),
+                    PyStringOutput::Wtf8(s) => wtf8_py_string(py, s, self.parser.index)?,
+                };
+                KeyCheck::check(dict, &key, self.parser.index)?;
                 let peek = self.parser.peek()?;
                 let value = self.check_take_value(py, peek)?;
                 set_item(key, value);
@@ -264,30 +295,81 @@ impl<'py> FromPyObject<'_, 'py> for PartialMode {
     }
 }
 
-trait MaybeKeyCheck: Default {
-    fn check(&mut self, key: &str, index: usize) -> Result<(), JsonError>;
+/// A string decoder for a Python `str`, which unlike a Rust one can hold a lone surrogate: half of a UTF-16 surrogate
+/// pair without the other half.
+struct PyStringDecoder;
+
+impl<'t, 'j: 't> AbstractStringDecoder<'t, 'j> for PyStringDecoder {
+    type Output = PyStringOutput<'t, 'j>;
+
+    fn decode(
+        data: &'j [u8],
+        index: usize,
+        tape: &'t mut Tape,
+        allow_partial: bool,
+    ) -> Result<(Self::Output, usize), JsonError> {
+        StringDecoder::decode_as(data, index, tape, allow_partial, Some(PyStringOutput::Wtf8))
+    }
 }
 
-#[derive(Default)]
+#[derive(Debug)]
+enum PyStringOutput<'t, 'j> {
+    Utf8(StringOutput<'t, 'j>),
+    /// A string with a lone surrogate, as [WTF-8](https://simonsapin.github.io/wtf-8/), UTF-8 extended to surrogates.
+    Wtf8(&'t [u8]),
+}
+
+impl<'t, 'j> From<StringOutput<'t, 'j>> for PyStringOutput<'t, 'j> {
+    fn from(s: StringOutput<'t, 'j>) -> Self {
+        Self::Utf8(s)
+    }
+}
+
+/// Make a Python `str` from WTF-8. It is not cached, since the string cache looks strings up by a Rust `str`.
+#[cold]
+#[inline(never)]
+fn wtf8_py_string<'py>(py: Python<'py>, s: &[u8], index: usize) -> Result<Bound<'py, PyString>, JsonError> {
+    PyString::from_encoded_object(&PyBytes::new(py, s), Some(c"utf-8"), Some(c"surrogatepass"))
+        .map_err(|e| py_err_to_json_err(&e, index))
+}
+
+trait MaybeKeyCheck {
+    /// Check a key, other than an object's first, against the ones before it, which are in `dict`.
+    fn check(dict: &Bound<'_, PyDict>, key: &Bound<'_, PyString>, index: usize) -> Result<(), JsonError>;
+}
+
 struct NoopKeyCheck;
 
 impl MaybeKeyCheck for NoopKeyCheck {
-    fn check(&mut self, _key: &str, _index: usize) -> Result<(), JsonError> {
+    fn check(_dict: &Bound<'_, PyDict>, _key: &Bound<'_, PyString>, _index: usize) -> Result<(), JsonError> {
         Ok(())
     }
 }
 
-#[derive(Default)]
-struct DuplicateKeyCheck(AHashSet<String>);
+struct DuplicateKeyCheck;
 
 impl MaybeKeyCheck for DuplicateKeyCheck {
-    fn check(&mut self, key: &str, index: usize) -> Result<(), JsonError> {
-        if self.0.insert(key.to_owned()) {
-            Ok(())
+    fn check(dict: &Bound<'_, PyDict>, key: &Bound<'_, PyString>, index: usize) -> Result<(), JsonError> {
+        if dict.contains(key).map_err(|e| py_err_to_json_err(&e, index))? {
+            let key = duplicate_key(key).map_err(|e| py_err_to_json_err(&e, index))?;
+            Err(JsonError::new(JsonErrorType::DuplicateKey(key), index))
         } else {
-            Err(JsonError::new(JsonErrorType::DuplicateKey(key.to_owned()), index))
+            Ok(())
         }
     }
+}
+
+/// Keep the decoded key in the error unless it cannot be represented as a Rust string.
+#[cold]
+#[inline(never)]
+fn duplicate_key(key: &Bound<'_, PyString>) -> Result<String, PyErr> {
+    if let Ok(s) = key.to_str() {
+        return Ok(s.to_owned());
+    }
+    let escaped = key
+        .call_method1("encode", ("unicode_escape",))?
+        .call_method0("decode")?;
+    Ok(escaped.cast::<PyString>()?.to_str()?.replace('"', "\\\""))
 }
 
 trait MaybeParseNumber {

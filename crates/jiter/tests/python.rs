@@ -30,6 +30,23 @@ fn test_to_py_object_numeric() {
 }
 
 #[test]
+fn duplicate_key_retains_decoded_text() {
+    Python::attach(|py| {
+        let parse = PythonParse {
+            catch_duplicate_keys: true,
+            cache_mode: StringCacheMode::None,
+            ..PythonParse::default()
+        };
+        let data = br#"{"a\n\"\\ud800":1,"a\n\"\u005cud800":2}"#;
+        let err = parse.python_parse(py, data).unwrap_err();
+        assert_eq!(
+            err.error_type,
+            jiter::JsonErrorType::DuplicateKey("a\n\"\\ud800".to_owned())
+        );
+    });
+}
+
+#[test]
 fn test_to_py_object_other() {
     let value = JsonValue::parse(
         br#"["string", "\u00a3", true, false, null, NaN, Infinity, -Infinity]"#,

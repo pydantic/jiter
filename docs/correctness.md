@@ -93,6 +93,8 @@ or against another of jiter's code paths:
   that the full one extends, or an error for running out of input.
 - `python` builds Python objects with `PythonParse`, in every combination of string cache and partial mode, and checks
   that they equal the result of `JsonValue::parse_with_config`, in the same partial mode, converted to Python.
+  A complete document with a [lone surrogate](python/parsing.md#lone-surrogates), which `JsonValue` cannot hold, is
+  compared with the result of `json.loads`.
 
 Each runs for five minutes in CI, with the address sanitizer, and `compare_to_serde` runs on both Linux and macOS, so
 on both sets of vector code.
