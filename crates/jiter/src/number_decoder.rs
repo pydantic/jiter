@@ -218,8 +218,20 @@ impl AbstractNumberDecoder for NumberAny {
 
         if scan_digits {
             let limit = digit_start.saturating_add(4300);
-            index = find_digit_run_end(data, index, limit)
-                .ok_or_else(|| json_error!(NumberOutOfRange, digit_start + 4301))?;
+            index = if let Some(end) = find_digit_run_end(data, index, limit) {
+                end
+            } else {
+                // The integer part reached the 4300-digit limit. CPython applies that limit
+                // only to integers, not to the integer part of a float, so look past the run:
+                // a float marker means this is a float and the limit must not apply, otherwise
+                // it is an over-long integer and keeps the same error as before.
+                let end = find_digit_run_end(data, index, data.len()).unwrap_or(data.len());
+                if !matches!(data.get(end), Some(b'.' | b'e' | b'E')) {
+                    return Err(json_error!(NumberOutOfRange, digit_start + 4301));
+                }
+                // a float marker: parse it, the float parser handles arbitrarily long integer parts
+                return parse_json_float(data, start, allow_inf_nan).map(|(float, end)| (Self::Float(float), end));
+            };
             if !matches!(data.get(index), Some(b'.' | b'e' | b'E')) {
                 let int = decode_bigint(data, digit_start, index, positive, None)?;
                 return Ok((Self::Int(int), index));
@@ -547,8 +559,19 @@ impl AbstractNumberDecoder for NumberRange {
         // mutants-equivalent: `+= with *=` the scan then starts on a byte known to be a digit
         index += 1;
         let digit_start = start + usize::from(!positive);
-        index = digit_run_end(data, index, digit_start + 4300)
-            .ok_or_else(|| json_error!(NumberOutOfRange, digit_start + 4301))?;
+        index = if let Some(end) = digit_run_end(data, index, digit_start + 4300) {
+            end
+        } else {
+            // The integer part reached the 4300-digit limit. CPython applies that limit
+            // only to integers, not to the integer part of a float, so look past the run:
+            // a float marker means this is a float and the limit must not apply, otherwise
+            // it is an over-long integer and keeps the same error as before.
+            let end = digit_run_end(data, index, data.len()).unwrap_or(data.len());
+            if !matches!(data.get(end), Some(b'.' | b'e' | b'E')) {
+                return Err(json_error!(NumberOutOfRange, digit_start + 4301));
+            }
+            end
+        };
         match data.get(index) {
             Some(b'.') => {
                 let end = consume_decimal(data, index + 1)?;
@@ -718,22 +741,46 @@ mod tests {
         }
     }
 
-    /// The integer-part digit limit applies to floats too, and is checked before the
-    /// fraction is looked at.
+    /// CPython's 4300-digit limit applies to integers but not to the integer part of a
+    /// float: `json.loads("1" * 4301 + ".5")` returns `inf`. A float marker after an
+    /// over-long integer run means the limit must not be applied.
     #[test]
     fn float_integer_part_digit_limit() {
         let ok = format!("{}.5", "1".repeat(4300));
         assert_eq!(number_range(ok.as_bytes()), Ok((0..ok.len(), ok.len())));
 
-        let too_long = format!("{}.5", "1".repeat(4301));
-        assert_eq!(
-            number_range(too_long.as_bytes()),
-            Err((JsonErrorType::NumberOutOfRange, 4301))
-        );
+        // an over-long integer part is fine when a fraction follows (matches CPython)
+        let float = format!("{}.5", "1".repeat(4301));
+        assert_eq!(number_range(float.as_bytes()), Ok((0..float.len(), float.len())));
 
         let negative = format!("-{}.5", "1".repeat(4301));
         assert_eq!(
             number_range(negative.as_bytes()),
+            Ok((0..negative.len(), negative.len()))
+        );
+
+        // and when an exponent follows
+        let exponent = format!("{}e1", "1".repeat(4301));
+        assert_eq!(
+            number_range(exponent.as_bytes()),
+            Ok((0..exponent.len(), exponent.len()))
+        );
+
+        let fraction_exponent = format!("{}.5e-2", "1".repeat(4301));
+        assert_eq!(
+            number_range(fraction_exponent.as_bytes()),
+            Ok((0..fraction_exponent.len(), fraction_exponent.len()))
+        );
+
+        // a truly over-long integer (no float marker) is still rejected
+        let too_long = "1".repeat(4301);
+        assert_eq!(
+            number_range(too_long.as_bytes()),
+            Err((JsonErrorType::NumberOutOfRange, 4301))
+        );
+        let negative_int = format!("-{}", "1".repeat(4301));
+        assert_eq!(
+            number_range(negative_int.as_bytes()),
             Err((JsonErrorType::NumberOutOfRange, 4302))
         );
     }

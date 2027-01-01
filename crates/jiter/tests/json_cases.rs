@@ -57,11 +57,11 @@ impl fmt::Display for Mismatch {
 /// The ways jiter is known to differ from serde_json, and why; anything else is a test failure.
 fn known_difference(mismatch: &Mismatch) -> Option<&'static str> {
     match mismatch {
-        // jiter refuses integers and floats with more than 4300 digits, matching CPython's default
-        // `sys.set_int_max_str_digits()`; serde_json (built with `arbitrary_precision` here) keeps
-        // the raw token, so it has no such limit
+        // jiter refuses integers with more than 4300 digits, matching CPython's default
+        // `sys.set_int_max_str_digits()` (floats are not subject to that limit); serde_json
+        // (built with `arbitrary_precision` here) keeps the raw token, so it has no such limit
         Mismatch::SerdeOnly { jiter_error } if starts_with_msg(jiter_error, "number out of range") => {
-            Some("jiter caps numbers at 4300 digits, serde_json does not")
+            Some("jiter caps integers at 4300 digits, serde_json does not")
         }
         // jiter's recursion limit is 200, serde_json's default is 128, so documents nested between
         // the two are accepted by jiter alone, and documents that are also malformed hit one limit
