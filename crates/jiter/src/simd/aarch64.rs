@@ -11,6 +11,15 @@ use std::arch::aarch64::{
     uint64x1_t,
     // 16 byte methods
     vld1q_u8 as simd_load_16,
+    vandq_u8 as simd_and_16,
+    vpaddq_u8 as simd_pairwise_add_16,
+    vmaxvq_u8 as simd_max_lane_16,
+    vreinterpretq_u64_u8 as simd_cast_u64_2,
+    vgetq_lane_u64 as simd_get_lane_u64_2,
+    vqtbl1q_u8 as simd_table_lookup_16,
+    vshrq_n_u8 as simd_shift_right_16,
+    vtstq_u8 as simd_test_bits_16,
+    vdupq_n_u8 as simd_splat_16,
     vcgtq_u8 as simd_gt_16,
     vcltq_u8 as simd_lt_16,
     vorrq_u8 as simd_or_16,
@@ -43,6 +52,8 @@ use crate::errors::{JsonError, json_err};
 
 use crate::number_decoder::IntChunk;
 use crate::string_decoder::StringChunk;
+
+use super::structural::{BlockMasks, DigitMasks};
 
 use super::fallback_int::decode_int_chunk;
 use super::fallback_string::{CHAR_TYPE, CharType, JSON_ASCII};
@@ -358,4 +369,140 @@ fn mask_to_u64(mask: SimdVecu8_16) -> u64 {
 fn load_slice(bytes: &[u8; SIMD_STEP]) -> SimdVecu8_16 {
     // SAFETY: the array reference is valid for reading 16 contiguous bytes.
     unsafe { simd_load_16(bytes.as_ptr()) }
+}
+
+/// Bits of a byte's class, from `class_of`.
+const CLASS_COMMA: u8 = 1;
+const CLASS_COLON: u8 = 2;
+const CLASS_BRACKET: u8 = 4;
+const CLASS_SPACE: u8 = 8;
+/// tab, line feed and carriage return
+const CLASS_CONTROL_WHITESPACE: u8 = 16;
+/// The classes a byte's low nibble allows: a byte is in a class when both of its nibbles allow it.
+#[rustfmt::skip]
+const LOW_NIBBLE_CLASSES: SimdVecu8_16 = simd_const!([
+    CLASS_SPACE, 0, 0, 0, 0, 0, 0, 0,
+    0, CLASS_CONTROL_WHITESPACE, CLASS_CONTROL_WHITESPACE | CLASS_COLON, CLASS_BRACKET,
+    CLASS_COMMA, CLASS_CONTROL_WHITESPACE | CLASS_BRACKET, 0, 0,
+]);
+/// The classes a byte's high nibble allows.
+#[rustfmt::skip]
+const HIGH_NIBBLE_CLASSES: SimdVecu8_16 = simd_const!([
+    CLASS_CONTROL_WHITESPACE, 0, CLASS_SPACE | CLASS_COMMA, CLASS_COLON,
+    0, CLASS_BRACKET, 0, CLASS_BRACKET,
+    0, 0, 0, 0, 0, 0, 0, 0,
+]);
+const LOW_NIBBLE_16: SimdVecu8_16 = simd_const!([0x0fu8; 16]);
+const DOT_16: SimdVecu8_16 = simd_const!([b'.'; 16]);
+const TEN_16: SimdVecu8_16 = simd_const!([10u8; 16]);
+/// one bit per lane, repeated for each half, for `masks_to_u64`
+const LANE_BITS_16: SimdVecu8_16 = simd_const!([1u8, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128]);
+
+/// `LANE_BITS_16` hidden from the optimiser, once per block: knowing the lane bits are
+/// disjoint, it would replace the pairwise adds of `masks_to_u64` with pairwise ors, which have
+/// no instruction and cost three shuffles each.
+#[inline(always)]
+fn lane_bits() -> SimdVecu8_16 {
+    std::hint::black_box(LANE_BITS_16)
+}
+
+#[inline(always)]
+fn load_block(block: &[u8; 64]) -> [SimdVecu8_16; 4] {
+    let (b0, rest) = block.split_first_chunk::<16>().unwrap();
+    let (b1, rest) = rest.split_first_chunk::<16>().unwrap();
+    let (b2, b3) = rest.split_first_chunk::<16>().unwrap();
+    [
+        load_slice(b0),
+        load_slice(b1),
+        load_slice(b2),
+        load_slice(b3.try_into().unwrap()),
+    ]
+}
+
+/// Four 16-lane 0x00/0xFF masks to one bit-per-byte `u64`, lane 0 of the first vector at bit 0
+/// (simdjson's arm64 `to_bitmask`: keep one bit per lane, then add lanes pairwise three times).
+#[target_feature(enable = "neon")]
+fn masks_to_u64(masks: [SimdVecu8_16; 4], lane_bits: SimdVecu8_16) -> u64 {
+    let [m0, m1, m2, m3] = masks;
+    let sum0 = simd_pairwise_add_16(simd_and_16(m0, lane_bits), simd_and_16(m1, lane_bits));
+    let sum1 = simd_pairwise_add_16(simd_and_16(m2, lane_bits), simd_and_16(m3, lane_bits));
+    let sum = simd_pairwise_add_16(sum0, sum1);
+    let sum = simd_pairwise_add_16(sum, sum);
+    simd_get_lane_u64_2::<0>(simd_cast_u64_2(sum))
+}
+
+/// The class bits of each byte: `,` `:` `[` `]` `{` `}` and the four whitespace bytes, with a
+/// table lookup on each nibble (simdjson's arm64 `classify`).
+#[target_feature(enable = "neon")]
+fn class_of(v: SimdVecu8_16) -> SimdVecu8_16 {
+    simd_and_16(
+        simd_table_lookup_16(LOW_NIBBLE_CLASSES, simd_and_16(v, LOW_NIBBLE_16)),
+        simd_table_lookup_16(HIGH_NIBBLE_CLASSES, simd_shift_right_16::<4>(v)),
+    )
+}
+
+/// Classify a block. With `outside_string`, a block without a quote holds no string at all, so
+/// its quote, backslash and control masks come back as zero without being extracted: a backslash
+/// or control byte outside a string is part of a number or literal token, which the token checks
+/// reject.
+#[inline]
+#[target_feature(enable = "neon")]
+pub(crate) fn classify_block(block: &[u8; 64], outside_string: bool) -> BlockMasks {
+    let v = load_block(block);
+    let lane_bits = lane_bits();
+    let quotes = v.map(|x| simd_eq_16(x, QUOTE_16));
+    let classes = v.map(|x| class_of(x));
+    let in_class = |bits: u8| {
+        let bits = simd_splat_16(bits);
+        masks_to_u64(classes.map(|c| simd_test_bits_16(c, bits)), lane_bits)
+    };
+    let structural = in_class(CLASS_COMMA | CLASS_COLON | CLASS_BRACKET);
+    let brackets = in_class(CLASS_BRACKET);
+    let comma = in_class(CLASS_COMMA);
+    let whitespace = in_class(CLASS_SPACE | CLASS_CONTROL_WHITESPACE);
+    let [q0, q1, q2, q3] = quotes;
+    if outside_string && simd_max_lane_16(simd_or_16(simd_or_16(q0, q1), simd_or_16(q2, q3))) == 0 {
+        return BlockMasks {
+            quote: 0,
+            backslash: 0,
+            structural,
+            brackets,
+            comma,
+            whitespace,
+            control: 0,
+        };
+    }
+    BlockMasks {
+        quote: masks_to_u64(quotes, lane_bits),
+        backslash: masks_to_u64(v.map(|x| simd_eq_16(x, BACKSLASH_16)), lane_bits),
+        structural,
+        brackets,
+        comma,
+        whitespace,
+        control: masks_to_u64(v.map(|x| simd_lt_16(x, CONTROL_16)), lane_bits),
+    }
+}
+
+#[inline]
+#[target_feature(enable = "neon")]
+pub(crate) fn digit_masks(block: &[u8; 64]) -> DigitMasks {
+    let v = load_block(block);
+    let lane_bits = lane_bits();
+    DigitMasks {
+        // a byte is a digit when subtracting '0' leaves a value below ten
+        digit: masks_to_u64(v.map(|x| simd_lt_16(simd_sub_16(x, ZERO_DIGIT_16), TEN_16)), lane_bits),
+        dot: masks_to_u64(v.map(|x| simd_eq_16(x, DOT_16)), lane_bits),
+    }
+}
+
+#[inline]
+#[target_feature(enable = "neon")]
+pub(crate) fn block_has_string_special(block: &[u8; 64]) -> bool {
+    let [v0, v1, v2, v3] = load_block(block).map(|x| {
+        simd_or_16(
+            simd_or_16(simd_eq_16(x, QUOTE_16), simd_eq_16(x, BACKSLASH_16)),
+            simd_lt_16(x, CONTROL_16),
+        )
+    });
+    simd_max_lane_16(simd_or_16(simd_or_16(v0, v1), simd_or_16(v2, v3))) != 0
 }

@@ -247,7 +247,8 @@ jobs:
           mode: simulation
           token: ${{ secrets.CODSPEED_TOKEN }}
 
-  # the serialization benchmarks, apart from the parsing ones so that the two run side by side
+  # the serialization benchmarks and the serde deserialization ones, apart from the parsing ones so
+  # that the two run side by side
   bench-serialize:
     runs-on: ubuntu-latest
 
@@ -272,11 +273,11 @@ jobs:
       # as for the bench job
       - run: echo "PYO3_ENVIRONMENT_SIGNATURE=$(python3 -V)" >> "$GITHUB_ENV"
 
-      - run: cargo codspeed build -F serde -p jiter --bench serialize
+      - run: cargo codspeed build -F serde -p jiter --bench serialize --bench deserialize
 
       - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         with:
-          run: cargo codspeed run --bench serialize
+          run: cargo codspeed run --bench serialize --bench deserialize
           mode: simulation
           token: ${{ secrets.CODSPEED_TOKEN }}
 

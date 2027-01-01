@@ -81,3 +81,16 @@ Each payload is serialized by jiter (`*_jiter`) and by serde_json (`*_serde`), a
 The documents and eight of the micro payloads are also written as JSON indented by two spaces, in benchmarks named `ser_<payload>_pretty_<implementation>`. For the documents that is `jiter::serde::to_vec_pretty` against `serde_json::to_vec_pretty`, and `JsonValue::to_json_pretty` against serde_json's pretty serializer. The micro payloads are written into a reused buffer as above, by `jiter::serde::write_to_vec_pretty` and `serde_json::to_writer_pretty`.
 
 The serde_json halves are left out of CodSpeed, as for the parsing benchmarks. So are the micro payloads that take the same path through the serializer as another one, which `serialize.rs` passes to `bench_reuse_local`. Of the indented benchmarks, CodSpeed measures the twitter and citm_catalog documents and three micro payloads, `micro_ints_small`, `micro_nested_arrays` and `micro_struct_records`, which between them write a line break after a value, the indentation of nested containers and the space after a key. The rest, canada and the payloads passed to `bench_reuse_pretty_local`, write their indentation the same way. CodSpeed's memory job does not build the serialization benchmarks. In CI the serialization benchmarks have a job of their own, `bench-serialize`, which runs at the same time as the job for the parsing benchmarks.
+
+## Deserialization
+
+`deserialize.rs` reads twitter.json through `jiter::serde::from_slice`, and locally through `serde_json::from_slice` as a baseline:
+
+```shell
+cargo bench -p jiter -F serde --bench deserialize
+```
+
+`de_twitter_struct_*` reads it into the typed model in `payloads.rs`, which has a field for every member.
+`de_twitter_partial_*` reads it into a struct with only each status's `id` and `text`, so the deserializer skips every other member with `deserialize_ignored_any`, which is the same skip as `Jiter::next_skip`.
+Most of what it skips is nested objects: each status's `user`, `entities` and `metadata`, and the document's `search_metadata`.
+CI runs these in the `bench-serialize` job, with the serialization benchmarks.

@@ -377,29 +377,29 @@ where
             };
             // mutants-timeout: `+= with -=` the parser never finishes
             index += 1;
-            if let Some(next_inner) = data.get(index) {
-                match next_inner {
-                    // these escapes are easy to validate
-                    b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => (),
-                    b'u' => match parse_escape(data, index) {
-                        Ok((_, new_index)) => index = new_index,
-                        // input ends inside the `\u` escape, keep the span before the backslash
-                        Err(e) if allow_partial && e.error_type == JsonErrorType::EofWhileParsingString => {
-                            return Ok((start..index - 1, e.index));
-                        }
-                        Err(e) => return Err(e),
-                    },
-                    _ => return json_err!(InvalidEscape, index),
+            match skip_escape(data, index) {
+                // mutants-timeout: `+ with -` the parser never finishes
+                Ok(last) => index = last + 1,
+                // input ends inside the escape, keep the span before the backslash
+                Err(e) if allow_partial && e.error_type == JsonErrorType::EofWhileParsingString => {
+                    return Ok((start..index - 1, e.index));
                 }
-                // mutants-timeout: `+= with -=` the parser never finishes
-                index += 1;
-            } else if allow_partial {
-                // input ends right after the backslash, keep the span before it
-                return Ok((start..index - 1, index));
-            } else {
-                return json_err!(EofWhileParsingString, index);
+                Err(e) => return Err(e),
             }
         }
+    }
+}
+
+/// Check the escape whose backslash is just before `index` and return the index of its last
+/// byte: `index` itself for a single-character escape, the last hex digit of a `\u` escape,
+/// or of the second `\u` escape of a surrogate pair.
+pub(crate) fn skip_escape(data: &[u8], index: usize) -> Result<usize, JsonError> {
+    match data.get(index) {
+        // these escapes are easy to validate
+        Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => Ok(index),
+        Some(b'u') => parse_escape(data, index).map(|(_, index)| index),
+        Some(_) => json_err!(InvalidEscape, index),
+        None => json_err!(EofWhileParsingString, index),
     }
 }
 
