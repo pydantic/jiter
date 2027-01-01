@@ -171,13 +171,7 @@ impl<'j> Jiter<'j> {
     pub fn known_int(&mut self, peek: Peek) -> Result<NumberInt, JiterError> {
         self.parser
             .consume_number::<NumberInt>(peek.into_inner(), self.allow_inf_nan)
-            .map_err(|e| {
-                if e.error_type == JsonErrorType::FloatExpectingInt {
-                    JiterError::wrong_type(JsonType::Int, JsonType::Float, self.parser.index)
-                } else {
-                    self.maybe_number_error(e, JsonType::Int, peek)
-                }
-            })
+            .map_err(|e| self.known_int_error(e, peek))
     }
 
     /// Assuming the next value is a float, consume it. Error if it is not a float, or is invalid JSON.
@@ -410,6 +404,16 @@ impl<'j> Jiter<'j> {
             Err(e) => return e.into(),
         };
         JiterError::wrong_type(expected, actual, self.parser.index)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn known_int_error(&self, e: JsonError, peek: Peek) -> JiterError {
+        if e.error_type == JsonErrorType::FloatExpectingInt {
+            self.wrong_num(peek.into_inner(), JsonType::Int)
+        } else {
+            self.maybe_number_error(e, JsonType::Int, peek)
+        }
     }
 
     fn maybe_number_error(&self, e: JsonError, expected: JsonType, peek: Peek) -> JiterError {
