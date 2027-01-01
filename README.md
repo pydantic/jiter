@@ -160,9 +160,9 @@ and with jiter and the standard library's `json` module in Python:
 | citm_catalog                   |        1.39ms |      3.37ms |   2.4x |        143.3µs |      335.6µs |   2.3x |
 | canada                         |        3.82ms |     13.86ms |   3.6x |         1.29ms |       1.49ms |   1.2x |
 | **Python, against `json`**     |               |             |        |                |              |        |
-| twitter                        |       731.3µs |      2.40ms |   3.3x |        195.7µs |      896.6µs |   4.6x |
-| citm_catalog                   |        1.74ms |      4.89ms |   2.8x |        446.3µs |       1.90ms |   4.3x |
-| canada                         |        4.08ms |     18.13ms |   4.4x |         1.70ms |      31.92ms |  18.8x |
+| twitter                        |       717.5µs |      2.37ms |   3.3x |        191.6µs |      884.4µs |   4.6x |
+| citm_catalog                   |        1.72ms |      4.89ms |   2.8x |        463.8µs |       1.91ms |   4.1x |
+| canada                         |        4.04ms |     17.96ms |   4.4x |         1.72ms |      31.56ms |  18.3x |
 
 ![Time to read and to write JSON in Python, with jiter, orjson, ujson and json](https://raw.githubusercontent.com/pydantic/jiter/main/docs/img/performance-python.svg)
 
@@ -176,7 +176,7 @@ and with jiter and the standard library's `json` module in Python:
 - **Python, write**: `jiter.to_json(value)` against `json.dumps(value)`.
 
 Measured in December 2026 on an Apple M3 Max: jiter 0.19.0 with Rust 1.100, and jiter 0.20.1 built locally with
-profile-guided optimization on CPython 3.15.2 with the GIL, not the free-threaded build.
+profile-guided optimization against PyO3's `main` branch on CPython 3.15.2 with the GIL, not the free-threaded build.
 The PGO training of that build is newer than the one the 0.20.1 wheels on PyPI were built with.
 [Performance](https://pydantic.dev/docs/jiter/performance/) in the documentation has the rest of the measurements
 and how to run them, and [the benchmarks](https://github.com/pydantic/jiter/tree/main/crates/jiter/benches)
