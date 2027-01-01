@@ -12,6 +12,7 @@ mutants.out*/
 __pycache__
 /worktrees/
 /crates/fuzz/Cargo.lock
+/crates/jiter-python/dist/
 
 /crates/jiter/benches/twitter.json
 /crates/jiter/benches/canada.json
