@@ -1,3 +1,7 @@
+---
+description: "Parse incomplete JSON in Python with jiter's partial_mode: read the values received so far from a streamed LLM response or tool call before it finishes."
+---
+
 # Partial JSON
 
 `partial_mode` makes [`from_json`](api.md#jiter.from_json) return what it has parsed when the input ends

@@ -1,3 +1,7 @@
+---
+description: "Complete Rust examples for jiter: read one field from a large document, total a column without allocating, and read and write JSON lines with serde."
+---
+
 # Examples
 
 Each example is a complete program, apart from `fn main`.

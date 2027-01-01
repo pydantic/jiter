@@ -1,3 +1,7 @@
+---
+description: "Write Python objects as JSON bytes with jiter.to_json: supported types, indented output, Decimal digits kept in full, and the differences from json.dumps."
+---
+
 # Writing JSON
 
 [`jiter.to_json`](api.md#jiter.to_json) serializes a Python object and returns the JSON as `bytes`.

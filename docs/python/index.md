@@ -1,3 +1,7 @@
+---
+description: "Install jiter and parse JSON in Python with from_json: its options for partial JSON, floats and duplicate keys, the errors it raises, and writing JSON back."
+---
+
 # jiter in Python
 
 ## Installation

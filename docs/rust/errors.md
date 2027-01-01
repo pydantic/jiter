@@ -1,3 +1,7 @@
+---
+description: "Handle jiter's three Rust error types, JsonError, JiterError and the serde Error, and turn an error's byte index into a line and column in the input."
+---
+
 # Errors
 
 The crate has three error types, one for each way of parsing:

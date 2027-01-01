@@ -1,3 +1,7 @@
+---
+description: "How jiter's string cache speeds up parsing JSON in Python by reusing repeated strings, what it stores, and how to limit it to keys or turn it off."
+---
+
 # The String Cache
 
 Creating a Python `str` is one of the slower steps of parsing JSON into Python objects, and JSON repeats strings a lot:

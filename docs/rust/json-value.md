@@ -1,3 +1,7 @@
+---
+description: "Parse JSON of unknown shape in Rust into a JsonValue tree: its variants, how objects keep their pairs, borrowed and owned values, and writing it back."
+---
+
 # JsonValue
 
 [`JsonValue`](api/value.md#jsonvalue) is a JSON document as a tree of enums.
