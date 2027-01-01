@@ -357,7 +357,7 @@ fn known_vulnerabilities() {
                 &[PartialMode::On, PartialMode::TrailingStrings]
             };
             for &mode in modes {
-                let partial = JsonValue::parse_with_config(&json_data, false, mode);
+                let partial = JsonValue::parse_with_config(&json_data, false, mode, false);
                 match (&parsed, &partial) {
                     (Ok(value), Ok(partial)) if value == partial => (),
                     (Ok(_), _) => unexpected.push(format!("{name}: {mode:?} gave {partial:?}")),

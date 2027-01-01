@@ -101,7 +101,7 @@ For a value which owns all its strings, a `JsonValue<'static>`:
 use jiter::{JsonValue, PartialMode};
 
 fn parse(json: String) -> JsonValue<'static> {
-    JsonValue::parse_owned(json.as_bytes(), false, PartialMode::Off).unwrap()
+    JsonValue::parse_owned(json.as_bytes(), false, PartialMode::Off, false).unwrap()
 }
 
 assert_eq!(parse("[true]".to_owned()).to_json(), b"[true]");
@@ -128,14 +128,14 @@ use jiter::{JsonValue, PartialMode};
 let json = br#"{"a": [1, 2], "b": "par"#;
 
 // the default: an error
-assert!(JsonValue::parse_with_config(json, false, PartialMode::Off).is_err());
+assert!(JsonValue::parse_with_config(json, false, PartialMode::Off, false).is_err());
 
 // keep the values that are complete
-let value = JsonValue::parse_with_config(json, false, PartialMode::On).unwrap();
+let value = JsonValue::parse_with_config(json, false, PartialMode::On, false).unwrap();
 assert_eq!(value.to_json(), br#"{"a":[1,2]}"#);
 
 // and a last string which is cut off
-let value = JsonValue::parse_with_config(json, false, PartialMode::TrailingStrings).unwrap();
+let value = JsonValue::parse_with_config(json, false, PartialMode::TrailingStrings, false).unwrap();
 assert_eq!(value.to_json(), br#"{"a":[1,2],"b":"par"}"#);
 ```
 
@@ -185,7 +185,7 @@ let lines = [br#"{"id": 1, "tags": ["a"]}"#, br#"{"id": 2, "tags": ["b"]}"#];
 
 let mut scratch = JsonValueScratch::new();
 for line in lines {
-    let value = scratch.parse(line, false, PartialMode::Off).unwrap();
+    let value = scratch.parse(line, false, PartialMode::Off, false).unwrap();
     assert!(matches!(value, JsonValue::Object(_)));
 }
 ```

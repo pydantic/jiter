@@ -187,7 +187,12 @@ const READERS: &[Reader] = &[
         let _ = black_box(JsonValue::parse(data, false));
     }),
     ("JsonValue::parse in partial mode", |data| {
-        let _ = black_box(JsonValue::parse_with_config(data, false, PartialMode::TrailingStrings));
+        let _ = black_box(JsonValue::parse_with_config(
+            data,
+            false,
+            PartialMode::TrailingStrings,
+            false,
+        ));
     }),
     ("Jiter::next_skip", |data| {
         let mut jiter = Jiter::new(data);

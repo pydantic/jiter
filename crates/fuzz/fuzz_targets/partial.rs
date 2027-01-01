@@ -18,7 +18,7 @@ fuzz_target!(|data: &[u8]| {
 fn check(data: &[u8], mode: PartialMode) {
     match JsonValue::parse(data, false) {
         Ok(full) => {
-            let partial = JsonValue::parse_with_config(data, false, mode).expect("a valid document parses");
+            let partial = JsonValue::parse_with_config(data, false, mode, false).expect("a valid document parses");
             assert_eq!(partial, full, "a complete document parses the same in {mode:?}");
             let step = data.len().div_ceil(MAX_CUTS).max(1);
             for cut in (0..data.len()).step_by(step) {
@@ -27,16 +27,16 @@ fn check(data: &[u8], mode: PartialMode) {
         }
         Err(error) if is_eof(&error.error_type) => {
             // the input ended early; what partial mode makes of it is what the prefix checks cover
-            let _ = JsonValue::parse_with_config(data, false, mode);
+            let _ = JsonValue::parse_with_config(data, false, mode, false);
         }
         Err(error) if error.error_type == JsonErrorType::TrailingCharacters => {
             // partial mode stops at the end of the first value
-            let value = JsonValue::parse_with_config(data, false, mode).expect("trailing characters are ignored");
+            let value = JsonValue::parse_with_config(data, false, mode, false).expect("trailing characters are ignored");
             let first = JsonValue::parse(&data[..error.index], false).expect("the first value is complete");
             assert_eq!(value, first);
         }
         Err(error) => {
-            let partial_error = JsonValue::parse_with_config(data, false, mode).expect_err("an error that isn't EOF");
+            let partial_error = JsonValue::parse_with_config(data, false, mode, false).expect_err("an error that isn't EOF");
             assert_eq!(partial_error, error, "partial mode reports the same error in {mode:?}");
         }
     }
@@ -44,7 +44,7 @@ fn check(data: &[u8], mode: PartialMode) {
 
 /// `prefix` is the start of a document that parses to `full`.
 fn check_prefix(prefix: &[u8], full: &JsonValue, mode: PartialMode) {
-    match JsonValue::parse_with_config(prefix, false, mode) {
+    match JsonValue::parse_with_config(prefix, false, mode, false) {
         Ok(value) => assert!(
             extends(full, &value, mode, trailing_number(prefix)),
             "{:?} in {mode:?} gave {value:?}, which {full:?} doesn't extend",

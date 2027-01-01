@@ -11,7 +11,7 @@ use pyo3::prelude::*;
 fuzz_target!(|data: &[u8]| {
     Python::attach(|py| {
         for partial_mode in [PartialMode::Off, PartialMode::On, PartialMode::TrailingStrings] {
-            let expected = JsonValue::parse_with_config(data, false, partial_mode);
+            let expected = JsonValue::parse_with_config(data, false, partial_mode, false);
             for cache_mode in [StringCacheMode::All, StringCacheMode::Keys, StringCacheMode::None] {
                 let parse = PythonParse {
                     cache_mode,

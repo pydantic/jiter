@@ -89,6 +89,7 @@ impl NumberFloat {
 }
 
 impl AbstractNumberDecoder for NumberFloat {
+    #[inline]
     fn decode(data: &[u8], mut index: usize, mut first: u8, allow_inf_nan: bool) -> Result<(Self, usize), JsonError> {
         let start = index;
 
