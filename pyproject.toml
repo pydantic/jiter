@@ -11,8 +11,6 @@ dev = [
     "dirty-equals",
     # runs the Python examples in docs/
     "pytest-examples",
-    # checks the files to be released; some of its dependencies have no wheels for armv7 or GraalPy
-    "twine>=7.0.0; implementation_name == 'cpython' and platform_machine != 'armv7l'",
 ]
 bench = [
     "orjson",

@@ -1017,7 +1017,7 @@ jobs:
           enable-cache: false
 
       - name: check the metadata of every dist file
-        run: uv run --only-group dev twine check --strict dist/*
+        run: uvx twine@7.0.0 check --strict dist/*
 
       - name: extract and list sdist file
         run: |
