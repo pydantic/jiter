@@ -29,8 +29,8 @@ format-python: .uv
 	uv run --group linting ruff check --fix --fix-only $(python_sources)
 
 # The API pages are left out: the Rust pages are generated, and mdformat would join up the lines of the
-# `::: jiter` block in the Python page
-md_args = --exclude '**/.*/**' --exclude '**/target/**' --exclude 'docs/rust/api/**' --exclude 'docs/python/api.md' README.md AGENTS.md crates docs
+# `::: jiter` block in the Python page. `vendor` holds other projects
+md_args = --exclude '**/.*/**' --exclude '**/target/**' --exclude 'docs/rust/api/**' --exclude 'docs/python/api.md' --exclude 'crates/jiter/vendor/**' README.md AGENTS.md crates docs
 
 .PHONY: format-md
 format-md: .uv

@@ -12,6 +12,8 @@ categories = { workspace = true }
 homepage = { workspace = true }
 repository = { workspace = true }
 rust-version = { workspace = true }
+# of the simdjson submodule, only the two directories that `build.rs` includes
+exclude = ["/vendor/simdjson/*", "!/vendor/simdjson/include", "!/vendor/simdjson/src"]
 
 [dependencies]
 num-bigint = { version = "0.4.4", optional = true }
@@ -25,9 +27,11 @@ zmij = "1.0.23"
 
 [features]
 default = ["num-bigint"]
-python = ["dep:pyo3", "dep:pyo3-build-config", "dep:ahash"]
+python = ["dep:pyo3", "dep:pyo3-build-config", "dep:ahash", "simdjson"]
 num-bigint = ["dep:num-bigint", "pyo3?/num-bigint"]
 serde = ["dep:serde"]
+# use simdjson on x86-64 and little-endian aarch64, which needs a C++17 compiler
+simdjson = ["dep:cc"]
 
 [dev-dependencies]
 paste = "1.0.7"
@@ -42,6 +46,7 @@ codspeed-criterion-compat = "5.0.1"
 proptest = "1.4.0"
 
 [build-dependencies]
+cc = { version = "1.2.2", optional = true }
 pyo3-build-config = { workspace = true, optional = true }
 
 [[test]]
@@ -79,7 +84,7 @@ harness = false
 all-features = true
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(codspeed)', 'cfg(mutants)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(codspeed)', 'cfg(jiter_simdjson)', 'cfg(mutants)'] }
 
 [lints.clippy]
 dbg_macro = "deny"

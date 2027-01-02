@@ -16,7 +16,7 @@ A Cargo workspace with two members, plus two crates that are deliberately outsid
   has its default features.
 
 Features of `crates/jiter`: `num-bigint` (default, integers beyond `i64`), `serde` (the
-`jiter::serde` deserializer and serializer) and `python`. Code has to build with any combination, including none.
+`jiter::serde` deserializer and serializer), `python` and `simdjson`. Code has to build with any combination, including none.
 
 ## Worktrees
 
@@ -25,7 +25,10 @@ Create git worktrees in `./worktrees/` at the repository root, which is gitignor
 ```bash
 git fetch origin
 git worktree add worktrees/<name> -b <branch> origin/main
+git -C worktrees/<name> submodule update --init
 ```
+
+Because of the submodule, `git worktree remove` needs `--force`.
 
 Don't put them anywhere else, such as `.claude/worktrees/`.
 
@@ -59,6 +62,20 @@ each, apart from the two paths they share: `Jiter::next_value` builds its value 
 and x86-64, with scalar fallbacks for every other target. `simd/mod.rs` picks one with `cfg`.
 Only one architecture is compiled on a given machine, so a change there needs testing on both, and
 the fallback is only exercised on targets such as wasm.
+
+The `simdjson` feature, which `python` turns on, adds `simd/simdjson.rs`, which calls simdjson's UTF-8 check. It is
+reached through `simd::from_utf8`, which is the same with and without the feature, so nothing outside `simd/` has a
+`cfg` for it.
+
+simdjson itself is a git submodule in `crates/jiter/vendor/simdjson`: run `git submodule update --init` after cloning.
+Without it, or without a C++17 compiler, a build with the feature fails on x86-64 and aarch64.
+
+To update simdjson:
+
+1. Fetch the tag of the new release and check it out: the submodule is a shallow clone.
+   `git -C crates/jiter/vendor/simdjson fetch --depth 1 origin tag <tag>`, then `checkout <tag>`.
+1. Compare what our files repeat from simdjson: the three helpers in `simdjson.cpp`, the instructions in `simdjson.rs`.
+1. Run the tests.
 
 Writing JSON is separate from all of that. `JsonWriter` (`writer.rs`) appends values to a
 `Vec<u8>`, `JsonValue::to_json` and the serde `Serializer` in `serde/ser.rs` are built on it, and
@@ -368,4 +385,4 @@ make mutants ARGS="-F 'in take_value_skip'"         # `check` is the default wit
   [Mutation testing](#mutation-testing)).
 - A change in behaviour is checked against `serde_json` in the test where an equivalent exists.
 - Markdown is formatted with `mdformat` (`make format-md`), which covers this file, the README,
-  `docs` apart from the API pages, and everything under `crates`.
+  `docs` apart from the API pages, and everything under `crates` but `vendor`.

@@ -240,6 +240,7 @@ jiter's own times change.
 From a checkout of [the repository](https://github.com/pydantic/jiter), each of these is a separate run:
 
 ```bash
+git submodule update --init                      # simdjson, needed once
 JITER_BENCH_SEED=0 python3 crates/jiter/benches/generate_big.py   # writes big.json, needed once
 cargo bench -p jiter -F python,serde             # everything
 cargo bench -p jiter -F serde --bench serialize  # the serializer, against serde_json

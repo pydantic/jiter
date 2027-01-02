@@ -3,6 +3,8 @@ mod aarch64;
 mod fallback_int;
 mod fallback_string;
 mod number;
+#[cfg(jiter_simdjson)]
+mod simdjson;
 mod swar_int;
 #[cfg(target_arch = "x86_64")]
 mod x86_64;
@@ -25,6 +27,17 @@ pub(crate) const ONGOING_CHUNK_MULTIPLIER: u64 = 10u64.pow(16);
     not(any(target_arch = "x86_64", all(target_arch = "aarch64", target_endian = "little")))
 ))]
 pub(crate) const ONGOING_CHUNK_MULTIPLIER: u64 = 10u64.pow(18);
+
+/// [`std::str::from_utf8`], faster with simdjson.
+#[inline]
+pub(crate) fn from_utf8(bytes: &[u8]) -> Result<&str, std::str::Utf8Error> {
+    #[cfg(jiter_simdjson)]
+    if simdjson::is_utf8(bytes) {
+        // SAFETY: simdjson has just read all of `bytes` and found them to be UTF-8
+        return Ok(unsafe { std::str::from_utf8_unchecked(bytes) });
+    }
+    std::str::from_utf8(bytes)
+}
 
 #[inline(always)]
 pub(crate) fn decode_string_chunk(

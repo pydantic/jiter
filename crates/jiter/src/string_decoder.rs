@@ -279,7 +279,7 @@ fn to_str(bytes: &[u8], ascii_only: bool, start: usize, truncated: bool) -> Resu
         // transmute from bytes to str
         Ok(unsafe { from_utf8_unchecked(bytes) })
     } else {
-        match from_utf8(bytes) {
+        match crate::simd::from_utf8(bytes) {
             Ok(s) => Ok(s),
             Err(e) if truncated && e.error_len().is_none() => {
                 // In a truncated string, we handle incomplete (not invalid) UTF-8 sequences

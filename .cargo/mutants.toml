@@ -14,6 +14,8 @@ exclude_globs = [
     # only compiled with the `python` feature, and mostly tested from pytest
     "crates/jiter/src/python.rs",
     "crates/jiter/src/py_*.rs",
+    # only compiled with the `simdjson` feature
+    "crates/jiter/src/simd/simdjson.rs",
 ]
 
 exclude_re = [

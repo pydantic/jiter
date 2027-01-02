@@ -96,6 +96,7 @@ or against another of jiter's code paths:
 
 Each runs for five minutes in CI, with the address sanitizer, and `compare_to_serde` runs on both Linux and macOS, so
 on both sets of vector code.
+The sanitizer covers the Rust code only: simdjson's C++ is compiled without it.
 
 ## Miri
 
@@ -105,6 +106,12 @@ CI runs the library's unit tests and the `main`, `serde` and `mutants` test suit
 aarch64, so the `unsafe` code in both vector implementations is checked.
 It also runs the `known_vulnerabilities` test under Miri, on the documents up to 32 KB long, since Miri is too slow for
 the larger ones.
+
+Miri cannot run C++, so it checks jiter without [simdjson](https://github.com/simdjson/simdjson).
+A unit test compares simdjson's UTF-8 check with the standard library's on every length from 16 to 320 bytes, with each
+byte made wrong in turn.
+Only a "yes" from simdjson is used: for any other answer, the standard library checks the string again, and finds the
+error.
 
 ## Mutation testing
 
