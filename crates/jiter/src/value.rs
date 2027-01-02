@@ -533,28 +533,32 @@ impl Stacks<'_> {
     }
 }
 
+/// The most values that [`take_container`] copies when it could hand over their stack.
+/// While it copies, they are in memory twice, which has to stay small.
+const MAX_COPY: usize = 1024;
+
 /// The contents of a container that has just closed, taken off the stack they were built on.
 ///
-/// `base` of zero means nothing else is on that stack — no enclosing container of the same kind
-/// has anything on it yet — so the stack itself is the container and can be handed over whole.
-/// That is the whole document for the common single-container case, where copying it out would be
-/// pure overhead, and the outermost array of a big one, which would otherwise be the largest
-/// copy of all.
+/// They are copied into an allocation of exactly their size, and the stack keeps its capacity for
+/// the next container. The stack itself is handed over when nothing else is on it, it is not
+/// `REUSE`d for the next parse, and the container:
+/// - is the whole document, which has no next container, or holds more than [`MAX_COPY`] values
+/// - fills at least half of the capacity: in `{"id": 0, "a": {<30 members>}, "b": 1}`, the inner
+///   object grew the stack to 32 members, which the outer one would keep for its 3
 ///
-/// Any other container is split off its stack, which copies its contents into an allocation of
-/// exactly their size and leaves the stack with its capacity. That includes a container with a
-/// `base` of zero when the stack is `REUSE`d for the next parse, or when its contents fill less
-/// than half of the stack's capacity, which an earlier, bigger container may have grown: in
-/// `[{"id": 0, "a": {<30 members>}, "b": 1}, ...]`, each outer object starts at a `base` of zero,
-/// but the inner one grew the stack to 32 members, which a handed-over stack would keep for the
-/// outer object's 3 members. (`Vec::split_off(0)` would hand over the original allocation as
-/// well, so these are copied out with `append`.)
+/// (`Vec::split_off(0)` would hand over the original allocation, so `append` is used there.)
+///
+/// # Arguments
+///
+/// - `stack`: The stack the container was built on.
+/// - `base`: Where its contents start in `stack`.
+/// - `is_document`: Whether it is the whole document, with no container around it.
 #[inline]
-fn take_container<T, const REUSE: bool>(stack: &mut Vec<T>, base: usize) -> Vec<T> {
+fn take_container<T, const REUSE: bool>(stack: &mut Vec<T>, base: usize, is_document: bool) -> Vec<T> {
     if base != 0 {
         stack.split_off(base)
-    // mutants-equivalent: `delete !`, `* with +`, `* with /` only whether the capacity is handed over
-    } else if !REUSE && stack.len() * 2 >= stack.capacity() {
+    // mutants-equivalent: `> with >=` only whether a container of that very size is copied
+    } else if !REUSE && stack.len() * 2 >= stack.capacity() && (is_document || stack.len() > MAX_COPY) {
         std::mem::take(stack)
     } else {
         let mut container = Vec::with_capacity(stack.len());
@@ -708,7 +712,11 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                         }
                     };
 
-                    break JsonValue::Array(Arc::new(take_container::<_, REUSE>(elements, base)));
+                    break JsonValue::Array(Arc::new(take_container::<_, REUSE>(
+                        elements,
+                        base,
+                        recursion_stack.is_empty(),
+                    )));
                 }
             }
             RecursedValue::Object { next_key, .. } => {
@@ -808,7 +816,11 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                         }
                     };
 
-                    break JsonValue::Object(Arc::new(take_container::<_, REUSE>(members, base)));
+                    break JsonValue::Object(Arc::new(take_container::<_, REUSE>(
+                        members,
+                        base,
+                        recursion_stack.is_empty(),
+                    )));
                 }
             }
         };
@@ -836,7 +848,11 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                         Err(e) if !allow_partial_err!(e) => return Err(e),
                         _ => (),
                     }
-                    JsonValue::Array(Arc::new(take_container::<_, REUSE>(elements, base)))
+                    JsonValue::Array(Arc::new(take_container::<_, REUSE>(
+                        elements,
+                        base,
+                        recursion_stack.is_empty(),
+                    )))
                 }
                 RecursedValue::Object { base, next_key } => {
                     members.push((next_key, value));
@@ -857,7 +873,11 @@ fn take_value_recursive<'j, 's, const REUSE: bool>(
                         _ => (),
                     }
 
-                    JsonValue::Object(Arc::new(take_container::<_, REUSE>(members, base)))
+                    JsonValue::Object(Arc::new(take_container::<_, REUSE>(
+                        members,
+                        base,
+                        recursion_stack.is_empty(),
+                    )))
                 }
             }
         };
@@ -1043,30 +1063,24 @@ mod tests {
         );
     }
 
-    /// Each outer object starts with nothing on the members stack, but its inner object grows that
+    /// The outer object starts with nothing on the members stack, but its inner object grows that
     /// stack to 32 members: no object may keep more than twice the capacity it needs.
     #[test]
     fn container_does_not_keep_stack_capacity() {
         let inner: Vec<String> = (0..30).map(|i| format!(r#""k{i}": {i}"#)).collect();
-        let outer = format!(r#"{{"id": 0, "a": {{{}}}, "b": 1}}"#, inner.join(", "));
-        let doc = format!("[{}]", [outer.as_str(); 3].join(", "));
+        let doc = format!(r#"{{"id": 0, "a": {{{}}}, "b": 1}}"#, inner.join(", "));
 
         let check = |value: &JsonValue| {
-            let JsonValue::Array(items) = value else {
-                panic!("expected an array")
+            let JsonValue::Object(object) = value else {
+                panic!("expected an object")
             };
-            for item in items.iter() {
-                let JsonValue::Object(object) = item else {
-                    panic!("expected an object")
-                };
-                assert_eq!(object.len(), 3);
-                assert!(object.capacity() <= 6, "capacity {}", object.capacity());
-                let JsonValue::Object(inner) = &object[1].1 else {
-                    panic!("expected an object")
-                };
-                assert_eq!(inner.len(), 30);
-                assert!(inner.capacity() <= 60, "capacity {}", inner.capacity());
-            }
+            assert_eq!(object.len(), 3);
+            assert!(object.capacity() <= 6, "capacity {}", object.capacity());
+            let JsonValue::Object(inner) = &object[1].1 else {
+                panic!("expected an object")
+            };
+            assert_eq!(inner.len(), 30);
+            assert!(inner.capacity() <= 60, "capacity {}", inner.capacity());
         };
 
         check(&JsonValue::parse(doc.as_bytes(), false).unwrap());
