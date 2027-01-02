@@ -546,24 +546,18 @@ const MAX_COPY: usize = 1024;
 /// - fills at least half of the capacity: in `{"id": 0, "a": {<30 members>}, "b": 1}`, the inner
 ///   object grew the stack to 32 members, which the outer one would keep for its 3
 ///
-/// (`Vec::split_off(0)` would hand over the original allocation, so `append` is used there.)
-///
 /// # Arguments
 ///
 /// - `stack`: The stack the container was built on.
 /// - `base`: Where its contents start in `stack`.
 /// - `is_document`: Whether it is the whole document, with no container around it.
-#[inline]
+#[inline(never)] // inlined, it would cost the loop of `take_value_recursive` registers on x86-64
 fn take_container<T, const REUSE: bool>(stack: &mut Vec<T>, base: usize, is_document: bool) -> Vec<T> {
-    if base != 0 {
-        stack.split_off(base)
     // mutants-equivalent: `> with >=` only whether a container of that very size is copied
-    } else if !REUSE && stack.len() * 2 >= stack.capacity() && (is_document || stack.len() > MAX_COPY) {
+    if base == 0 && !REUSE && stack.len() * 2 >= stack.capacity() && (is_document || stack.len() > MAX_COPY) {
         std::mem::take(stack)
     } else {
-        let mut container = Vec::with_capacity(stack.len());
-        container.append(stack);
-        container
+        stack.split_off(base)
     }
 }
 
@@ -1088,5 +1082,16 @@ mod tests {
         let mut scratch = JsonValueScratch::new();
         check(&scratch.parse(doc.as_bytes(), false, PartialMode::Off).unwrap());
         check(&scratch.parse(doc.as_bytes(), false, PartialMode::Off).unwrap());
+
+        // an inner array too long to be copied, after one which grew the elements stack
+        let ones = |n| vec!["1"; n].join(", ");
+        let doc = format!("[[1, [{}], {}]]", ones(10 * MAX_COPY), ones(MAX_COPY));
+        let JsonValue::Array(outer) = JsonValue::parse(doc.as_bytes(), false).unwrap() else {
+            panic!("expected an array")
+        };
+        let JsonValue::Array(inner) = &outer[0] else {
+            panic!("expected an array")
+        };
+        assert!(inner.capacity() <= 2 * inner.len(), "capacity {}", inner.capacity());
     }
 }

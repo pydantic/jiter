@@ -252,7 +252,8 @@ fn time_grows_with_the_input() {
     );
 }
 
-/// A big array is not copied when it is complete, even inside other containers: its values would be in memory twice.
+/// A big array is not copied when it is complete, if no enclosing array has a value before it: its values would be in
+/// memory twice.
 #[test]
 fn big_array_is_not_copied() {
     const COUNT: usize = 40_000;
