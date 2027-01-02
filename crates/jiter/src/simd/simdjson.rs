@@ -20,7 +20,10 @@ pub(crate) fn is_utf8(bytes: &[u8]) -> bool {
 }
 
 /// Whether the processor has the instructions of the kernel that `simdjson.cpp` names.
-#[inline]
+///
+/// Never inlined: on x86-64 these checks would make `to_str` too big to be inlined itself, and then every string costs a
+/// call, ASCII or not.
+#[inline(never)]
 fn is_supported() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
