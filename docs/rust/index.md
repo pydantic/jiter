@@ -8,15 +8,22 @@ cargo add jiter
 
 The minimum supported Rust version is 1.88.
 
-The crate has three features:
+The crate has four features:
 
 | Feature      | Default | What it adds                                                     |
 | ------------ | ------- | ---------------------------------------------------------------- |
 | `num-bigint` | yes     | Integers outside the range of an `i64`, as `num_bigint::BigInt`. |
 | `serde`      | no      | The [`jiter::serde`](serde.md) deserializer and serializer.      |
 | `python`     | no      | [Parsing into Python objects](python.md) with PyO3.              |
+| `simdjson`   | no      | Faster strings which are not ASCII. On with `python`.            |
 
 Without `num-bigint`, an integer outside the range of an `i64` is an error.
+
+`simdjson` checks UTF-8 with [simdjson](https://github.com/simdjson/simdjson), on x86-64 and little-endian aarch64.
+There it needs a C++17 compiler, and the build fails without one.
+On x86-64 it is used if the processor has AVX2 and the instructions that come with it, which is checked at run time.
+Everywhere else jiter uses the standard library's check.
+The result is the same either way.
 
 ## Which interface
 

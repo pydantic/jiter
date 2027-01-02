@@ -9,7 +9,7 @@ pip/uv-add jiter
 jiter needs Python 3.11 or later.
 There are wheels on PyPI for CPython on Linux, macOS and Windows, including the free-threaded builds, and for GraalPy.
 On a platform with no wheel, pip builds the package from source, which needs a
-[Rust toolchain](https://rustup.rs).
+[Rust toolchain](https://rustup.rs) and, on x86-64 and aarch64, a C++17 compiler.
 
 If your program already uses Pydantic, you don't need this package: `model_validate_json` and `pydantic_core.from_json`
 use the same parser.

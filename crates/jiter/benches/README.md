@@ -14,6 +14,11 @@ To run benchmarks, run:
 cargo bench -p jiter
 ```
 
+`i18n_users.json` is the first 100 users that `i18n_users()` makes in
+[Pydantic's benchmarks](https://github.com/pydantic/pydantic/blob/main/tests/benchmarks/json_documents/generate_data.py),
+with [Faker](https://faker.readthedocs.io): 46 kB of which 41% is not ASCII, in eight languages.
+`unicode_escaped.json` is `unicode_dense.json` as Python's `json.dumps` writes it.
+
 ## The json-cases corpus
 
 `json_cases.rs` is a second benchmark target that parses the whole

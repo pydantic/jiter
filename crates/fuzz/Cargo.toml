@@ -20,7 +20,7 @@ serde = "1.0.190"
 indexmap = "2.0.0"
 num-bigint = "0.4.4"
 num-traits = "0.2.17"
-jiter = {path = "../jiter", features = ["serde"]}
+jiter = {path = "../jiter", features = ["serde", "simdjson"]}
 pyo3 = {version = "0.30.1", features = ["auto-initialize"], optional = true}
 
 [features]

@@ -252,6 +252,20 @@ fn time_grows_with_the_input() {
     );
 }
 
+/// A big array is not copied when it is complete, if no enclosing array has a value before it: its values would be in
+/// memory twice.
+#[test]
+fn big_array_is_not_copied() {
+    const COUNT: usize = 40_000;
+    let json = format!(r#"[{{"data": [{}]}}]"#, vec!["1"; COUNT].join(", "));
+    let held = peak_memory(|| {
+        black_box(JsonValue::parse(json.as_bytes(), false).unwrap());
+    });
+    // a `Vec` that grows has room for a power of two
+    let needed = COUNT.next_power_of_two() * size_of::<JsonValue>();
+    assert!(held < needed * 5 / 4, "{held} bytes, where its values need {needed}");
+}
+
 #[test]
 fn memory_grows_with_the_input() {
     let mut failures = Vec::new();

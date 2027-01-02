@@ -10,6 +10,7 @@ cargo add jiter --features python
 ```
 
 The feature depends on PyO3 0.30, and your extension has to use the same version, since both link to one interpreter.
+It turns on the [`simdjson` feature](index.md), which needs a C++17 compiler on x86-64 and little-endian aarch64.
 
 ## Parsing
 

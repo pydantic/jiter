@@ -96,6 +96,7 @@ or against another of jiter's code paths:
 
 Each runs for five minutes in CI, with the address sanitizer, and `compare_to_serde` runs on both Linux and macOS, so
 on both sets of vector code.
+The sanitizer covers the Rust code only: simdjson's C++ is compiled without it.
 
 ## Miri
 
@@ -105,6 +106,12 @@ CI runs the library's unit tests and the `main`, `serde` and `mutants` test suit
 aarch64, so the `unsafe` code in both vector implementations is checked.
 It also runs the `known_vulnerabilities` test under Miri, on the documents up to 32 KB long, since Miri is too slow for
 the larger ones.
+
+Miri cannot run C++, so it checks jiter without [simdjson](https://github.com/simdjson/simdjson).
+A unit test compares simdjson's UTF-8 check with the standard library's on every length from 16 to 320 bytes, with each
+byte made wrong in turn, and on every pair of bytes followed by none, one and two continuation bytes.
+Only a "yes" from simdjson is used: for any other answer, the standard library checks the string again, and finds the
+error.
 
 ## Mutation testing
 
@@ -133,9 +140,9 @@ A script reads these comments, leaves the mutants they name out of the run on pu
 that each one still survives or hangs as its comment says.
 A comment matches the mutation it names, not the whole line, so a new mutant on the same line is still reported.
 
-The whole crate is also tested this way, including the code built without `num-bigint`, the vector code for the other
-architecture under Rosetta, and the code behind the Python package, which is tested by running pytest against each
-mutant.
+The whole crate, apart from the code that calls simdjson, is also tested this way, including the code built without
+`num-bigint`, the vector code for the other architecture under Rosetta, and the code behind the Python package, which is
+tested by running pytest against each mutant.
 Tests added to catch mutants found this way are in
 [`tests/mutants.rs`](https://github.com/pydantic/jiter/blob/main/crates/jiter/tests/mutants.rs).
 

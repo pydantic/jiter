@@ -208,7 +208,11 @@ def test_partial_json_invalid_utf8_bytes():
 
     # However, truly invalid UTF-8 (not just incomplete) should always raise an error
     # Byte \xff is always invalid in UTF-8
-    for invalid_utf8_bytes in (b'"abc\xff', b'"abc\xffdef'):
+    for invalid_utf8_bytes in (
+        b'"abc\xff',
+        b'"abc\xffdef',
+        b'"long enough for simdjson \xff',
+    ):
         # This should fail by default (invalid UTF-8 sequence)...
         with pytest.raises(ValueError, match='EOF while parsing a string'):
             jiter.from_json(invalid_utf8_bytes)

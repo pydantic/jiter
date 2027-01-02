@@ -1,0 +1,4 @@
+[submodule "crates/jiter/vendor/simdjson"]
+	path = crates/jiter/vendor/simdjson
+	url = https://github.com/simdjson/simdjson
+	shallow = true

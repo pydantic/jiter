@@ -444,6 +444,7 @@ name = "jiter"
 version = "0.21.0"
 dependencies = [
  "ahash",
+ "cc",
  "codspeed-criterion-compat",
  "lexical-parse-float",
  "num-bigint",

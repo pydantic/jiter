@@ -172,7 +172,7 @@ fn decode_to_tape<'t, 'j>(
                     Ok((c, new_index)) => {
                         ascii_only = false;
                         index = new_index;
-                        tape.extend_from_slice(c.encode_utf8(&mut [0_u8; 4]).as_bytes());
+                        push_char(tape, c);
                     }
                     Err(e) => {
                         if allow_partial && e.error_type == JsonErrorType::EofWhileParsingString {
@@ -216,6 +216,17 @@ fn decode_to_tape<'t, 'j>(
                 index = index_new;
             }
         }
+    }
+}
+
+/// Append `c` as UTF-8, with a branch for each length so that each copy has a fixed one.
+fn push_char(tape: &mut Tape, c: char) {
+    let mut buffer = [0; 4];
+    match *c.encode_utf8(&mut buffer).as_bytes() {
+        [a] => tape.push(a),
+        [a, b] => tape.extend_from_slice(&[a, b]),
+        [a, b, c] => tape.extend_from_slice(&[a, b, c]),
+        _ => tape.extend_from_slice(&buffer),
     }
 }
 
@@ -267,7 +278,7 @@ fn to_str(bytes: &[u8], ascii_only: bool, start: usize, truncated: bool) -> Resu
         // transmute from bytes to str
         Ok(unsafe { from_utf8_unchecked(bytes) })
     } else {
-        match from_utf8(bytes) {
+        match crate::simd::from_utf8(bytes) {
             Ok(s) => Ok(s),
             Err(e) if truncated && e.error_len().is_none() => {
                 // In a truncated string, we handle incomplete (not invalid) UTF-8 sequences
@@ -324,17 +335,28 @@ fn parse_u4(data: &[u8], mut index: usize) -> Result<(u16, usize), JsonError> {
         .ok_or_else(|| json_error!(EofWhileParsingString, data.len()))?;
 
     for c in u4 {
+        // mutants-timeout: `+= with -=` the parser never finishes
         index += 1;
-        let hex = match c {
-            b'0'..=b'9' => (c & 0x0f) as u16,
-            b'a'..=b'f' => (c - b'a' + 10) as u16,
-            b'A'..=b'F' => (c - b'A' + 10) as u16,
-            _ => return json_err!(InvalidEscape, index),
-        };
-        n = (n << 4) + hex;
+        let digit = HEX[*c as usize];
+        if digit == 255 {
+            return json_err!(InvalidEscape, index);
+        }
+        n = (n << 4) + u16::from(digit);
     }
     Ok((n, index))
 }
+
+/// The value of each hexadecimal digit, and 255 for every other byte.
+static HEX: [u8; 256] = {
+    let mut table = [255; 256];
+    let mut value = 0;
+    while value < 16 {
+        table[b"0123456789abcdef"[value] as usize] = value as u8;
+        table[b"0123456789ABCDEF"[value] as usize] = value as u8;
+        value += 1;
+    }
+    table
+};
 
 /// A string decoder that returns the range of the string.
 ///
