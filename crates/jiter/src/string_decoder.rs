@@ -220,7 +220,6 @@ fn decode_to_tape<'t, 'j>(
 }
 
 /// Append `c` as UTF-8, with a branch for each length so that each copy has a fixed one.
-#[inline]
 fn push_char(tape: &mut Tape, c: char) {
     let mut buffer = [0; 4];
     match *c.encode_utf8(&mut buffer).as_bytes() {
@@ -339,7 +338,7 @@ fn parse_u4(data: &[u8], mut index: usize) -> Result<(u16, usize), JsonError> {
         // mutants-timeout: `+= with -=` the parser never finishes
         index += 1;
         let digit = HEX[*c as usize];
-        if digit > 15 {
+        if digit == 255 {
             return json_err!(InvalidEscape, index);
         }
         n = (n << 4) + u16::from(digit);
