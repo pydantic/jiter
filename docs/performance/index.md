@@ -223,6 +223,8 @@ jiter's own times change.
 
 - Strings are scanned and integers decoded sixteen bytes at a time, with NEON on aarch64 and SSE2 on x86-64.
   Other targets use scalar code.
+- Strings which are not ASCII are checked with [simdjson](https://github.com/simdjson/simdjson), if the `simdjson` feature
+  is on, as in the Python package.
 - The parser never allocates.
   `Jiter` returns a `&str` which borrows from the input, unless the string has an escape sequence to decode.
 - A `JsonValue` is built with explicit stacks and no recursion, and can
@@ -240,7 +242,7 @@ jiter's own times change.
 From a checkout of [the repository](https://github.com/pydantic/jiter), each of these is a separate run:
 
 ```bash
-git submodule update --init                      # simdjson, needed once
+git submodule update --init                      # simdjson, needed once, and compiled with a C++17 compiler
 JITER_BENCH_SEED=0 python3 crates/jiter/benches/generate_big.py   # writes big.json, needed once
 cargo bench -p jiter -F python,serde             # everything
 cargo bench -p jiter -F serde --bench serialize  # the serializer, against serde_json

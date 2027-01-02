@@ -755,6 +755,7 @@ jobs:
           tar -xzf "$sdist_path" -C sdist-check
           cd "sdist-check/$sdist_name"
           cargo vendor --locked > /dev/null
+          cargo check --locked # compiles simdjson from the sdist
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: pypi_files_sdist

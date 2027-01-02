@@ -19,9 +19,9 @@ The crate has four features:
 
 Without `num-bigint`, an integer outside the range of an `i64` is an error.
 
-`simdjson` checks UTF-8 with [simdjson](https://github.com/simdjson/simdjson), on aarch64 and on x86-64 processors with
-AVX2.
-On x86-64 and aarch64 it needs a C++17 compiler, and the build fails without one.
+`simdjson` checks UTF-8 with [simdjson](https://github.com/simdjson/simdjson), on x86-64 and little-endian aarch64.
+There it needs a C++17 compiler, and the build fails without one.
+On x86-64 it is used if the processor has AVX2 and the instructions that come with it, which is checked at run time.
 Everywhere else jiter uses the standard library's check.
 The result is the same either way.
 

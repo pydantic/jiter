@@ -2,9 +2,9 @@
 //!
 //! Its parser is not used, though it reads records and arrays of numbers faster than `PythonParse`. It finds the structure
 //! of a whole document before it reads a value, at a fixed cost for each byte, so documents made of long strings, such as
-//! messages and base64, take up to 2.8 times as long. Its tape also makes the peak memory up to 2.6 times as high.
+//! messages and base64, take longer. Its tape also raises the peak memory.
 
-/// Shorter strings are left to `std`, which is faster on the shortest.
+/// The shortest string given to simdjson: below about this length `std` is faster.
 const MIN_LEN: usize = 16;
 
 unsafe extern "C" {
@@ -42,14 +42,15 @@ mod tests {
     use super::is_utf8;
 
     /// Every length from the shortest that simdjson is given to several of its 64-byte blocks, then the same text with
-    /// each byte made wrong in turn. simdjson reads plain ASCII on a path of its own, two blocks at a time after 256
-    /// bytes: hence the second text.
+    /// each byte made wrong in turn. simdjson reads plain ASCII on a path of its own, which on aarch64 takes two blocks at
+    /// a time in a text longer than 256 bytes: hence the second text. Then every pair of bytes, followed by none, one and
+    /// two continuations, which holds every kind of wrong sequence.
     #[test]
     fn same_answer_as_std() {
         const MAX_LEN: usize = 320;
         #[cfg(target_arch = "x86_64")]
         if !std::arch::is_x86_feature_detected!("avx2") {
-            return; // simdjson is not used
+            return; // simdjson is not used. With `is_supported` here, a wrong "no" from it would pass
         }
         let check = |bytes: &[u8]| {
             let expected = std::str::from_utf8(bytes).is_ok();
@@ -69,6 +70,14 @@ mod tests {
                     }
                     bytes[i] = byte;
                 }
+            }
+        }
+        let mut bytes = [b' '; 16];
+        for pair in 0..=u16::MAX {
+            bytes[12..14].copy_from_slice(&pair.to_be_bytes());
+            for end in [*b"  ", *b"\xBF ", *b"\xBF\xBF"] {
+                bytes[14..].copy_from_slice(&end);
+                check(&bytes);
             }
         }
     }

@@ -64,16 +64,16 @@ Only one architecture is compiled on a given machine, so a change there needs te
 the fallback is only exercised on targets such as wasm.
 
 The `simdjson` feature, which `python` turns on, adds `simd/simdjson.rs`, which calls simdjson's UTF-8 check. It is
-reached through `simd::from_utf8`, which is the same with and without the feature, so nothing outside `simd/` has a
-`cfg` for it.
+reached through `simd::from_utf8`, which is the same with and without the feature, so no other module has a `cfg`
+for it.
 
 simdjson itself is a git submodule in `crates/jiter/vendor/simdjson`: run `git submodule update --init` after cloning.
 Without it, or without a C++17 compiler, a build with the feature fails on x86-64 and aarch64.
 
 To update simdjson:
 
-1. Fetch the tag of the new release and check it out: the submodule is a shallow clone.
-   `git -C crates/jiter/vendor/simdjson fetch --depth 1 origin tag <tag>`, then `checkout <tag>`.
+1. In `crates/jiter/vendor/simdjson`, a shallow clone, run `git fetch --depth 1 origin tag <tag>`, then
+   `git checkout <tag>`.
 1. Compare what our files repeat from simdjson: the three helpers in `simdjson.cpp`, the instructions in `simdjson.rs`.
 1. Run the tests.
 
@@ -324,6 +324,8 @@ Limits of what a run shows:
   passes on a promise made by its caller is never tested this way, so put the promise in a type
   with an `unsafe` constructor and keep the function safe, as `MaybeAsciiStr` does in
   `py_string_cache.rs`.
+- The `simdjson` feature is off, so `simd/simdjson.rs` and the branch of `simd::from_utf8` that calls it are not
+  tested this way.
 - The `num-bigint` feature is on, so the branches that replace it are not mutated. A run without
   it needs a copy of `.cargo/mutants.toml` with `features = ["serde"]`, passed as
   `--config <file> --no-default-features`. The survivors it adds are not gaps: those in the

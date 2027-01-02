@@ -10,8 +10,8 @@
 
 namespace simdjson { namespace SIMDJSON_IMPLEMENTATION {
 namespace {
-// Three helpers that simdjson defines in src/arm64.cpp and src/haswell.cpp, written once for both: those files would
-// bring the whole parser with them.
+// Helpers that simdjson defines in src/arm64.cpp and src/haswell.cpp, written once for both: those files would bring the
+// whole parser with them. The `is_ascii` of two blocks is only in src/arm64.cpp, and only used there.
 simdjson_inline bool is_ascii(const simd8x64<uint8_t>& a) { return a.reduce_or().is_ascii(); }
 simdjson_inline bool is_ascii(const simd8x64<uint8_t>& a, const simd8x64<uint8_t>& b) {
   return (a.reduce_or() | b.reduce_or()).is_ascii();
@@ -26,5 +26,5 @@ extern "C" bool jiter_simdjson_validate_utf8(const char *data, size_t len) {
 } }
 
 #if !SIMDJSON_IS_ARM64
-#include <simdjson/haswell/end.h>
+#include <simdjson/haswell/end.h> // closes the region compiled for AVX2 that begin.h opens
 #endif

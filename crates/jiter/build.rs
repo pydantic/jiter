@@ -27,6 +27,7 @@ fn simdjson() {
         .std("c++17")
         // also in a debug build, where the check would otherwise be hundreds of times slower
         .opt_level(3)
+        // the C++ runtime is not linked, and without the flag GCC 10 asks for one of its symbols
         .flag_if_supported("-fno-exceptions")
         .cpp_link_stdlib(None)
         // with `-flto` in CXXFLAGS, as on Arch Linux, GCC would leave no machine code for Rust's linker
