@@ -309,7 +309,7 @@ macro_rules! test_cases {
                     || file_name == "long_significand_floats"
                 {
                     jiter_iter_floats_array(&file_path, c);
-                } else if file_name == "x100" || file_name == "sentence" || file_name == "unicode" || file_name == "unicode_dense" {
+                } else if file_name == "x100" || file_name == "sentence" || file_name == "unicode" || file_name == "unicode_dense" || file_name == "unicode_escaped" {
                     jiter_string(&file_path, c);
                 }
             }
@@ -347,6 +347,8 @@ macro_rules! document_case {
 document_case!(twitter);
 document_case!(canada);
 document_case!(citm_catalog);
+// an array of records, with text in eight languages
+document_case!(i18n_users);
 
 /// `next_skip` is one code path that decodes neither numbers nor strings, so it is benchmarked
 /// over a few shapes rather than over every file `test_cases!` covers: `big` for a large mixed
@@ -394,6 +396,8 @@ test_cases!(x100);
 test_cases!(sentence);
 test_cases!(unicode);
 test_cases!(unicode_dense);
+// unicode_dense as Python's `json.dumps` writes it, nearly all `\uXXXX`
+test_cases!(unicode_escaped);
 test_cases!(short_numbers);
 
 fn string_array_jiter_value_owned(c: &mut Criterion) {
@@ -472,6 +476,9 @@ criterion_group!(
     unicode_dense_jiter_skip,
     unicode_dense_jiter_value,
     unicode_dense_serde_value,
+    unicode_escaped_jiter_iter,
+    unicode_escaped_jiter_value,
+    unicode_escaped_serde_value,
     pass1_jiter_iter,
     pass1_jiter_skip,
     pass1_jiter_value,
@@ -503,5 +510,8 @@ criterion_group!(
     citm_catalog_jiter_value,
     citm_catalog_jiter_value_parse,
     citm_catalog_serde_value,
+    i18n_users_jiter_value,
+    i18n_users_jiter_value_parse,
+    i18n_users_serde_value,
 );
 criterion_main!(benches);
